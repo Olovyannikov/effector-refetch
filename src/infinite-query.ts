@@ -13,6 +13,7 @@ import {
   type Store,
 } from 'effector';
 import { createQuery } from './create-query';
+import { JsonResponseError } from './request';
 import { invalidateTag, matchesTag } from './invalidate';
 import type { ConcurrencyStrategy, DelayFn, Json, ParamsSerialize, QueryStatus, RetryConfig } from './types';
 import type { Barrier } from './barrier';
@@ -412,7 +413,11 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
             pages.push(await fetchOne(pageParam));
             break;
           } catch (error) {
-            if (attempt >= times || !retryFilter({ error: error as Error, attempt: attempt + 1 })) {
+            if (
+              error instanceof JsonResponseError ||
+              attempt >= times ||
+              !retryFilter({ error: error as Error, attempt: attempt + 1 })
+            ) {
               throw error;
             }
             const ms = delayOf(attempt + 1);

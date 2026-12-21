@@ -29,7 +29,13 @@ import type {
   SourcedConfig,
 } from './types';
 import { ValidationError } from './validation';
-import { provideAbortSignal, RequestError, takeAbortSignal } from './request';
+import {
+  confirmedWrites,
+  JsonResponseError,
+  provideAbortSignal,
+  RequestError,
+  takeAbortSignal,
+} from './request';
 import { $queryCache, inMemoryCache } from './cache';
 import { $queryDefaults, type QueryDefaults } from './defaults';
 import { replaceEqualDeep } from './utils';
@@ -63,6 +69,7 @@ interface Run<P> extends Invocation {
   swr: boolean;
 }
 interface ExecDone<P, R> extends Run<P> {
+  confirmedWrite: boolean;
   result: R;
 }
 
@@ -327,11 +334,16 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     effect: async (reg, run: Run<Params>) => {
       const { mapped, timeoutMs } = run;
       const { controller, release } = occupy(reg, run.runId, true);
+      const done = (result: Result) => ({
+        ...run,
+        result,
+        confirmedWrite: confirmedWrites.has(controller.signal),
+      });
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const exec = callEffect(mapped, controller.signal);
         if (!timeoutMs || timeoutMs <= 0) {
-          return { ...run, result: await exec };
+          return done(await exec);
         }
         // race the request against a deadline; on timeout, abort it (abortable
         // effects actually stop) and reject — the normal fail/retry path handles it
@@ -342,7 +354,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           }, timeoutMs);
         });
         const result = (await Promise.race([exec, timedOut])) as Result;
-        return { ...run, result };
+        return done(result);
       } finally {
         if (timer) clearTimeout(timer);
         release();
@@ -745,10 +757,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const silentFail = createEvent<Invocation & { params: Params; error: Error }>(evName('silentFail'));
   const intermediateFail = createEvent<{ params: Params; error: Error }>(evName('intermediateFail'));
   // unified failure stream: transport failures + validation failures
-  const failed = createEvent<Run<Params> & { error: Error }>(evName('failed'));
+  const failed = createEvent<Run<Params> & { error: Error; confirmedWrite?: boolean }>(evName('failed'));
 
   // validation gate: a current-run success must pass the contract / validate fn,
-  // otherwise it becomes a (retryable) ValidationError failure. Run the check ONCE
+  // otherwise it becomes a ValidationError. Run the check ONCE
   // per result and carry its messages (null = ok), so the contract/schema isn't
   // re-evaluated across the two branches (and the error-message build).
   const checked = sample({
@@ -809,6 +821,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       const retry =
         current &&
         policy &&
+        // A write may already have taken effect when its response fails
+        // decoding or validation. Guard every policy before calling its filter.
+        !(f.error instanceof JsonResponseError) &&
+        !f.confirmedWrite &&
         f.attempts < timesOf(s.timesSrc, s.defs) &&
         policy.filter({ error: f.error, attempt: f.attempts + 1 });
       let kind = retry

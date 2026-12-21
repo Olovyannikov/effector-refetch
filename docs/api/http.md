@@ -32,7 +32,7 @@ isHttpError(error, 404); // exactly 404
 isHttpError(error, (s) => s >= 500); // any 5xx
 isTimeoutError(error); // aborted past its `timeout`
 isValidationError(error); // a failed contract / validate (narrows to .validationErrors)
-isRequestError(error); // any normalized transport error
+isRequestError(error); // any normalized request error
 ```
 
 ```ts
@@ -146,19 +146,36 @@ The write-side mirror of `createJsonQuery`: same `request` shape (sourced fields
 defaults to `POST`, returns a `Mutation` (no cache / refresh / stale).
 
 ```ts
-import { createJsonMutation, invalidate } from 'effector-refetch';
+import { createJsonMutation, HTTP_METHODS, invalidate } from 'effector-refetch';
 
 const createUser = createJsonMutation<NewUser, User>({
   request: { url: 'https://api/users', body: (u) => u }, // method defaults to POST
 });
 
-const deleteUser = createJsonMutation<number>({
+const deleteUser = createJsonMutation<number, null>({
   request: { url: (id) => `https://api/users/${id}`, method: HTTP_METHODS.DELETE },
 });
 
 invalidate({ on: createUser, refetch: usersQuery }); // refetch the list on success
 createUser.mutate({ name: 'Ada' });
 ```
+
+### Empty responses and retries
+
+`createJsonRequestFx`, `createJsonQuery` and `createJsonMutation` return `null` for HTTP
+`204` and `205` without reading the body. Use `null` as the response type for an empty
+endpoint, as in `deleteUser` above, or `User | null` for an endpoint that can also return
+a user. The contract, `validate` and `mapData` receive this value. Check `$status` to
+distinguish a successful empty response from an operation that has never run.
+
+An empty or malformed JSON body on `200` produces a `RequestError` with
+`reason === 'parse'`. A failed body read has `reason === 'body'`. Both preserve the
+original exception in `cause` and stop retries. A non-2xx response keeps its HTTP
+status even when its error body contains invalid JSON.
+
+After a successful `POST`, `PUT`, `PATCH` or `DELETE`, a failed contract or `validate`
+also stops retries. A network failure before a response arrives still follows the
+configured retry policy. Use idempotency keys for writes that may be retried.
 
 ## createJsonRequestFx
 
@@ -183,7 +200,7 @@ const feed = createInfiniteQuery({
 
 ## Validation (contracts)
 
-Validate a response against a schema; a failure becomes a **retryable** `ValidationError`:
+A failed contract or `validate` produces a `ValidationError`. Ordinary queries can retry validation failures. JSON writes stop after a successful HTTP response fails validation.
 
 ```ts
 import {
