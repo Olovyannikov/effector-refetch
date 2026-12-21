@@ -469,19 +469,20 @@ stop(); // unsubscribe
 
 ## Barriers (auth + offline)
 
-`createBarrier({ perform })` is a mutex: gated queries pause while it's locked, run `perform`
-(e.g. refresh a token on a 401), then resume the queue. Attach it via the `barrier` option or the
-`applyBarrier` operator.
+Queries wait before calling their effect while a barrier is locked. Pass `active: $unauthorized`
+to wait for sign-in, or `active: true` to start locked until `unlock()`. For a token refresh,
+`createBarrier({ perform: refreshTokenFx })` runs the effect on `lock()` and clears the manual
+lock when it settles. A store can still keep the barrier locked.
 
 ```ts
 import { createQuery, createBarrier, createNetworkBarrier, applyBarrier } from 'effector-refetch';
 
-const auth = createBarrier({ perform: refreshTokenFx });
+const auth = createBarrier({ active: $unauthorized });
 const userQuery = createQuery({ effect: getUserFx, barrier: auth });
 
 // ready-made offline barrier: locks while the browser is offline, unlocks on reconnect
 const offline = createNetworkBarrier(); // also exposes $online
-applyBarrier(userQuery, offline);
+applyBarrier(publicFeedQuery, offline);
 ```
 
 ## More

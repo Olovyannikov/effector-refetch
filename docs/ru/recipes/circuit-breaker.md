@@ -9,7 +9,7 @@ breaker, чтобы запросы перестали добивать пада�
 
 ```ts
 import { createEffect, createStore, sample } from 'effector';
-import { createBarrier, applyBarrier } from 'effector-refetch';
+import { createBarrier, createQuery } from 'effector-refetch';
 
 const THRESHOLD = 3; // подряд ошибок, чтобы разомкнуть breaker
 const COOLDOWN = 10_000; // мс, сколько цепь «открыта»
@@ -18,6 +18,7 @@ const COOLDOWN = 10_000; // мс, сколько цепь «открыта»
 // когда тот завершится (createBarrier делает unlock на `perform.finally`).
 const cooldownFx = createEffect(() => new Promise<void>((r) => setTimeout(r, COOLDOWN)));
 const breaker = createBarrier({ perform: cooldownFx });
+const api = createQuery({ effect: fetchItemFx, barrier: breaker });
 
 // Считаем ошибки подряд; любой успех сбрасывает в 0 (→ замкнуто).
 const $failures = createStore(0)
@@ -27,9 +28,9 @@ const $failures = createStore(0)
 // Размыкаем при достижении порога. Повторный lock пока уже открыто — no-op
 // (значение стора не меняется), поэтому cooldown не перезапускается посреди окна.
 sample({ clock: $failures.updates, filter: (n) => n >= THRESHOLD, target: breaker.lock });
-
-applyBarrier(api, breaker); // или: createQuery({ effect, barrier: breaker })
 ```
+
+Если запрос уже создан, подключите барьер через `applyBarrier(api, breaker)`. Это эквивалентно [опции `barrier` у `createQuery`](/ru/api/queries#опции).
 
 ## Как ведёт себя
 
@@ -57,6 +58,7 @@ applyBarrier(api, breaker); // или: createQuery({ effect, barrier: breaker })
 
 ```ts
 import { merge } from 'effector';
+import { applyBarrier } from 'effector-refetch';
 
 const anyFailure = merge([usersQuery.finished.fail, ordersQuery.finished.fail]);
 const $failures = createStore(0)

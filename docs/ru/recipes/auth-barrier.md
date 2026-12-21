@@ -1,10 +1,44 @@
-# Авторизация и barrier (пауза окружения)
+# Авторизация и барьеры
 
-Иногда нужно **поставить на паузу все запросы**, что-то сделать и продолжить — классический
-случай `401`: пауза, рефреш токена, доигрывание очереди запросов.
+Пока барьер закрыт, запрос ждёт перед вызовом эффекта. Когда барьер открывается,
+актуальные запросы продолжаются автоматически. Уже начавшиеся сетевые запросы продолжают
+выполняться.
 
-`createBarrier` — это мьютекс, на котором запросы ждут. Пока он заблокирован, любой
-gated-запрос, который пытается выполниться, блокируется; при разблокировке очередь продолжается.
+## Дождаться входа
+
+Если состояние авторизации уже хранится в сторе, передайте его в `active`.
+При `true` барьер закрыт с первого запроса, в том числе в новом `fork`.
+
+```ts
+import { createEvent, createStore } from 'effector';
+import { createBarrier, createQuery } from 'effector-refetch';
+
+const authorized = createEvent();
+const loggedOut = createEvent();
+const $unauthorized = createStore(true)
+  .on(authorized, () => false)
+  .reset(loggedOut);
+
+const auth = createBarrier({ active: $unauthorized });
+const profile = createQuery({ effect: getProfileFx, barrier: auth });
+```
+
+Если вызвать `profile.start()` до входа, `getProfileFx` дождётся `authorized`.
+После `loggedOut` новые запросы снова будут ждать. Оставьте запрос входа вне этого барьера,
+иначе он тоже будет ждать авторизации. Если запуски до входа нужно пропускать без повтора,
+передайте в [`enabled`](/ru/api/queries#опции) стор `$authorized`, который равен `true` после входа.
+
+Если отдельного стора нет, задайте начальное состояние и управляйте барьером событиями.
+
+```ts
+import { sample } from 'effector';
+
+const auth = createBarrier({ active: true });
+sample({ clock: authorized, target: auth.unlock });
+sample({ clock: loggedOut, target: auth.lock });
+```
+
+## Обновить токен при 401
 
 ```ts
 import { sample } from 'effector';
@@ -88,17 +122,20 @@ dataQuery.start(1); // с протухшим токеном: 401 → lock → р
 ## API
 
 ```ts
-const barrier = createBarrier({ perform?: Effect<void, any> });
-barrier.lock();        // закрыть — gated-запросы ждут
-barrier.unlock();      // открыть — очередь продолжается
-barrier.$locked;       // Store<boolean>
+const barrier = createBarrier();
+barrier.lock();
+barrier.unlock();
+barrier.$locked; // Store<boolean>
 ```
 
-С `perform` блокировка автоматически запускает эффект и разблокируется по его завершении
-(успех **или** ошибка — без дедлока). Без него — управляйте `lock`/`unlock` сами.
+- По умолчанию барьер открыт. `active: true` закрывает его до первого `unlock()`.
+- С `active: $store` барьер закрыт, пока стор равен `true` или действует ручная блокировка.
+  `unlock()` снимает только ручную блокировку.
+- `perform` запускается один раз при переходе в ручную блокировку через `lock()`.
+  Успех и ошибка снимают эту блокировку. Начальное состояние и изменения стора не запускают эффект.
 
-Gate одного запроса без фабрики — через опцию конфига или оператор `applyBarrier` на уже
-созданном query/mutation (`null` — отвязать):
+Подключите барьер через опцию `barrier` или вызовите `applyBarrier` для готового запроса
+или мутации. Чтобы отсоединить барьер, передайте `null`.
 
 ```ts
 const q = createQuery({ effect: fx, barrier: authBarrier });

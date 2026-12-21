@@ -1,5 +1,6 @@
 import {
   attach,
+  combine,
   createEvent,
   createStore,
   sample,
@@ -13,7 +14,7 @@ export interface Barrier {
   $locked: Store<boolean>;
   /** Close the barrier — queries that try to run will wait. */
   lock: EventCallable<void>;
-  /** Open the barrier — queued/blocked queries proceed. */
+  /** Clear the manual lock. An active store can still keep queries waiting. */
   unlock: EventCallable<void>;
   __: {
     /**
@@ -29,8 +30,13 @@ export interface Barrier {
 
 export interface CreateBarrierConfig {
   /**
-   * Run once when the barrier closes (e.g. a token-refresh effect). The barrier
-   * re-opens automatically when it settles (success OR failure — no deadlock).
+   * A boolean sets the initial manual lock (default false). A store keeps the
+   * barrier locked while true, independently of lock/unlock.
+   */
+  active?: boolean | Store<boolean>;
+  /**
+   * Run once per manual lock (e.g. a token refresh). Settling clears that lock
+   * on success or failure. Changes to `active` do not trigger this effect.
    */
   perform?: Effect<void, any, any>;
 }
@@ -56,11 +62,14 @@ interface Waiters {
  * scope-less app and the scoped queries never see it.
  */
 export function createBarrier(config: CreateBarrierConfig = {}): Barrier {
-  const $locked = createStore(false, { serialize: 'ignore' });
+  const { active = false } = config;
+  const $manual = createStore(active === true, { serialize: 'ignore' });
   const lock = createEvent();
   const unlock = createEvent();
 
-  $locked.on(lock, () => true).on(unlock, () => false);
+  $manual.on(lock, () => true).on(unlock, () => false);
+  const $locked =
+    typeof active === 'boolean' ? $manual : combine($manual, active, (manual, blocked) => manual || blocked);
 
   // Waiters are a mutable container held in a store, created lazily PER SCOPE: a
   // plain object literal in the initial value would be shared by every fork.
@@ -91,7 +100,7 @@ export function createBarrier(config: CreateBarrierConfig = {}): Barrier {
   sample({ clock: $locked.updates, filter: (locked) => !locked, target: releaseFx });
 
   if (config.perform) {
-    // run `perform` when the barrier transitions to locked (re-locks are no-ops,
+    // run `perform` when the manual lock engages (re-locks are no-ops,
     // since the store value doesn't change), then re-open when it settles.
     // $performing gates the unlock: a SHARED perform effect settling from an
     // unrelated call must not unlock a barrier that never started it. (Settles
@@ -99,7 +108,7 @@ export function createBarrier(config: CreateBarrierConfig = {}): Barrier {
     // barrier's own run is in flight still unlocks — use a dedicated effect per
     // barrier when that matters.)
     const $performing = createStore(0, { serialize: 'ignore' });
-    const launched = sample({ clock: $locked.updates, filter: (locked) => locked });
+    const launched = sample({ clock: $manual.updates, filter: (locked) => locked });
     $performing.on(launched, (n) => n + 1);
     sample({ clock: launched, target: config.perform });
     const settledOurs = sample({
