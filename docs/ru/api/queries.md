@@ -7,6 +7,7 @@ const query = createQuery({
   effect, // Effect<Params, Result, Error> (или `handler`)
   initialData,
   enabled, // Store<boolean>
+  barrier, // Barrier
   mapData,
   mapError,
   contract,
@@ -33,6 +34,7 @@ const query = createQuery({
 - **`retry`** — `number` или `{ times, delay?, filter?, suppressIntermediateErrors? }`. Каждый ретрай — реальный вызов эффекта. Хелперы: `linearDelay`, `exponentialDelay`.
 - **`cache`** — `true` или конфиг (см. [кэширование](#кэширование)).
 - **`enabled`** — гейт `Store<boolean>`; пока `false`, `start`/`refresh` пропускаются.
+- **`barrier`** — пока [барьер](/ru/recipes/auth-barrier) закрыт, запрос ждёт перед вызовом эффекта. После разблокировки актуальный запрос продолжится автоматически. К готовому запросу барьер можно подключить через [`applyBarrier(query, barrier)`](/ru/api/operators#applybarrier).
 - **`refetchInterval`** — поллинг каждые N мс (`number` или `Store<number>`, 0 = выкл). См. [Авто-рефетч и поллинг](/ru/recipes/auto-refetch).
 - **`timeout`** — дедлайн одной попытки в мс (`number` или `Store<number>`, 0 = выкл): если прогон превысил его, запрос в полёте прерывается и прогон **падает** (ретраится, композируется с `retry`). Не путать с `refetchInterval` (как _часто_ поллить) — `timeout` это _сколько_ может длиться одна попытка.
 - **`debounce`** — подождать N мс перед запуском (`number` или `Store<number>`, 0 = выкл); более новый запуск той же полосы во время ожидания вытесняет этот до похода в сеть — честный debounce для поиска по мере ввода под TAKE_LATEST.

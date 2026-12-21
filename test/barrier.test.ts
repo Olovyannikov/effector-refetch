@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { allSettled, attach, createEffect, createStore, fork, sample, type Effect } from 'effector';
+import {
+  allSettled,
+  attach,
+  createEffect,
+  createEvent,
+  createStore,
+  fork,
+  sample,
+  type Effect,
+} from 'effector';
 import { applyBarrier, createBarrier, createQuery, createQueryFactory } from '../src';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -38,6 +47,76 @@ describe('cancel settles status (no stuck pending)', () => {
 });
 
 describe('createBarrier', () => {
+  it('can start locked without a store or a perform effect', async () => {
+    const barrier = createBarrier({ active: true });
+    const scope = fork();
+    expect(scope.getState(barrier.$locked)).toBe(true);
+    await allSettled(barrier.unlock, { scope });
+    expect(scope.getState(barrier.$locked)).toBe(false);
+    expect(fork().getState(barrier.$locked)).toBe(true);
+  });
+
+  it('waits for login from the first start and locks again on logout in the same scope', async () => {
+    const authorized = createEvent();
+    const loggedOut = createEvent();
+    const $unauthorized = createStore(true)
+      .on(authorized, () => false)
+      .reset(loggedOut);
+    const barrier = createBarrier({ active: $unauthorized });
+    const seen: string[] = [];
+    const query = createQuery({ effect: createEffect((id: string) => seen.push(id)), barrier });
+    const guest = fork();
+    const member = fork({ values: [[$unauthorized, false]] });
+
+    const waiting = allSettled(query.start, { scope: guest, params: 'guest' });
+    await allSettled(query.start, { scope: member, params: 'member' });
+    expect(seen).toEqual(['member']);
+    expect(guest.getState(barrier.$locked)).toBe(true);
+    expect(guest.getState(query.$pending)).toBe(true);
+
+    await allSettled(authorized, { scope: guest });
+    await waiting;
+    expect(seen).toEqual(['member', 'guest']);
+    await allSettled(loggedOut, { scope: guest });
+    expect(guest.getState(barrier.$locked)).toBe(true);
+    expect(member.getState(barrier.$locked)).toBe(false);
+  });
+
+  it('keeps waiting for auth after a manual lock runs perform and settles', async () => {
+    const changed = createEvent<boolean>();
+    const $unauthorized = createStore(false).on(changed, (_, value) => value);
+    let refreshes = 0;
+    const refreshFx = createEffect(() => ++refreshes);
+    const barrier = createBarrier({ active: $unauthorized, perform: refreshFx });
+    const scope = fork();
+
+    await allSettled(changed, { scope, params: true });
+    expect(refreshes).toBe(0);
+    await allSettled(barrier.lock, { scope });
+    expect(refreshes).toBe(1);
+    expect(scope.getState(barrier.$locked)).toBe(true);
+    await allSettled(changed, { scope, params: false });
+    expect(scope.getState(barrier.$locked)).toBe(false);
+  });
+
+  it('prefetch waits for the barrier and uses the original scope on release', async () => {
+    const seen: string[] = [];
+    const $user = createStore('guest');
+    const fx = attach({ source: $user, effect: (user) => seen.push(user) });
+    const query = createQuery({ effect: fx, cache: true });
+    const barrier = createBarrier({ active: true });
+    applyBarrier(query, barrier);
+    const scope = fork({ values: [[$user, 'member']] });
+
+    const waiting = allSettled(query.prefetch, { scope });
+    await tick();
+    expect(seen).toEqual([]);
+    await allSettled(barrier.unlock, { scope });
+    await waiting;
+    expect(seen).toEqual(['member']);
+    expect(scope.getState(query.$status)).toBe('initial');
+  });
+
   it('queries wait while locked, then proceed on unlock', async () => {
     let calls = 0;
     const fx = createEffect(async (p: number) => {

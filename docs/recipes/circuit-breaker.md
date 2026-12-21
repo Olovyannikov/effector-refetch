@@ -9,7 +9,7 @@ No new API — it's a barrier plus a failure counter.
 
 ```ts
 import { createEffect, createStore, sample } from 'effector';
-import { createBarrier, applyBarrier } from 'effector-refetch';
+import { createBarrier, createQuery } from 'effector-refetch';
 
 const THRESHOLD = 3; // consecutive failures that trip the breaker
 const COOLDOWN = 10_000; // ms the circuit stays "open"
@@ -18,6 +18,7 @@ const COOLDOWN = 10_000; // ms the circuit stays "open"
 // automatically when it settles (createBarrier unlocks on `perform.finally`).
 const cooldownFx = createEffect(() => new Promise<void>((r) => setTimeout(r, COOLDOWN)));
 const breaker = createBarrier({ perform: cooldownFx });
+const api = createQuery({ effect: fetchItemFx, barrier: breaker });
 
 // Count consecutive failures; any success resets to 0 (→ closed).
 const $failures = createStore(0)
@@ -27,9 +28,9 @@ const $failures = createStore(0)
 // Trip when the threshold is reached. A re-lock while already open is a no-op
 // (the store value doesn't change), so the cooldown isn't restarted mid-window.
 sample({ clock: $failures.updates, filter: (n) => n >= THRESHOLD, target: breaker.lock });
-
-applyBarrier(api, breaker); // or: createQuery({ effect, barrier: breaker })
 ```
+
+For an existing query, use `applyBarrier(api, breaker)`. This has the same effect as the [`barrier` option on `createQuery`](/api/queries#options).
 
 ## How it behaves
 
@@ -56,6 +57,7 @@ Share one breaker over a group — feed it the merged failures and gate each que
 
 ```ts
 import { merge } from 'effector';
+import { applyBarrier } from 'effector-refetch';
 
 const anyFailure = merge([usersQuery.finished.fail, ordersQuery.finished.fail]);
 const $failures = createStore(0)

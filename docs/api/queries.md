@@ -7,6 +7,7 @@ const query = createQuery({
   effect, // Effect<Params, Result, Error> (or `handler`)
   initialData,
   enabled, // Store<boolean>
+  barrier, // Barrier
   mapData,
   mapError,
   contract,
@@ -33,6 +34,7 @@ const query = createQuery({
 - **`retry`** — `number` or `{ times, delay?, filter?, suppressIntermediateErrors? }`. Each retry is a real effect call. Helpers: `linearDelay`, `exponentialDelay`.
 - **`cache`** — `true` or a config (see [caching](#caching)).
 - **`enabled`** — `Store<boolean>` gate; while `false`, `start`/`refresh` are skipped.
+- **`barrier`** — a [barrier](/recipes/auth-barrier) pauses the run before the effect executes. When it unlocks, any run still current resumes automatically. For an existing query, use [`applyBarrier(query, barrier)`](/api/operators#applybarrier).
 - **`refetchInterval`** — poll every N ms (`number` or `Store<number>`, 0 = off). See [Auto-refetch & polling](/recipes/auto-refetch).
 - **`timeout`** — per-attempt deadline in ms (`number` or `Store<number>`, 0 = off): if a run exceeds it, the in-flight request is aborted and the run **fails** (retryable, so it composes with `retry`). Distinct from `refetchInterval` (how _often_ to poll) — `timeout` is how _long_ one attempt may take.
 - **`debounce`** — wait N ms before a run executes (`number` or `Store<number>`, 0 = off); a newer run in the same lane started during the wait supersedes it before the network — true search-as-you-type debounce under TAKE_LATEST.

@@ -1,10 +1,43 @@
-# Auth & barrier (pause the environment)
+# Authentication and barriers
 
-Sometimes you need to **pause every request**, do something, then resume — the classic
-case being a `401`: pause, refresh the token, replay the queued requests.
+A locked barrier makes a query wait before calling its effect. When the barrier opens,
+runs that are still current resume automatically. Requests already in flight continue.
 
-`createBarrier` is a mutex that queries wait on. While it's locked, any gated query that
-tries to run blocks; when it unlocks, the queued requests proceed.
+## Wait for sign-in
+
+Pass an existing authorization store to `active`. When its value is `true`, the barrier
+blocks even the first request. Each fork uses its own store value.
+
+```ts
+import { createEvent, createStore } from 'effector';
+import { createBarrier, createQuery } from 'effector-refetch';
+
+const authorized = createEvent();
+const loggedOut = createEvent();
+const $unauthorized = createStore(true)
+  .on(authorized, () => false)
+  .reset(loggedOut);
+
+const auth = createBarrier({ active: $unauthorized });
+const profile = createQuery({ effect: getProfileFx, barrier: auth });
+```
+
+If you call `profile.start()` before sign-in, `getProfileFx` waits for `authorized`.
+After `loggedOut`, new requests wait again. Keep the sign-in request outside this barrier
+so it can complete. To skip starts while signed out without replaying them later, pass
+an `$authorized` store to [`enabled`](/api/queries#options).
+
+Without a separate store, set the initial lock and control it with events.
+
+```ts
+import { sample } from 'effector';
+
+const auth = createBarrier({ active: true });
+sample({ clock: authorized, target: auth.unlock });
+sample({ clock: loggedOut, target: auth.lock });
+```
+
+## Refresh the token on 401
 
 ```ts
 import { sample } from 'effector';
@@ -88,14 +121,17 @@ dataQuery.start(1); // with an expired token: 401 → lock → refresh → retry
 ## API
 
 ```ts
-const barrier = createBarrier({ perform?: Effect<void, any> });
-barrier.lock();        // close — gated queries wait
-barrier.unlock();      // open — queued queries proceed
-barrier.$locked;       // Store<boolean>
+const barrier = createBarrier();
+barrier.lock();
+barrier.unlock();
+barrier.$locked; // Store<boolean>
 ```
 
-With `perform`, locking auto-runs the effect and unlocks when it settles (success **or**
-failure — no deadlock). Without it, drive `lock`/`unlock` yourself.
+- The barrier starts open by default. `active: true` locks it until the first `unlock()`.
+- With `active: $store`, the barrier stays locked while the store is true or a manual lock
+  is in effect. `unlock()` clears only the manual lock.
+- `perform` runs once when `lock()` engages the manual lock. Success and failure both clear
+  that lock. Initialization and store changes never trigger the effect.
 
 Gate a single query without a factory — via the config option, or the `applyBarrier` operator
 on an already-created query/mutation (pass `null` to detach):

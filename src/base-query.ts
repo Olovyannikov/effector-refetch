@@ -7,6 +7,7 @@ import {
   is,
   merge,
   sample,
+  scopeBind,
   type Effect,
   type Event,
   type EventCallable,
@@ -84,10 +85,14 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // consumed by the createRequestFx handler on its first line — so it survives any
   // composition (attach, wrappers); plain effects simply never read it. The finally
   // clears an unconsumed slot so it can't leak into an unrelated later call.
-  const callEffect = (params: unknown, signal: AbortSignal): Promise<Result> => {
+  const callEffect = (
+    params: unknown,
+    signal: AbortSignal,
+    invoke: (params: Params) => Promise<Result> = effectFx,
+  ): Promise<Result> => {
     provideAbortSignal(signal);
     try {
-      return (effectFx as unknown as (p: unknown) => Promise<Result>)(params);
+      return invoke(params as Params);
     } finally {
       takeAbortSignal();
     }
@@ -729,12 +734,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     Error
   >({
     name: evName('prefetchRunFx'),
-    handler: async ({ params, mapped, adapter }) => ({
-      params,
-      mapped,
-      adapter,
-      result: await callEffect(mapped, NEVER_ABORTED),
-    }),
+    handler: async ({ params, mapped, adapter }) => {
+      // Prefetch bypasses dispatch. Bind the effect before waiting to retain this fork.
+      const invoke = barrierRef ? scopeBind(effectFx, { safe: true }) : effectFx;
+      if (barrierRef) await barrierRef.__.waitFx();
+      return { params, mapped, adapter, result: await callEffect(mapped, NEVER_ABORTED, invoke) };
+    },
   });
   sample({
     clock: prefetch,
