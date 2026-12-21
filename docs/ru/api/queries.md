@@ -13,7 +13,7 @@ const query = createQuery({
   contract,
   validate, // см. «HTTP и валидация»
   retry, // number | { times, delay?, filter?, suppressIntermediateErrors? }
-  cache, // true | { adapter?, staleAfter?, key?, purge?, swr?, dedupe? }
+  cache, // true | { adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }
   concurrency, // 'TAKE_LATEST' (по умолчанию) | 'TAKE_FIRST' | 'TAKE_EVERY'
   name, // метка для devtools
 });
@@ -210,12 +210,41 @@ cache(search, { staleAfter: 30_000, purge: loggedOut });
 
 ## Кэширование
 
-`cache: { adapter?, staleAfter?, key?, purge?, swr?, dedupe? }`
+`cache: { adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }`
 
 - **`swr: true`** — отдать устаревшую запись сразу, ревалидировать в фоне (`$stale` переходит `true` → `false`).
 - **`dedupe: true`** — склеить одинаковые in-flight запросы (по ключу) в один прогон эффекта.
 - Адаптеры: `inMemoryCache({ maxAge?, maxEntries?, onHit?, onMiss?, onExpired?, onEvicted? })` (LRU GC + события), `localStorageCache({ version?, maxAge? })` / `sessionStorageCache(...)` (поднимите `version`, чтобы инвалидировать старые данные), `voidCache`.
 - **`$queryCache`** — scope-оверрайд адаптера: `fork({ values: [[$queryCache, inMemoryCache()]] })` даёт каждому query этого scope изолированный кэш (мультитенантный SSR). См. [SSR-рецепт](/ru/recipes/ssr-and-testing#изоляция-кэша-на-запрос-querycache).
+
+При `cache: true` и `cache(query)` у каждого запроса в каждом форке свой кэш. Если передать
+один адаптер нескольким форкам, они будут использовать общее хранилище. На сервере создавайте
+отдельный адаптер для каждого входящего запроса.
+
+В общем адаптере ключ включает уникальное `name` запроса и ключ по параметрам после маппинга.
+У запроса без имени идентификатор действует только до перезапуска приложения. Чтобы два запроса
+делили записи и очищали их вместе, задайте одинаковый `cache.namespace`. Для этого нужны общий
+адаптер, одинаковые правила построения ключа и совместимый формат ответа.
+
+```ts
+const adapter = inMemoryCache();
+const cache = { adapter, namespace: 'products-v1' };
+const list = createQuery({ name: 'catalog', effect: listFx, cache });
+const preview = createQuery({ name: 'preview', effect: previewFx, cache });
+```
+
+Событие `purge` и инвалидация по тегу очищают только пространство имён запроса. Прямой вызов
+`adapter.purge()` по-прежнему очищает весь адаптер. Для своего постоянного хранилища реализуйте
+`purgePrefix(prefix)` или `dump()`. Без этих методов библиотека может удалить только те ключи,
+которые читала, записывала или восстанавливала через `hydrate` в этом экземпляре адаптера.
+
+### Миграция ключей кэша
+
+При обновлении с 0.27.x задайте запросам с постоянным кэшем уникальные имена, одинаковые на
+сервере и клиенте. Новый формат игнорирует старые ключи. Откажитесь от прежних снимков SSR
+и смените префикс хранилища, например на `localStorageCache({ prefix: 'catalog-v2:' })`.
+Первый запрос заново наполнит кэш. Удалите старый префикс, когда его перестанут использовать
+прежние клиенты. Передавайте снимки через `dehydrate` и `hydrate` без изменения ключей.
 
 ## Маппинг параметров (`source` / `mapParams`)
 

@@ -1,5 +1,4 @@
 import { is, merge, sample, type Event, type Unit, type Store } from 'effector';
-import { inMemoryCache } from './cache';
 import { stableStringify } from './utils';
 import { isTrigger, type Trigger } from './trigger';
 import type { Barrier } from './barrier';
@@ -51,7 +50,7 @@ export function retry<Q extends AnyQuery>(query: Q, opts: number | RetryConfig<a
 }
 
 /**
- * Add caching. `cache(query)` (in-memory) or `cache(query, { adapter, staleAfter, key, purge })`.
+ * Add caching. `cache(query)` (in-memory) or `cache(query, { adapter, namespace, staleAfter, key, purge })`.
  *
  * A `Store<number>` for `staleAfter` is accepted but **snapshotted** at setup (reads the
  * store's *default-scope* value via `getState`); it is not reactive and not fork/SSR-correct.
@@ -68,8 +67,8 @@ export function cache<Q extends AnyQuery>(query: Q, opts: boolean | CacheConfig<
   const staleAfter =
     cfg.staleAfter == null ? null : is.store(cfg.staleAfter) ? cfg.staleAfter.getState() : cfg.staleAfter;
   query.__.setCache({
-    adapter: cfg.adapter ?? inMemoryCache(),
-    privateAdapter: cfg.adapter == null,
+    adapter: cfg.adapter,
+    namespace: cfg.namespace,
     staleAfter,
     key: cfg.key ?? ((p: unknown) => stableStringify(p)),
     swr: !!cfg.swr,

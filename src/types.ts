@@ -79,6 +79,8 @@ export interface CacheAdapter {
   set(key: string, value: unknown, storedAt: number): void | Promise<void>;
   remove(key: string): void | Promise<void>;
   purge(): void | Promise<void>;
+  /** Remove all keys beginning with this exact prefix, including restored entries. */
+  purgePrefix?(prefix: string): void | Promise<void>;
   /**
    * Optional: list every stored entry for {@link dehydrate}. Adapters that can't
    * enumerate (e.g. `voidCache`) omit it; web-storage adapters persist themselves
@@ -88,13 +90,15 @@ export interface CacheAdapter {
 }
 
 export interface CacheConfig<Params = unknown> {
-  /** Storage implementation. Default: inMemoryCache(). */
+  /** Defaults to a private in-memory adapter per query and fork. */
   adapter?: CacheAdapter;
+  /** Share keys and invalidation across compatible queries on the same adapter. */
+  namespace?: string;
   /** ms after which a cached entry is considered stale. Default: Infinity (never). Inline accepts a reactive `Store<number>`. */
   staleAfter?: number | Store<number>;
   /** Cache key from params. Default: stable JSON of params. */
   key?: (params: Params) => string;
-  /** Event that clears the whole cache when fired. */
+  /** Event that clears this cache namespace when fired. */
   purge?: Event<unknown>;
   /**
    * Stale-while-revalidate: serve a stale entry immediately, then refetch in the
@@ -290,9 +294,9 @@ export interface ResolvedRetry<Error = unknown> {
 
 /** Resolved cache config the engine reads at runtime (operators produce it). */
 export interface ResolvedCache<Params = unknown> {
-  adapter: CacheAdapter;
-  /** Only the engine writes to the automatically allocated adapter. */
-  privateAdapter?: boolean;
+  adapter?: CacheAdapter;
+  /** Share keys and invalidation across compatible queries on the same adapter. */
+  namespace?: string;
   /** `null` = not explicitly configured — `$queryDefaults.staleAfter` (then Infinity) applies. */
   staleAfter: number | null;
   key: (params: Params) => string;

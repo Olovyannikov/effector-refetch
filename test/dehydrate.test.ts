@@ -12,7 +12,7 @@ describe('dehydrate / hydrate (cache transfer)', () => {
     });
 
     // "server": run a cached query so the cache fills
-    const serverQuery = createQuery({ effect: fx, cache: { adapter: server } });
+    const serverQuery = createQuery({ name: 'profile', effect: fx, cache: { adapter: server } });
     const scope = fork();
     await allSettled(serverQuery.start, { scope, params: 1 });
     expect(calls).toBe(1);
@@ -28,7 +28,7 @@ describe('dehydrate / hydrate (cache transfer)', () => {
     const client = inMemoryCache();
     hydrate(client, snapshot);
 
-    const clientQuery = createQuery({ effect: fx, cache: { adapter: client } });
+    const clientQuery = createQuery({ name: 'profile', effect: fx, cache: { adapter: client } });
     const clientScope = fork();
     await allSettled(clientQuery.start, { scope: clientScope, params: 1 });
 

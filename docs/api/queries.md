@@ -13,7 +13,7 @@ const query = createQuery({
   contract,
   validate, // see HTTP & validation
   retry, // number | { times, delay?, filter?, suppressIntermediateErrors? }
-  cache, // true | { adapter?, staleAfter?, key?, purge?, swr?, dedupe? }
+  cache, // true | { adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }
   concurrency, // 'TAKE_LATEST' (default) | 'TAKE_FIRST' | 'TAKE_EVERY'
   name, // devtools label
 });
@@ -208,12 +208,39 @@ timeout(search, 5000); // abort + fail a run that takes over 5s
 
 ## Caching
 
-`cache: { adapter?, staleAfter?, key?, purge?, swr?, dedupe? }`
+`cache: { adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }`
 
 - **`swr: true`** — serve a stale entry immediately, revalidate in the background (`$stale` flips `true` → `false`).
 - **`dedupe: true`** — coalesce identical in-flight requests (by key) into one effect run.
 - Adapters: `inMemoryCache({ maxAge?, maxEntries?, onHit?, onMiss?, onExpired?, onEvicted? })` (LRU GC + events), `localStorageCache({ version?, maxAge? })` / `sessionStorageCache(...)` (bump `version` to invalidate old data), `voidCache`.
 - **`$queryCache`** — scope-level adapter override: `fork({ values: [[$queryCache, inMemoryCache()]] })` gives every query in that scope an isolated cache (multi-tenant SSR). See the [SSR recipe](/recipes/ssr-and-testing#isolating-the-cache-per-request-querycache).
+
+`cache: true` and `cache(query)` allocate a private cache per query and fork. Passing the same
+adapter to multiple forks shares its storage. On the server, use a separate adapter per request.
+
+On a shared adapter each query uses its unique `name` and the mapped key. A query without a name
+gets a runtime-only identity. Set the same `cache.namespace` on two compatible queries to share
+entries and purges explicitly. They must use the same adapter, key semantics and response shape.
+
+```ts
+const adapter = inMemoryCache();
+const cache = { adapter, namespace: 'products-v1' };
+const list = createQuery({ name: 'catalog', effect: listFx, cache });
+const preview = createQuery({ name: 'preview', effect: previewFx, cache });
+```
+
+A query's `purge` event and tag invalidation clear its namespace. Calling `adapter.purge()`
+directly still clears the entire adapter. Custom persistent adapters should implement
+`purgePrefix(prefix)` or `dump()`. Without either, the library can remove only keys it has
+read, written or restored via `hydrate` on that adapter instance.
+
+### Cache key migration
+
+When upgrading from 0.27.x, give persisted queries unique, stable names on both server and client.
+The new format ignores old keys. Discard old SSR snapshots and switch web storage to a new prefix
+such as `localStorageCache({ prefix: 'catalog-v2:' })`. Let the first request refill the cache.
+Remove the old prefix only after older clients stop using it. Treat adapter keys as opaque and
+pass snapshots through `dehydrate` and `hydrate` unchanged.
 
 ## Params mapping (`source` / `mapParams`)
 

@@ -80,7 +80,7 @@ characterQuery.start(1); // origin loads automatically when the character resolv
 - **`effect`** — your `Effect<Params, Result, Error>`. (`handler: async params => …` is sugar that wraps it in `createEffect`.)
 - **`concurrency`** — `'TAKE_LATEST'` (default), `'TAKE_FIRST'`, `'TAKE_EVERY'`.
 - **`retry`** — `number` or `{ times, delay?, filter?, suppressIntermediateErrors? }`. Each retry is a real effect call (graph-level), visible in devtools. Helpers: `linearDelay`, `exponentialDelay`.
-- **`cache`** — `true` or `{ adapter?, staleAfter?, key?, purge?, swr?, dedupe? }`.
+- **`cache`** — `true` or `{ adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }`.
   - `swr: true` — serve a stale entry immediately and revalidate in the background (`$stale` flips `true` → `false` on fresh data).
   - `dedupe: true` — coalesce identical in-flight requests (by key) into a single effect run.
   - Adapters: `inMemoryCache({ maxAge?, maxEntries?, onHit?, onMiss?, onExpired?, onEvicted? })` (default, LRU GC + events), `localStorageCache({ version?, maxAge? })` / `sessionStorageCache({ version?, maxAge? })` (bump `version` to invalidate old data — migrations), `voidCache`.
@@ -303,7 +303,7 @@ directly and composable with a plain `attach` — cancellation survives the wrap
 > SSR note: in-flight controllers are tracked per query _instance_ (a closure
 > `Set`), not per scope. For isolated SSR you already build per-request units, so
 > this is a non-issue; just avoid sharing one query instance across concurrent
-> requests if you also call `cancel`. For cache isolation set `$queryCache` per fork.
+> requests if you also call `cancel`. For cache transfer set `$queryCache` per fork.
 
 ## Validation (contracts)
 
@@ -540,7 +540,9 @@ await allSettled(characterQuery.start, { scope, params: 1 });
 expect(scope.getState(originQuery.$data)).toBeTruthy();
 ```
 
-> Note: without `$queryCache` cache adapters hold module-level state shared across scopes. Set `fork({ values: [[$queryCache, inMemoryCache()]] })` per request for isolated, dehydratable SSR caches.
+> Automatic caches are private to each query and fork. Supplied adapters are shared by reference.
+> For SSR cache transfer, use a unique stable query name and a fresh adapter per request via
+> `fork({ values: [[$queryCache, inMemoryCache()]] })`. See [cache migration](./docs/api/queries.md#cache-key-migration).
 
 ## vs. farfetched
 

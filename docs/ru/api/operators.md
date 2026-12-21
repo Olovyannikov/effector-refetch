@@ -94,7 +94,7 @@ retry(userQuery, {
 
 ## `cache`
 
-`cache(query)` (in-memory) или конфиг (adapter / `staleAfter` / `key` / `swr` / `dedupe` /
+`cache(query)` (in-memory) или конфиг (`adapter` / `namespace` / `staleAfter` / `key` / `swr` / `dedupe` /
 `purge` / `fillOnAbort`).
 
 ```ts
