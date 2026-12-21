@@ -94,6 +94,27 @@ describe('QUEUE strategy', () => {
     void o1;
   });
 
+  it('a late cancelled write cannot release a replacement queue head', async () => {
+    const d = deferredEffect<number, string>();
+    const mutation = createMutation({ effect: d.fx, concurrency: 'QUEUE' });
+    const scope = fork();
+    const old = allSettled(mutation.start, { scope, params: 1 });
+    const cancel = allSettled(mutation.cancel, { scope });
+    const current = allSettled(mutation.start, { scope, params: 2 });
+    const queued = allSettled(mutation.start, { scope, params: 3 });
+
+    d.resolve(0, 'old');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(d.started).toEqual([1, 2]);
+    expect(scope.getState(mutation.$data)).toBeNull();
+
+    d.resolve(1, 'current');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    d.resolve(2, 'queued');
+    await Promise.all([old, cancel, current, queued]);
+    expect(scope.getState(mutation.$data)).toBe('queued');
+  });
+
   it('serialized writes: mutations with QUEUE apply in order', async () => {
     const applied: string[] = [];
     const d = deferredEffect<string, string>();
