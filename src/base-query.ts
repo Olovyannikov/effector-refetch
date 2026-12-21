@@ -167,14 +167,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     filter: ResolvedRetry<Error>['filter'];
     suppress: boolean;
   } | null = null;
-  let cacheRef: {
-    adapter: ResolvedCache<Params>['adapter'];
-    key: (p: Params) => string;
-    swr: boolean;
-    swrSilent: boolean;
-    dedupe: boolean;
-    fillOnAbort: boolean;
-  } | null = null;
+  let cacheRef: ResolvedCache<Params> | null = null;
   const dedupeKey = (mapped: unknown): string | null =>
     cacheRef && cacheRef.dedupe ? cacheRef.key(mapped as Params) : null;
   let validateRef: ((result: unknown, params: Params) => string[] | null) | null = null;
@@ -637,26 +630,38 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // fallback value is not server truth)
   const recovered = createEvent<{ params: Params; result: Result }>(evName('recovered'));
 
-  const lookupFx = createEffect({
-    name: evName('lookupFx'),
-    handler: async ({
+  // Invalid cache candidates are misses. Only a foreground request reports
+  // validation failures through the public query lifecycle.
+  const validForCache = (result: unknown, params: Params) => {
+    try {
+      return !validateRef || validateRef(result, params) === null;
+    } catch {
+      return false;
+    }
+  };
+
+  const lookup = async (request: {
+    params: Params;
+    mapped: unknown;
+    staleAfter: number;
+    adapter: CacheAdapter | null;
+  }) => {
+    const { params, mapped, staleAfter, adapter } = request;
+    const cfg = cacheRef;
+    const entry = cfg ? await (adapter ?? cfg.adapter).get(cacheKeyOf(mapped, adapter !== null)) : null;
+    // A caller-supplied adapter (including a fork override) may contain
+    // restored data. Only the private adapter has exclusively validated writes.
+    const trusted = adapter === null && cfg?.privateAdapter;
+    const hit = entry && (trusted || validForCache(entry.value, params)) ? entry : null;
+    return {
       params,
       mapped,
-      staleAfter,
       adapter,
-    }: {
-      params: Params;
-      mapped: unknown;
-      staleAfter: number;
-      adapter: CacheAdapter | null;
-    }) => {
-      const cfg = cacheRef;
-      if (!cfg) return { entry: null, params, mapped, fresh: false };
-      const entry = await (adapter ?? cfg.adapter).get(cacheKeyOf(mapped, adapter !== null));
-      const fresh = entry != null && Date.now() - entry.storedAt < staleAfter;
-      return { entry, params, mapped, fresh };
-    },
-  });
+      entry: hit,
+      fresh: hit !== null && Date.now() - hit.storedAt < staleAfter,
+    };
+  };
+  const lookupFx = createEffect({ name: evName('lookupFx'), handler: lookup });
   sample({
     clock: proceed,
     filter: (r) => !cacheRef || r.fresh,
@@ -728,25 +733,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
 
   // prefetch: warm the cache without touching $data/$status (cache-only; skips if fresh)
-  const prefetchLookupFx = createEffect({
-    name: evName('prefetchLookupFx'),
-    handler: async ({
-      params,
-      mapped,
-      staleAfter,
-      adapter,
-    }: {
-      params: Params;
-      mapped: unknown;
-      staleAfter: number;
-      adapter: CacheAdapter | null;
-    }) => {
-      const cfg = cacheRef;
-      if (!cfg) return { params, mapped, adapter, fresh: false };
-      const entry = await (adapter ?? cfg.adapter).get(cacheKeyOf(mapped, adapter !== null));
-      return { params, mapped, adapter, fresh: entry != null && Date.now() - entry.storedAt < staleAfter };
-    },
-  });
+  const prefetchLookupFx = createEffect({ name: evName('prefetchLookupFx'), handler: lookup });
   const prefetchRunFx = createEffect<
     { params: Params; mapped: unknown; adapter: CacheAdapter | null },
     { params: Params; mapped: unknown; result: Result; adapter: CacheAdapter | null },
@@ -784,7 +771,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     fn: ({ params: req }) => ({ params: req.params, mapped: req.mapped, adapter: req.adapter }),
     target: prefetchRunFx,
   });
-  sample({ clock: prefetchRunFx.doneData, target: setFx });
+  sample({
+    clock: prefetchRunFx.doneData,
+    filter: ({ result, params }) => validForCache(result, params),
+    target: setFx,
+  });
 
   // purge seam: an event (targetable by the cache() operator) sampled with the scope
   // adapter. In a SHARED scope adapter only this query's namespaced entries are removed
@@ -1488,14 +1479,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           cacheRef = null;
           return;
         }
-        cacheRef = {
-          adapter: cfg.adapter,
-          key: cfg.key,
-          swr: cfg.swr,
-          swrSilent: cfg.swrSilent,
-          dedupe: cfg.dedupe,
-          fillOnAbort: cfg.fillOnAbort,
-        };
+        cacheRef = cfg;
         staleAfterConst = cfg.staleAfter;
       },
       setValidate: (fn) => {

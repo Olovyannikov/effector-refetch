@@ -58,6 +58,11 @@ Status flags (farfetched-compatible, derived from `$status`, on queries **and** 
 `query.prefetch(params)` warms the cache for `params` **without** touching `$data`/`$status`
 (no-op without a cache, skips when already fresh) — e.g. prefetch the next page on hover.
 
+Prefetch checks `contract` and `validate` before caching the response. A failed check
+leaves the query state unchanged. Reads from a custom adapter or `$queryCache` also
+run these checks. Invalid entries trigger a new fetch and never appear in `$data`,
+even with stale-while-revalidate enabled.
+
 ::: tip keepPreviousData by default
 `$data` isn't cleared on a new `start` — it keeps the previous result until the new one
 arrives. So when params change, the old data stays visible while the new fetch runs
