@@ -31,7 +31,7 @@ isHttpError(error, 404); // ровно 404
 isHttpError(error, (s) => s >= 500); // любой 5xx
 isTimeoutError(error); // прерван по `timeout`
 isValidationError(error); // провал контракта / validate (сужает к .validationErrors)
-isRequestError(error); // любая нормализованная транспортная ошибка
+isRequestError(error); // любая нормализованная ошибка запроса
 ```
 
 ```ts
@@ -146,19 +146,38 @@ const userQuery = createJsonQuery<{ id: number }>({
 `POST`, возвращает `Mutation` (без cache / refresh / stale).
 
 ```ts
-import { createJsonMutation, invalidate } from 'effector-refetch';
+import { createJsonMutation, HTTP_METHODS, invalidate } from 'effector-refetch';
 
 const createUser = createJsonMutation<NewUser, User>({
   request: { url: 'https://api/users', body: (u) => u }, // метод по умолчанию POST
 });
 
-const deleteUser = createJsonMutation<number>({
+const deleteUser = createJsonMutation<number, null>({
   request: { url: (id) => `https://api/users/${id}`, method: HTTP_METHODS.DELETE },
 });
 
 invalidate({ on: createUser, refetch: usersQuery }); // рефетч списка при успехе
 createUser.mutate({ name: 'Ada' });
 ```
+
+### Пустые ответы и повторные запросы
+
+При HTTP-статусе `204` или `205` функции `createJsonRequestFx`, `createJsonQuery` и
+`createJsonMutation` возвращают `null` без чтения тела ответа. Если сервер всегда
+отвечает без тела, укажите тип ответа `null`, как в примере с `deleteUser` выше.
+Если сервер может вернуть и пользователя, укажите `User | null`. Это значение получают
+контракт, `validate` и `mapData`. По `$status` можно отличить успешный пустой ответ
+от начального состояния.
+
+Пустой или некорректный JSON при статусе `200` приводит к `RequestError` с
+`reason === 'parse'`. При сбое чтения тела ответа будет `reason === 'body'`.
+В обоих случаях исходное исключение доступно в `cause`, а повторы прекращаются.
+При HTTP-ошибке код ответа сохраняется, даже если в теле некорректный JSON.
+
+Если после успешного `POST`, `PUT`, `PATCH` или `DELETE` контракт или `validate`
+отклонит ответ, библиотека не повторит запись. При сетевом сбое до получения ответа
+по-прежнему действуют настройки `retry`. Для записей с повторами используйте ключи
+идемпотентности.
 
 ## createJsonRequestFx
 
@@ -183,7 +202,7 @@ const feed = createInfiniteQuery({
 
 ## Валидация (контракты)
 
-Проверяет ответ по схеме; провал превращается в **ретраябельную** `ValidationError`:
+Если контракт или `validate` отклоняет ответ, возникает `ValidationError`. Обычные запросы можно повторить при ошибке валидации. Для JSON-записи после успешного HTTP-ответа повторы прекращаются.
 
 ```ts
 import {

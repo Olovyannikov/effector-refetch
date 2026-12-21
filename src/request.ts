@@ -40,7 +40,10 @@ export interface RequestContext {
 export class RequestError extends Error {
   readonly status?: number;
   readonly data?: unknown;
+  /** JSON decoding uses 'parse' for malformed JSON and 'body' for read errors. */
   readonly reason?: unknown;
+  /** Original exception when a successful JSON response could not be decoded. */
+  declare readonly cause?: unknown;
 
   constructor(message: string, init?: { status?: number; data?: unknown; reason?: unknown }) {
     super(message);
@@ -50,6 +53,20 @@ export class RequestError extends Error {
     this.reason = init?.reason;
   }
 }
+
+/** @internal A 2xx response already arrived. Retrying could repeat a write. */
+export class JsonResponseError extends RequestError {
+  constructor(readonly cause: unknown) {
+    const malformed = cause instanceof SyntaxError;
+    super(malformed ? 'Invalid JSON response' : 'Failed to read response body', {
+      reason: malformed ? 'parse' : 'body',
+    });
+  }
+}
+
+/** @internal The per-attempt signal survives attach, unlike effect identity.
+ * Mark only JSON writes for which fetch already returned a successful status. */
+export const confirmedWrites = new WeakSet<AbortSignal>();
 
 /** True if `e` is a normalized {@link RequestError}. */
 export function isRequestError(e: unknown): e is RequestError {

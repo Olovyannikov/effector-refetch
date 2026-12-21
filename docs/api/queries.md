@@ -75,7 +75,7 @@ Share these across many queries with a [factory](/recipes/defaults).
 User callbacks run inside effector's pure computation graph, so a throw is converted
 instead of killing the tick: `mapParams` / `mapData` fail the run (`finished.fail`),
 `mapError` falls back to the raw error, `fallback` demotes to the plain failure,
-`validate` becomes a retryable validation failure; a throwing lane `key` degrades to the
+`validate` produces a `ValidationError`. A throwing lane `key` falls back to the
 single lane, and throwing `connectQuery` / `invalidate` predicates count as `false`.
 :::
 

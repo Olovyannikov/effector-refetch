@@ -1,5 +1,5 @@
 import { attach, is, type Store } from 'effector';
-import { createRequestFx, RequestError } from './request';
+import { confirmedWrites, createRequestFx, JsonResponseError, RequestError } from './request';
 import { createQuery } from './create-query';
 import { createMutation } from './create-mutation';
 import type {
@@ -88,7 +88,7 @@ const FIELDS = ['url', 'query', 'body', 'headers'] as const;
 /**
  * Build an abort-aware request effect from a declarative `request` config. Each
  * field may be sourced from a `Store` (resolved fork-correctly via `attach`).
- * Shared by `createJsonQuery` and `createJsonMutation`.
+ * Shared by all three JSON factories. Include null in Response for 204/205.
  */
 function buildRequestEffect<Params, Response>(
   request: JsonRequest<Params>,
@@ -139,7 +139,16 @@ function buildRequestEffect<Params, Response>(
       }
       throw new RequestError(`HTTP ${res.status} ${res.statusText}`.trim(), { status: res.status, data });
     }
-    return (await res.json()) as Response;
+    if (method !== 'GET') confirmedWrites.add(signal);
+    // Effector skips undefined store updates. A bodyless success must also
+    // replace previous data, so model it like a literal JSON null.
+    if (res.status === 204 || res.status === 205) return null as Response;
+    try {
+      return (await res.json()) as Response;
+    } catch (cause) {
+      if (signal.aborted) throw cause;
+      throw new JsonResponseError(cause);
+    }
   };
 
   if (!hasSources) {
@@ -170,6 +179,7 @@ function buildRequestEffect<Params, Response>(
  * (sourced fields included), abort-aware, normalized `RequestError`; returns an
  * effect you can pass anywhere (`createQuery` / `createMutation` /
  * `createInfiniteQuery` / `connectQuery`) instead of hand-writing `createRequestFx`.
+ * Include `null` in Response for endpoints that can return 204 or 205.
  *
  *   const getUserFx = createJsonRequestFx<{ id: number }, User>({
  *     url: ({ id }) => `/api/users/${id}`,
