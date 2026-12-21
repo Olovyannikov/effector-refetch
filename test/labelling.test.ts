@@ -41,7 +41,7 @@ describe('deep devtools labelling', () => {
       'user.failed',
       'user.finalFail',
       'user.$runId',
-      'user.$retryWaits',
+      'user.$activeRuns',
     ]) {
       expect(names).toContain(seam);
     }

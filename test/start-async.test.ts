@@ -310,10 +310,21 @@ it('does not dedupe a new start into an already superseded run', async () => {
   const d = deferredEffect<string, string>();
   const query = createQuery({ effect: d.fx, cache: { dedupe: true } });
   const scope = fork();
-  const first = allSettled(query.startAsync, { scope, params: 'a' });
-  const middle = allSettled(query.startAsync, { scope, params: 'b' });
-  const last = allSettled(query.startAsync, { scope, params: 'a' });
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  // Wait for each cache miss so all three transports really overlap.
+  const launch = async (params: string) => {
+    let signal!: () => void;
+    const started = new Promise<void>((resolve) => {
+      signal = resolve;
+    });
+    const stop = createWatch({ unit: d.fx, scope, fn: signal });
+    const result = allSettled(query.startAsync, { scope, params });
+    await started;
+    stop();
+    return { result };
+  };
+  const { result: first } = await launch('a');
+  const { result: middle } = await launch('b');
+  const { result: last } = await launch('a');
   d.resolveAll('ok');
   expect(d.started).toEqual(['a', 'b', 'a']);
   expect(await last).toEqual({ status: 'done', value: 'ok' });

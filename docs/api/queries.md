@@ -14,7 +14,7 @@ const query = createQuery({
   validate, // see HTTP & validation
   retry, // number | { times, delay?, filter?, suppressIntermediateErrors? }
   cache, // true | { adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }
-  concurrency, // 'TAKE_LATEST' (default) | 'TAKE_FIRST' | 'TAKE_EVERY'
+  concurrency, // 'TAKE_LATEST' (default) | 'TAKE_FIRST' | 'TAKE_EVERY' | 'QUEUE'
   name, // devtools label
 });
 ```
@@ -22,11 +22,11 @@ const query = createQuery({
 ## Options
 
 - **`effect`** — your `Effect<Params, Result, Error>`. `handler: async params => …` is sugar.
-- **`concurrency`** — how overlapping runs behave:
-  - `TAKE_LATEST` (default) — new run supersedes & aborts the previous.
+- **`concurrency`** — each accepted run reserves its lane before reading the cache and keeps it through retry delays.
+  - `TAKE_LATEST` (default) — a new run supersedes the previous one. Late cache reads cannot update data or start a request.
   - `TAKE_FIRST` — ignore new runs while one is in flight.
   - `TAKE_EVERY` — every run applies (last result wins `$data`).
-  - `QUEUE` — runs execute strictly one after another (per lane); failures don't break the chain.
+  - `QUEUE` — the next run waits for the previous run to succeed or exhaust its retries, even before reading the cache.
   - Object form `{ strategy?, key?: (params) => string }` adds **concurrency lanes**: runs
     whose params map to the same key compete with each other, different lanes are
     independent (refreshing one row doesn't cancel its neighbours). `cancel`/`reset` still
@@ -46,7 +46,7 @@ const query = createQuery({
 - **`source` / `mapParams`** — map public params (+ `source` store values, read fork-correctly) into the effect's params before every run (see [Params mapping](#params-mapping-source-mapparams)).
 - **`tags`** — invalidation tags: a matching [`invalidateTag(...)`](/api/mutations#invalidatetag) purges the query's cache namespace and refetches it with its last params.
 
-`$pending` is true for **any** in-flight run. To tell a first load from a background
+`$pending` stays true while any lane is busy, including cache reads and retry delays. To tell a first load from a background
 refetch: `$isInitialLoading` — in flight with no real data yet (placeholder doesn't count;
 `initialData` does) — show a skeleton; `$isRefetching` — in flight over existing data
 (refetch / polling / SWR revalidation) — keep the data visible, show a corner spinner.
@@ -213,7 +213,7 @@ timeout(search, 5000); // abort + fail a run that takes over 5s
 `cache: { adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }`
 
 - **`swr: true`** — serve a stale entry immediately, revalidate in the background (`$stale` flips `true` → `false`).
-- **`dedupe: true`** — coalesce identical in-flight requests (by key) into one effect run.
+- **`dedupe: true`** — calls with the same cache key in one lane share a run, including retry delays. `QUEUE` keeps each call separate.
 - Adapters: `inMemoryCache({ maxAge?, maxEntries?, onHit?, onMiss?, onExpired?, onEvicted? })` (LRU GC + events), `localStorageCache({ version?, maxAge? })` / `sessionStorageCache(...)` (bump `version` to invalidate old data), `voidCache`.
 - **`$queryCache`** — scope-level adapter override: `fork({ values: [[$queryCache, inMemoryCache()]] })` gives every query in that scope an isolated cache (multi-tenant SSR). See the [SSR recipe](/recipes/ssr-and-testing#isolating-the-cache-per-request-querycache).
 

@@ -14,7 +14,7 @@ const query = createQuery({
   validate, // см. «HTTP и валидация»
   retry, // number | { times, delay?, filter?, suppressIntermediateErrors? }
   cache, // true | { adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }
-  concurrency, // 'TAKE_LATEST' (по умолчанию) | 'TAKE_FIRST' | 'TAKE_EVERY'
+  concurrency, // 'TAKE_LATEST' (по умолчанию) | 'TAKE_FIRST' | 'TAKE_EVERY' | 'QUEUE'
   name, // метка для devtools
 });
 ```
@@ -22,11 +22,11 @@ const query = createQuery({
 ## Опции
 
 - **`effect`** — ваш `Effect<Params, Result, Error>`. `handler: async params => …` — сахар.
-- **`concurrency`** — поведение при пересекающихся запусках:
-  - `TAKE_LATEST` (по умолчанию) — новый запуск вытесняет и прерывает предыдущий.
+- **`concurrency`** — каждый принятый запрос занимает полосу до чтения кеша и удерживает её во время пауз между попытками.
+  - `TAKE_LATEST` (по умолчанию) — новый запуск вытесняет предыдущий. Запоздалый ответ кеша не изменит данные и не запустит сетевой запрос.
   - `TAKE_FIRST` — игнорировать новые запуски, пока один в полёте.
   - `TAKE_EVERY` — применяются все (в `$data` побеждает последний результат).
-  - `QUEUE` — прогоны идут строго по очереди (внутри полосы); ошибки цепочку не рвут.
+  - `QUEUE` — следующий запрос начинает читать кеш только после успеха или окончательной ошибки предыдущего.
   - Объектная форма `{ strategy?, key?: (params) => string }` добавляет **полосы (lanes)**:
     запуски с одинаковым ключом конкурируют между собой, разные полосы независимы
     (обновление одной строки не отменяет соседние). `cancel`/`reset` затрагивают все полосы;
@@ -46,7 +46,7 @@ const query = createQuery({
 - **`source` / `mapParams`** — маппинг публичных params (+ значений сторов из `source`, читаются fork-корректно) в параметры эффекта перед каждым прогоном (см. [Маппинг параметров](#маппинг-параметров-source-mapparams)).
 - **`tags`** — теги инвалидации: совпавший [`invalidateTag(...)`](/ru/api/mutations#invalidatetag) чистит кэш-неймспейс запроса и перезапрашивает его с последними params.
 
-`$pending` истинно для **любого** прогона. Отличить первую загрузку от фонового рефетча:
+`$pending` остаётся истинным, пока занята хотя бы одна полоса, включая чтение кеша и паузы между попытками. Отличить первую загрузку от фонового рефетча:
 `$isInitialLoading` — прогон без реальных данных (плейсхолдер не считается; `initialData` —
 считается) — показывайте скелетон; `$isRefetching` — прогон поверх имеющихся данных
 (refetch / поллинг / SWR-ревалидация) — данные видимы, спиннер в углу.
@@ -216,7 +216,7 @@ cache(search, { staleAfter: 30_000, purge: loggedOut });
 `cache: { adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }`
 
 - **`swr: true`** — отдать устаревшую запись сразу, ревалидировать в фоне (`$stale` переходит `true` → `false`).
-- **`dedupe: true`** — склеить одинаковые in-flight запросы (по ключу) в один прогон эффекта.
+- **`dedupe: true`** — вызовы с одинаковым ключом кеша в одной полосе объединяются даже во время пауз между попытками. В режиме `QUEUE` каждый вызов остаётся в очереди отдельно.
 - Адаптеры: `inMemoryCache({ maxAge?, maxEntries?, onHit?, onMiss?, onExpired?, onEvicted? })` (LRU GC + события), `localStorageCache({ version?, maxAge? })` / `sessionStorageCache(...)` (поднимите `version`, чтобы инвалидировать старые данные), `voidCache`.
 - **`$queryCache`** — scope-оверрайд адаптера: `fork({ values: [[$queryCache, inMemoryCache()]] })` даёт каждому query этого scope изолированный кэш (мультитенантный SSR). См. [SSR-рецепт](/ru/recipes/ssr-and-testing#изоляция-кэша-на-запрос-querycache).
 
