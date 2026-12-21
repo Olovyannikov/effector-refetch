@@ -440,9 +440,9 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
    * mapped data and rejects on failure or discard ({@link AbortReason} in the message).
    * `useUnit(query.startAsync)` gives a scope-bound promise-returning function; in tests,
    * `(await allSettled(query.startAsync, { scope, params })).value` is the data.
-   * Concurrent calls are matched to settles by params (deep equality) — two scopes
-   * running identical params at the same instant may swap results; use `allSettled` +
-   * `scope.getState` where that matters.
+   * Each caller receives its own outcome, even with identical params. Explicit cache
+   * deduplication joins callers to one execution. Cancelling a barrier wait rejects
+   * that caller without opening the barrier.
    */
   startAsync: Effect<Params, Mapped>;
   /** Re-run, bypassing cache freshness. */
