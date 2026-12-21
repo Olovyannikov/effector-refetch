@@ -5,11 +5,12 @@ import {
   createEffect,
   createEvent,
   createStore,
+  createWatch,
   fork,
   sample,
   type Effect,
 } from 'effector';
-import { applyBarrier, createBarrier, createQuery, createQueryFactory } from '../src';
+import { applyBarrier, createBarrier, createMutation, createQuery, createQueryFactory } from '../src';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -44,6 +45,40 @@ describe('cancel settles status (no stuck pending)', () => {
     await allSettled(query.cancel, { scope });
     expect(scope.getState(query.$status)).toBe('done');
   });
+});
+
+describe('mutations waiting for a barrier', () => {
+  for (const concurrency of ['TAKE_EVERY', 'QUEUE'] as const) {
+    it.each(['cancel', 'reset'] as const)(
+      '%s invalidates blocked writes under ' + concurrency,
+      async (action) => {
+        const barrier = createBarrier({ active: true });
+        const sent: string[] = [];
+        const mutation = createMutation({
+          effect: createEffect((id: string) => sent.push(id)),
+          barrier,
+          concurrency,
+        });
+        const scope = fork();
+        const other = fork();
+        const discarded: unknown[] = [];
+        createWatch({ unit: mutation.aborted, scope, fn: (event) => discarded.push(event) });
+
+        const old = allSettled(mutation.start, { scope, params: 'old' });
+        const separate = allSettled(mutation.start, { scope: other, params: 'other' });
+        const stop = allSettled(mutation[action], { scope });
+        const current = allSettled(mutation.start, { scope, params: 'new' });
+        await allSettled(barrier.unlock, { scope });
+        await Promise.all([old, stop, current]);
+        expect(sent).toEqual(['new']);
+        expect(discarded).toEqual([{ params: 'old', reason: 'cancelled' }]);
+
+        await allSettled(barrier.unlock, { scope: other });
+        await separate;
+        expect(sent).toEqual(['new', 'other']);
+      },
+    );
+  }
 });
 
 describe('createBarrier', () => {
