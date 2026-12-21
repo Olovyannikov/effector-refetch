@@ -560,9 +560,9 @@ See the **[honest, up-to-date comparison](https://olovyannikov.github.io/effecto
 
 ## Status
 
-Pre-1.0, actively developed. Implemented and tested (177 tests via `fork`/`allSettled` + happy-dom):
+Pre-1.0, actively developed. The test suite covers
 queries, mutations, invalidation, optimistic/list updates, retry/cache/concurrency/`timeout`/
 `keepFresh`/`applyBarrier` operators, validation contracts, `createJsonQuery`/`createJsonMutation`,
 `createInfiniteQuery` (bidirectional), `combineQueries`, the `@@trigger` protocol, router integration,
 barriers (auth + offline), SSR cache dehydrate/hydrate, React/Vue/Solid bindings + React Suspense,
-and visual devtools. The 1.0 tag awaits community feedback. See the [roadmap](./ROADMAP.md).
+and visual devtools. See the [roadmap](./ROADMAP.md) for open reliability issues and the 1.0 release criteria.
