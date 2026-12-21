@@ -1,5 +1,11 @@
 # effector-refetch
 
+## 0.27.0
+
+### Minor Changes
+
+- 24b3616: Support `createBarrier({ active: true })` for an initial lock and `active: $store` for reactive barriers. Query prefetch now waits for the barrier before calling the effect.
+
 ## 0.26.3
 
 ### Patch Changes
