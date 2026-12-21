@@ -50,7 +50,7 @@ const fetchUserFx = createEffect((id: number) => fetch(`/api/users/${id}`).then(
 const userQuery = createQuery({
   effect: fetchUserFx, // required: a real Effect (or `handler: (p) => Promise<R>`)
   retry: 3, // number | { times, delay, filter, suppressIntermediateErrors }
-  cache: true, // true | { adapter, staleAfter, key, swr (| {silent}), dedupe, fillOnAbort }
+  cache: true, // true | { adapter, namespace, staleAfter, key, swr (| {silent}), dedupe, fillOnAbort }
   debounce: 300, // wait before running; a newer same-lane run during the wait wins (pre-network)
   fallback: [], // recover a FINAL failure into data (value | ({error, params}) => value); not cached
   concurrency: 'TAKE_LATEST', // 'TAKE_LATEST' (default) | 'TAKE_FIRST' | 'TAKE_EVERY' | 'QUEUE' (serialized)
@@ -177,7 +177,7 @@ the cache by the mapped params — a hand-rolled `attach` leaves the cache on pu
 
 ## Caching
 
-`cache: true` is in-memory + `staleAfter: Infinity`. Adapters: `inMemoryCache`,
+`cache: true` uses private memory per query and fork with `staleAfter: Infinity`. Adapters: `inMemoryCache`,
 `localStorageCache`, `sessionStorageCache`, `voidCache`. Options: `staleAfter`, `key`,
 `swr` (serve stale then revalidate), `dedupe` (coalesce in-flight by key).
 `getQueryData`/`setQueryData` read/write the cache imperatively.
@@ -219,10 +219,10 @@ expect(scope.getState(userQuery.$data)).toEqual(/* ... */);
 - **Do not `await allSettled` for polling, infinite timers, or barrier-gated runs that stay busy**
   — the scope never goes idle. Fire the trigger, assert/advance, then resolve.
 - Tests must avoid real timers/network; model delays inside the effect handler.
-- **Cache isolation for SSR**: `fork({ values: [[$queryCache, inMemoryCache()]] })` per request —
-  every query in that scope gets an isolated adapter (entries namespaced per query by
-  `name` ?? effect sid); transfer with `dehydrate(cache)` / `hydrate(cache, snapshot)`.
-  Without `$queryCache` adapters are module-level and shared across scopes.
+- **SSR cache transfer** uses `fork({ values: [[$queryCache, inMemoryCache()]] })` per request.
+  Give queries stable unique names and transfer entries via `dehydrate(cache)` / `hydrate(cache, snapshot)`.
+  Reusing a supplied adapter shares storage across forks. Use the same `cache.namespace` on
+  compatible queries only when they should share entries and invalidation on that adapter.
 - **Store-layer transfer needs NO effector plugin**: public stores carry explicit stable sids
   (`er/<name>/$data`, …) — `serialize(scope)` → `fork({ values })` restores $data/$status with
   no flash. Give queries a stable `name`; the USER's own stores still need explicit sids.

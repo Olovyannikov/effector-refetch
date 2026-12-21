@@ -28,7 +28,7 @@ export interface IntrospectionContext<Params, Error> {
   lookupDone: Event<{ fresh: boolean; params: Params; entry: unknown }>;
   /** A cache READ that rejected — a flaky adapter, or a throwing `cache.key`. */
   lookupFail: Event<{
-    params: { params: Params; mapped: unknown; staleAfter: number; adapter: unknown };
+    params: { params: Params };
     error: NativeError;
   }>;
   scheduleRetry: Event<{

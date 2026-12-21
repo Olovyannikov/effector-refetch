@@ -30,10 +30,11 @@ import type {
 } from './types';
 import { ValidationError } from './validation';
 import { provideAbortSignal, RequestError, takeAbortSignal } from './request';
-import { $queryCache } from './cache';
+import { $queryCache, inMemoryCache } from './cache';
 import { $queryDefaults, type QueryDefaults } from './defaults';
 import { replaceEqualDeep, stableStringify } from './utils';
 import { makeTrigger } from './trigger';
+import { cachePrefix, purgeNamespace, rememberKey } from './engine/cache';
 import { setupPolling } from './engine/polling';
 import { setupIntrospection } from './engine/introspection';
 
@@ -120,15 +121,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     }
   };
 
-  // per-query namespace inside a SHARED scope adapter ($queryCache): name -> effect
-  // sid (stable across server/client with the effector plugin) -> creation counter
-  const cacheScopeId: string =
-    config.name ?? (effectFx as { sid?: string | null }).sid ?? `q${++queryCounter}`;
-  // only called on cache paths, where cacheRef is guaranteed non-null
-  const cacheKeyOf = (mapped: unknown, scoped: boolean): string => {
-    const key = cacheRef!.key(mapped as Params);
-    return scoped ? `${cacheScopeId}:${key}` : key;
-  };
+  // Keep the existing public store sids independent of cache key migration.
+  const storeId: string = config.name ?? (effectFx as { sid?: string | null }).sid ?? `q${++queryCounter}`;
 
   // devtools labelling: name the public units when a `name` (or `debug`) is given
   const ns = config.name ?? (config.debug ? 'query' : undefined);
@@ -137,9 +131,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // SSR: explicit stable sids make the public stores travel through effector's
   // `serialize(scope)` without the babel/SWC plugin (which never processes a
   // prebuilt node_modules dist). Stability across separate server/client bundles
-  // follows cacheScopeId — same caveat as cache namespacing: give the query a
-  // `name` when the two bundles may initialize modules in a different order.
-  const ser = (suffix: string) => ({ ...nm(suffix), sid: `er/${cacheScopeId}/${suffix}` });
+  // requires a stable query name when module initialization order differs.
+  const ser = (suffix: string) => ({ ...nm(suffix), sid: `er/${storeId}/${suffix}` });
   // runtime-only stores: never meaningful to transfer — silence serialize errors
   const ign = (suffix: string) => ({ ...nm(suffix), serialize: 'ignore' as const });
 
@@ -167,7 +160,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     filter: ResolvedRetry<Error>['filter'];
     suppress: boolean;
   } | null = null;
-  let cacheRef: ResolvedCache<Params> | null = null;
+  let cacheRef: (ResolvedCache<Params> & { prefix: string }) | null = null;
   const dedupeKey = (mapped: unknown): string | null =>
     cacheRef && cacheRef.dedupe ? cacheRef.key(mapped as Params) : null;
   let validateRef: ((result: unknown, params: Params) => string[] | null) | null = null;
@@ -640,23 +633,39 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     }
   };
 
+  // Allocate on first use, including prefetch and forced refresh. A mutable
+  // adapter in a store's initial state would be shared by all forks.
+  const $privateCache = createStore<CacheAdapter | null>(null, ign('$privateCache')).on(
+    [proceed, prefetch],
+    (local) => local ?? (cacheRef && !cacheRef.adapter ? inMemoryCache() : null),
+  );
+  const $cacheSource = combine({ override: $queryCache, local: $privateCache });
+  type CacheSource = { override: CacheAdapter | null; local: CacheAdapter | null };
+  const storageOf = (source: CacheSource) => source.override ?? cacheRef?.adapter ?? source.local;
+  const cacheKeyOf = (cfg: NonNullable<typeof cacheRef>, mapped: unknown) =>
+    cfg.prefix + cfg.key(mapped as Params);
+
   const lookup = async (request: {
     params: Params;
     mapped: unknown;
     staleAfter: number;
-    adapter: CacheAdapter | null;
+    cacheSource: CacheSource;
   }) => {
-    const { params, mapped, staleAfter, adapter } = request;
+    const { params, mapped, staleAfter, cacheSource } = request;
     const cfg = cacheRef;
-    const entry = cfg ? await (adapter ?? cfg.adapter).get(cacheKeyOf(mapped, adapter !== null)) : null;
+    const storage = storageOf(cacheSource);
+    if (!cfg || !storage) return { params, mapped, cacheSource, entry: null, fresh: false };
+    const key = cacheKeyOf(cfg, mapped);
+    const entry = await storage.get(key);
+    if (entry) rememberKey(storage, key);
     // A caller-supplied adapter (including a fork override) may contain
     // restored data. Only the private adapter has exclusively validated writes.
-    const trusted = adapter === null && cfg?.privateAdapter;
+    const trusted = storage === cacheSource.local;
     const hit = entry && (trusted || validForCache(entry.value, params)) ? entry : null;
     return {
       params,
       mapped,
-      adapter,
+      cacheSource,
       entry: hit,
       fresh: hit !== null && Date.now() - hit.storedAt < staleAfter,
     };
@@ -670,13 +679,13 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
   sample({
     clock: proceed,
-    source: { stale: $staleAfterSrc, adapter: $queryCache, defs: $queryDefaults },
+    source: { stale: $staleAfterSrc, cacheSource: $cacheSource, defs: $queryDefaults },
     filter: (_s, r) => !!cacheRef && !r.fresh,
-    fn: ({ stale, adapter, defs }, r) => ({
+    fn: ({ stale, cacheSource, defs }, r) => ({
       params: r.params,
       mapped: r.mapped,
       staleAfter: staleOf(stale, defs),
-      adapter,
+      cacheSource,
     }),
     target: lookupFx,
   });
@@ -719,56 +728,59 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   const setFx = createEffect({
     name: evName('setFx'),
-    handler: (p: { params: Params; mapped: unknown; result: Result; adapter: CacheAdapter | null }) => {
-      const cfg = cacheRef;
-      if (cfg) (p.adapter ?? cfg.adapter).set(cacheKeyOf(p.mapped, p.adapter !== null), p.result, Date.now());
+    handler: (p: { params: Params; mapped: unknown; result: Result; cacheSource: CacheSource }) => {
+      const storage = storageOf(p.cacheSource);
+      if (!cacheRef || !storage) return;
+      const key = cacheKeyOf(cacheRef, p.mapped);
+      rememberKey(storage, key);
+      return storage.set(key, p.result, Date.now());
     },
   });
   sample({
     clock: acceptedDone,
-    source: $queryCache,
+    source: $cacheSource,
     filter: () => !!cacheRef,
-    fn: (adapter, p) => ({ ...p, adapter }),
+    fn: (cacheSource, p) => ({ ...p, cacheSource }),
     target: setFx,
   });
 
   // prefetch: warm the cache without touching $data/$status (cache-only; skips if fresh)
   const prefetchLookupFx = createEffect({ name: evName('prefetchLookupFx'), handler: lookup });
   const prefetchRunFx = createEffect<
-    { params: Params; mapped: unknown; adapter: CacheAdapter | null },
-    { params: Params; mapped: unknown; result: Result; adapter: CacheAdapter | null },
+    { params: Params; mapped: unknown; cacheSource: CacheSource },
+    { params: Params; mapped: unknown; result: Result; cacheSource: CacheSource },
     Error
   >({
     name: evName('prefetchRunFx'),
-    handler: async ({ params, mapped, adapter }) => {
+    handler: async ({ params, mapped, cacheSource }) => {
       // Prefetch bypasses dispatch. Bind the effect before waiting to retain this fork.
       const invoke = barrierRef ? scopeBind(effectFx, { safe: true }) : effectFx;
       if (barrierRef) await barrierRef.__.waitFx();
-      return { params, mapped, adapter, result: await callEffect(mapped, NEVER_ABORTED, invoke) };
+      return { params, mapped, cacheSource, result: await callEffect(mapped, NEVER_ABORTED, invoke) };
     },
   });
   sample({
     clock: prefetch,
-    source: { src: $mapSrc, stale: $staleAfterSrc, adapter: $queryCache, defs: $queryDefaults },
+    source: { src: $mapSrc, stale: $staleAfterSrc, cacheSource: $cacheSource, defs: $queryDefaults },
     filter: () => !!cacheRef,
-    fn: ({ src, stale, adapter, defs }, params) => ({
+    fn: ({ src, stale, cacheSource, defs }, params) => ({
       params,
       mapped: mapOf(params, src),
       staleAfter: staleOf(stale, defs),
-      adapter,
+      cacheSource,
     }),
     target: prefetchLookupFx,
   });
   sample({
     clock: prefetchLookupFx.doneData,
     filter: ({ fresh }) => !fresh,
-    fn: ({ params, mapped, adapter }) => ({ params, mapped, adapter }),
+    fn: ({ params, mapped, cacheSource }) => ({ params, mapped, cacheSource }),
     target: prefetchRunFx,
   });
   // same as the main path: an unreadable entry is unknown, not fresh
   sample({
     clock: prefetchLookupFx.fail,
-    fn: ({ params: req }) => ({ params: req.params, mapped: req.mapped, adapter: req.adapter }),
+    fn: ({ params: req }) => ({ params: req.params, mapped: req.mapped, cacheSource: req.cacheSource }),
     target: prefetchRunFx,
   });
   sample({
@@ -777,33 +789,16 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     target: setFx,
   });
 
-  // purge seam: an event (targetable by the cache() operator) sampled with the scope
-  // adapter. In a SHARED scope adapter only this query's namespaced entries are removed
-  // (via dump), so one query's purge can't wipe its neighbours.
   const purgeRequested = createEvent<void>(evName('purge'));
   const purgeFx = createEffect({
     name: evName('purgeFx'),
-    handler: ({ adapter }: { adapter: CacheAdapter | null }) => {
-      const cfg = cacheRef;
-      if (!cfg) return;
-      if (!adapter) {
-        cfg.adapter.purge();
-        return;
-      }
-      if (typeof adapter.dump === 'function') {
-        const prefix = `${cacheScopeId}:`;
-        for (const entry of adapter.dump()) if (entry.key.startsWith(prefix)) adapter.remove(entry.key);
-      } else {
-        adapter.purge();
-      }
+    handler: (source: CacheSource) => {
+      const storage = storageOf(source);
+      if (!cacheRef || !storage) return;
+      return storage === source.local ? storage.purge() : purgeNamespace(storage, cacheRef.prefix);
     },
   });
-  sample({
-    clock: purgeRequested,
-    source: $queryCache,
-    fn: (adapter) => ({ adapter }),
-    target: purgeFx,
-  });
+  sample({ clock: purgeRequested, source: $cacheSource, target: purgeFx });
 
   // dedupe gate: drop a run whose key is already in flight (coalesce) — per scope
   const toRun = createEvent<{ params: Params; mapped: unknown; swr?: boolean }>(evName('toRun'));
@@ -896,7 +891,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // (validation permitting) — only its connection to $data/status was severed
   sample({
     clock: runFx.done,
-    source: { ...runState, adapter: $queryCache },
+    source: { ...runState, cacheSource: $cacheSource },
     filter: (s, { result }) => {
       if (!cacheRef?.fillOnAbort || currentIn(s, result) || result.runId <= s.cancelledThrough) return false;
       try {
@@ -905,11 +900,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         return false;
       }
     },
-    fn: ({ adapter }, { result }) => ({
+    fn: ({ cacheSource }, { result }) => ({
       params: result.params,
       mapped: result.mapped,
       result: result.result,
-      adapter,
+      cacheSource,
     }),
     target: setFx,
   });
@@ -1479,7 +1474,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           cacheRef = null;
           return;
         }
-        cacheRef = cfg;
+        cacheRef = { ...cfg, prefix: cachePrefix(config.name, cfg.namespace) };
         staleAfterConst = cfg.staleAfter;
       },
       setValidate: (fn) => {

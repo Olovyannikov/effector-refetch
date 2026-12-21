@@ -27,9 +27,8 @@ Bindings are scope-aware: React via `<Provider value={scope}>`, Vue via the
 
 ### Isolating the cache per request (`$queryCache`)
 
-By default a query's cache adapter is module-level — shared by every scope. For multi-tenant
-SSR set **`$queryCache`** per fork: every query in that scope reads/writes an isolated adapter,
-so concurrent requests can never see each other's data:
+With `cache: true` each fork gets a private cache. To transfer entries to the client or override
+configured adapters, create a fresh adapter per request and supply it via **`$queryCache`**.
 
 ```ts
 import { $queryCache, inMemoryCache, dehydrate, hydrate } from 'effector-refetch';
@@ -48,18 +47,13 @@ await allSettled($queryCache, { scope: clientScope, params: clientCache }); // s
 // cached keys now hit instead of refetching
 ```
 
-**No effector babel/SWC plugin needed for either layer.** The public stores (`$data` /
-`$status` / `$error` / `$params` / …) carry explicit stable sids (`er/<name>/$data`), so
-`serialize(scope)` picks them up even though the library ships prebuilt (bundler plugins never
-process `node_modules`); internal machinery stores are `serialize: 'ignore'`. Cache entries are
-namespaced the same way — `name` ?? the effect's sid ?? a creation counter. Give queries stable
-**`name`s** when the server and client bundles may initialize modules in a different order
-(sids and cache namespaces both follow the name). `$queryCache` is excluded from
-`serialize(scope)` automatically.
+`serialize(scope)` works without an Effector plugin. Public stores have explicit sids
+(`er/<name>/$data`). Internal stores and `$queryCache` are excluded from serialization.
+Give each query a unique, stable `name` on both server and client. Anonymous queries
+have runtime-only cache identities.
 
-Only adapters that can enumerate entries (e.g. `inMemoryCache`) are dehydratable; web-storage
-adapters already persist themselves. Without `$queryCache` everything works as before — the
-per-query adapter is used (fine for a single-client app). Barriers remain global by design.
+`dehydrate` requires an adapter with `dump()`, such as `inMemoryCache`. Web storage adapters
+persist their own entries. See [cache key migration](/api/queries#cache-key-migration) when upgrading.
 
 ### Persisting on the client
 
@@ -82,7 +76,6 @@ Full runnable flow: [`examples/ssr.ts`](https://github.com/Olovyannikov/effector
 
 - Sourced config (`Store` for `concurrency` / `retry.times` / `cache.staleAfter` / `enabled`)
   is **fork-correct** — each scope sees its own value.
-- Cache isolation for SSR: set `$queryCache` per fork (above). Without it, cache adapters
-  hold module-level state shared across scopes.
+- Reusing a supplied adapter across forks shares its entries.
 - In-flight `AbortController`s are tracked per query _instance_; avoid sharing one query
   instance across concurrent SSR requests if you also call `cancel`.

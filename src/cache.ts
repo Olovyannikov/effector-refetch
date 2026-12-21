@@ -1,4 +1,5 @@
 import { createStore } from 'effector';
+import { rememberKey } from './engine/cache';
 import type { CacheAdapter, CacheEntry } from './types';
 
 /**
@@ -17,11 +18,9 @@ import type { CacheAdapter, CacheEntry } from './types';
  *   const scope = fork({ values: payload.values });
  *   await allSettled($queryCache, { scope, params: cache }); // stores are callable
  *
- * `null` (default) — every query uses its own configured adapter (module-level,
- * shared across scopes; fine for a single-client app). In a shared scope adapter,
- * entries are namespaced per query: `name` ?? the effect's sid ?? a creation
- * counter — give queries stable `name`s when the server and client bundles may
- * initialize modules in a different order.
+ * With the default `null`, automatic caches are private to each query and
+ * fork. A supplied adapter is shared by reference. Set a unique stable query
+ * name for persistence or SSR transfer, or use cache.namespace to share entries.
  */
 export const $queryCache = createStore<CacheAdapter | null>(null, {
   serialize: 'ignore',
@@ -116,7 +115,10 @@ export function dehydrate(cache: CacheAdapter): DehydratedEntry[] {
  * original `storedAt` is preserved, so `staleAfter` ages from the server's fetch time.
  */
 export function hydrate(cache: CacheAdapter, entries: readonly DehydratedEntry[]): void {
-  for (const e of entries) cache.set(e.key, e.value, e.storedAt);
+  for (const e of entries) {
+    rememberKey(cache, e.key);
+    cache.set(e.key, e.value, e.storedAt);
+  }
 }
 
 interface StoredRecord extends CacheEntry {
@@ -139,6 +141,19 @@ function webStorageCache(getStorage: () => Storage, options: WebStorageCacheOpti
   const evict = (key: string) => {
     try {
       getStorage().removeItem(k(key));
+    } catch {
+      /* ignore */
+    }
+  };
+  const purgePrefix = (part: string) => {
+    try {
+      const storage = getStorage();
+      const keys: string[] = [];
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (key && key.startsWith(prefix + part)) keys.push(key);
+      }
+      keys.forEach((key) => storage.removeItem(key));
     } catch {
       /* ignore */
     }
@@ -172,19 +187,8 @@ function webStorageCache(getStorage: () => Storage, options: WebStorageCacheOpti
       }
     },
     remove: evict,
-    purge: () => {
-      try {
-        const storage = getStorage();
-        const keys: string[] = [];
-        for (let i = 0; i < storage.length; i++) {
-          const key = storage.key(i);
-          if (key && key.startsWith(prefix)) keys.push(key);
-        }
-        keys.forEach((key) => storage.removeItem(key));
-      } catch {
-        /* ignore */
-      }
-    },
+    purge: () => purgePrefix(''),
+    purgePrefix,
   };
 }
 
@@ -203,5 +207,6 @@ export function voidCache(): CacheAdapter {
     set: () => {},
     remove: () => {},
     purge: () => {},
+    purgePrefix: () => {},
   };
 }

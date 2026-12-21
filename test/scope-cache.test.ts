@@ -143,3 +143,118 @@ describe('$queryCache (scope-isolated cache)', () => {
     expect(hasAdapter).toBe(false);
   });
 });
+
+describe('automatic cache ownership', () => {
+  it.each(['start', 'prefetch'] as const)(
+    'isolates a %s in Alice’s fork from Bob’s request',
+    async (action) => {
+      const effect = createEffect((id: number) => 'root-' + id);
+      const query = createQuery({ effect, cache: true });
+      let calls = 0;
+      const alice = fork({ handlers: [[effect, () => 'Alice']] });
+      const bob = fork({ handlers: [[effect, () => 'Bob-' + ++calls]] });
+
+      await allSettled(query[action], { scope: alice, params: 1 });
+      await allSettled(query.start, { scope: bob, params: 1 });
+      await allSettled(query.start, { scope: bob, params: 1 });
+      expect(bob.getState(query.$data)).toBe('Bob-1');
+      expect(calls).toBe(1);
+      await allSettled(query.start, { scope: alice, params: 1 });
+      expect(alice.getState(query.$data)).toBe('Alice');
+    },
+  );
+
+  it('only purges the automatic adapter in the calling fork', async () => {
+    const purge = createEvent();
+    let calls = 0;
+    const query = createQuery({ effect: createEffect((id: number) => [id, ++calls]), cache: { purge } });
+    const a = fork();
+    const b = fork();
+    await allSettled(query.start, { scope: b, params: 1 });
+    await allSettled(query.start, { scope: a, params: 2 });
+    await allSettled(purge, { scope: a });
+    await allSettled(query.start, { scope: b, params: 1 });
+    expect(b.getState(query.$data)).toEqual([1, 1]);
+    await allSettled(query.start, { scope: a, params: 2 });
+    expect(a.getState(query.$data)).toEqual([2, 3]);
+  });
+});
+
+describe('shared cache ownership', () => {
+  it.each(['inline', 'scope', 'opaque'] as const)(
+    'isolates keys and purges with a shared %s adapter',
+    async (kind) => {
+      const memory = inMemoryCache();
+      const adapter = kind === 'opaque' ? { ...memory, dump: undefined } : memory;
+      const cache = kind === 'scope' ? {} : { adapter };
+      const scope = kind === 'scope' ? fork({ values: [[$queryCache, adapter]] }) : fork();
+      const purge = createEvent();
+      let userCalls = 0;
+      let postCalls = 0;
+      const users = createQuery({
+        name: 'user',
+        effect: createEffect((id: number) => [id, ++userCalls]),
+        cache: { ...cache, purge },
+      });
+      const posts = createQuery({
+        name: 'user:posts',
+        effect: createEffect((id: number) => 'post-' + id + '-' + ++postCalls),
+        cache,
+      });
+      await allSettled(users.prefetch, { scope, params: 1 });
+      await allSettled(posts.start, { scope, params: 1 });
+      expect(scope.getState(posts.$data)).toBe('post-1-1');
+      await allSettled(purge, { scope });
+      await allSettled(posts.start, { scope, params: 1 });
+      expect(postCalls).toBe(1);
+      await allSettled(users.start, { scope, params: 1 });
+      expect(userCalls).toBe(2);
+    },
+  );
+
+  it('keeps queries using the same effect separate even with a shared effect sid', async () => {
+    const adapter = inMemoryCache();
+    let calls = 0;
+    const effect = createEffect({ sid: 'same-effect', handler: () => ++calls });
+    const first = createQuery({ effect, cache: { adapter } });
+    const second = createQuery({ effect, cache: { adapter } });
+    const scope = fork();
+    await allSettled(first.start, { scope });
+    await allSettled(second.start, { scope });
+    expect(calls).toBe(2);
+  });
+
+  it('shares entries only when the adapter and explicit namespace match', async () => {
+    const adapter = inMemoryCache();
+    const scope = fork();
+    let calls = 0;
+    const effect = createEffect((id: number) => id + ++calls);
+    const purge = createEvent();
+    const first = createQuery({ name: 'one', effect, cache: { adapter, namespace: 'shared', purge } });
+    const second = createQuery({ name: 'two', effect, cache: { adapter, namespace: 'shared' } });
+    const other = createQuery({ name: 'shared', effect, cache: { adapter } });
+    await allSettled(first.start, { scope, params: 1 });
+    await allSettled(second.start, { scope, params: 1 });
+    expect(scope.getState(second.$data)).toBe(2);
+    await allSettled(other.start, { scope, params: 1 });
+    expect(scope.getState(other.$data)).toBe(3);
+    await allSettled(purge, { scope });
+    await allSettled(second.start, { scope, params: 1 });
+    expect(scope.getState(second.$data)).toBe(4);
+    await allSettled(other.start, { scope, params: 1 });
+    expect(scope.getState(other.$data)).toBe(3);
+  });
+});
+
+it('purges hydrated keys before the first read even if the target has no dump', async () => {
+  const purge = createEvent();
+  const source = inMemoryCache();
+  const query = createQuery({ name: 'opaque', effect: createEffect((id: number) => id), cache: { purge } });
+  await allSettled(query.prefetch, { scope: fork({ values: [[$queryCache, source]] }), params: 7 });
+  const target = inMemoryCache();
+  const opaque = { ...target, dump: undefined };
+  hydrate(opaque, dehydrate(source));
+  expect(dehydrate(target)).toHaveLength(1);
+  await allSettled(purge, { scope: fork({ values: [[$queryCache, opaque]] }) });
+  expect(dehydrate(target)).toHaveLength(0);
+});
