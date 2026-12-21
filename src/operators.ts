@@ -69,6 +69,7 @@ export function cache<Q extends AnyQuery>(query: Q, opts: boolean | CacheConfig<
     cfg.staleAfter == null ? null : is.store(cfg.staleAfter) ? cfg.staleAfter.getState() : cfg.staleAfter;
   query.__.setCache({
     adapter: cfg.adapter ?? inMemoryCache(),
+    privateAdapter: cfg.adapter == null,
     staleAfter,
     key: cfg.key ?? ((p: unknown) => stableStringify(p)),
     swr: !!cfg.swr,
