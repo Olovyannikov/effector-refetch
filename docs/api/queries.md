@@ -114,9 +114,11 @@ const user = await userQuery.startAsync(1); // resolves with mapped data
   function — perfect for submit handlers.
 - **Tests/SSR**: `(await allSettled(query.startAsync, { scope, params })).value` is the data.
 - Mutations expose `mutateAsync` as the alias: `await createTodo.mutateAsync(text)`.
-- Calls are matched to settles by params (deep equality, oldest first): two scopes running
-  IDENTICAL params at the same instant may swap results — prefer `allSettled` +
-  `scope.getState` where that matters.
+- Each call receives its own result or error, even when two writes have identical params and
+  finish in reverse order. With `cache.dedupe: true`, callers that join the same execution
+  share its outcome.
+- `cancel` and `reset` reject calls waiting on a locked barrier without unlocking it.
+  Other queries and forks keep waiting. `allSettled` still waits for any other effects in the scope.
 
 ## Lifecycle events
 

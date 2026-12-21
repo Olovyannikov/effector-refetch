@@ -21,8 +21,9 @@ export interface Barrier {
      * Resolves immediately if open, otherwise when the barrier next opens *in the
      * scope that called it*. It's an effect, so a caller inside another effect's
      * handler stays on that scope (and can `scopeBind` it across an `await`).
+     * An aborted signal ends only this wait. The query checks run currency on wake.
      */
-    waitFx: Effect<void, void>;
+    waitFx: Effect<void | AbortSignal, void>;
     /** @deprecated call `waitFx` (kept so older callers keep compiling). */
     wait: () => Promise<void>;
   };
@@ -41,9 +42,9 @@ export interface CreateBarrierConfig {
   perform?: Effect<void, any, any>;
 }
 
-/** Per-scope list of pending `waitFx` resolvers (`null` = not created for this scope yet). */
+/** Per-scope set of pending `waitFx` resolvers (`null` = not created for this scope yet). */
 interface Waiters {
-  list: Array<() => void>;
+  list: Set<() => void>;
 }
 
 /**
@@ -75,17 +76,23 @@ export function createBarrier(config: CreateBarrierConfig = {}): Barrier {
   // plain object literal in the initial value would be shared by every fork.
   const $waiters = createStore<Waiters | null>(null, { serialize: 'ignore' });
   const ensureWaiters = createEvent();
-  $waiters.on(ensureWaiters, (current) => current ?? { list: [] });
+  $waiters.on(ensureWaiters, (current) => current ?? { list: new Set() });
 
   const waitFx = attach({
     source: { locked: $locked, waiters: $waiters },
-    effect: ({ locked, waiters }) => {
-      if (!locked) return;
-      // `ensureWaiters` below runs in the pure phase of this very call, before the
-      // effect reads its source — so the container exists by now
-      return new Promise<void>((resolve) => waiters?.list.push(resolve));
+    effect: ({ locked, waiters }, signal: AbortSignal | void) => {
+      if (!locked || !waiters || signal?.aborted) return;
+      return new Promise<void>((resolve) => {
+        const finish = () => {
+          waiters.list.delete(finish);
+          signal?.removeEventListener('abort', finish);
+          resolve();
+        };
+        waiters.list.add(finish);
+        signal?.addEventListener('abort', finish);
+      });
     },
-  }) as Effect<void, void>;
+  });
   // create this scope's container before the effect reads it (pure priority first)
   sample({ clock: waitFx, target: ensureWaiters });
 
@@ -94,7 +101,7 @@ export function createBarrier(config: CreateBarrierConfig = {}): Barrier {
     source: $waiters,
     effect: (waiters) => {
       if (!waiters) return;
-      for (const resolve of waiters.list.splice(0, waiters.list.length)) resolve();
+      for (const finish of waiters.list) finish();
     },
   });
   sample({ clock: $locked.updates, filter: (locked) => !locked, target: releaseFx });
