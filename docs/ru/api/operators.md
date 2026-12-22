@@ -1,7 +1,8 @@
 # Операторы
 
-Каждая inline-опция `createQuery` — это сахар над **standalone-оператором**. Импортируй и применяй
-к любому query/mutation (в т.ч. созданному в другом месте). Композируемы и tree-shakeable.
+Операторы `concurrency`, `retry`, `timeout`, `debounce` и `applyBarrier` работают с запросами и мутациями.
+Операторы `cache`, `fallback` и `keepFresh` предназначены только для запросов.
+Каждый оператор возвращает исходный объект, поэтому после `applyBarrier(saveMutation, auth)` можно вызывать `.mutate(payload)`.
 
 ```ts
 import {
@@ -13,6 +14,8 @@ import {
   fallback,
   keepFresh,
   applyBarrier,
+  createQuery,
+  setQueryData,
 } from 'effector-refetch';
 ```
 
@@ -138,6 +141,28 @@ debounce(searchQuery, 300); // или createQuery({ debounce: 300 })
 fallback(productsQuery, []); // пустой список вместо экрана ошибки
 fallback(profileQuery, ({ error, params }) => cachedProfileOr(params, error));
 ```
+
+Типы аргументов выводятся из запроса. При использовании `mapParams` функции `concurrency.key` и
+`fallback` получают публичные параметры, а `cache.key` получает параметры эффекта.
+Значение `fallback` проходит через `mapData`. Если раньше вы возвращали уже преобразованные данные,
+верните объект в формате ответа эффекта.
+
+```ts
+// loadUserFx: Effect<number, { name: string }, Error>
+const profile = createQuery({
+  effect: loadUserFx,
+  mapParams: (key: string) => Number(key),
+  mapData: ({ result }) => result.name,
+  initialData: 'Guest',
+});
+cache(profile, { key: (id) => id.toFixed() });
+fallback(profile, ({ params }) => ({ name: params.toUpperCase() }));
+setQueryData(profile, (name) => name.trim());
+```
+
+Здесь `setQueryData` принимает строку или функцию, которая возвращает строку. Чтобы восстановить
+начальное значение, вызовите `profile.reset()`. Если указываете тип запроса вручную, шестой параметр
+`Query` задаёт тип параметров эффекта. Для этого примера проще использовать `typeof profile`.
 
 ## `keepFresh`
 

@@ -40,7 +40,7 @@ export interface UseQueryResult<Params, Mapped, Error, Data = Mapped | null> {
  * effect), keeping the query explicit and SSR-friendly.
  */
 export function useQuery<Params, Result, Error, Mapped, Data>(
-  query: Query<Params, Result, Error, Mapped, Data>,
+  query: Query<Params, Result, Error, Mapped, Data, any>,
   options?: UseQueryOptions,
 ): UseQueryResult<Params, Mapped, Error, Data> {
   const state = useUnit({
@@ -117,7 +117,7 @@ function suspenseCacheFor(scope: object): WeakMap<object, Promise<void>> {
  * params of the first starter win — pass the same params, or use separate queries.
  */
 export function useSuspenseQuery<Params, Result, Error, Mapped>(
-  query: Query<Params, Result, Error, Mapped>,
+  query: Query<Params, Result, Error, Mapped, Mapped | null, any>,
   ...args: [Params] extends [void] ? [] : [Params]
 ): Mapped {
   const scope = useProvidedScope();

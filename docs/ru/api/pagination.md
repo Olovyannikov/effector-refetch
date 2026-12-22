@@ -173,6 +173,9 @@ const { $data, $pending, $isSuccess, $isError, $statuses, $errors } = combineQue
 // $data: [User | null, Post[] | null]   $pending: любой в полёте   $isSuccess: все done
 ```
 
+Тип каждого элемента кортежа совпадает с типом соответствующего `$data`. Если у `postsQuery`
+задано `initialData: []`, второй элемент имеет тип `Post[]`. Тип первого остаётся `User | null`.
+
 Запускайте запросы как обычно; `combineQueries` лишь читает их общее состояние.
 
 ::: tip
