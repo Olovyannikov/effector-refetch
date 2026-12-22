@@ -5,6 +5,7 @@ import { allSettled, createEffect, fork, serialize } from 'effector';
 import { Provider, useUnit } from 'effector-react';
 import { createQuery, $queryServer } from '../src';
 import { useQuery } from '../src/react';
+import { deferredEffect } from './support/harness';
 
 describe('useQuery (React binding)', () => {
   afterEach(() => cleanup());
@@ -79,6 +80,36 @@ describe('useQuery (React binding)', () => {
     expect(screen.getByTestId('status').textContent).toBe('done');
     expect(screen.getByTestId('data').textContent).toBe('user-7');
     expect(screen.getByTestId('owners').textContent).toBe('7/null');
+  });
+
+  it('reports the active call count and effect execution in the provided scope', async () => {
+    const calls = deferredEffect<number, string>();
+    const query = createQuery({ effect: calls.fx, concurrency: 'TAKE_EVERY' });
+    const scope = fork();
+    function View() {
+      const { inFlight, fetching, start } = useQuery(query);
+      return (
+        <button onClick={() => start(1)}>
+          {inFlight}/{String(fetching)}
+        </button>
+      );
+    }
+    render(
+      <Provider value={scope}>
+        <View />
+      </Provider>,
+    );
+    const button = screen.getByRole('button');
+    expect(button.textContent).toBe('0/false');
+    act(() => {
+      button.click();
+      button.click();
+    });
+    expect(button.textContent).toBe('2/true');
+    await act(async () => calls.resolve(0, 'first'));
+    expect(button.textContent).toBe('1/true');
+    await act(async () => calls.resolve(1, 'second'));
+    expect(button.textContent).toBe('0/false');
   });
 
   it('triggers fired from the component update the scoped state', async () => {

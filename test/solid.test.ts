@@ -32,9 +32,13 @@ describe('useQuery — Solid binding', () => {
 
           // start -> pending -> done, accessors track it
           q.start(3);
+          expect(q.inFlight()).toBe(1);
+          expect(q.fetching()).toBe(true);
           await until(() => q.status() === 'done');
 
           expect(q.status()).toBe('done');
+          expect(q.inFlight()).toBe(0);
+          expect(q.fetching()).toBe(false);
           expect(q.isDone()).toBe(true);
           expect(q.isPending()).toBe(false);
           expect(q.data()).toBe('user-3');

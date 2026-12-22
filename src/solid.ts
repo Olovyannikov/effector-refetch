@@ -9,6 +9,8 @@ export interface UseQuerySolidResult<Params, Mapped, Error, Data = Mapped | null
   error: Accessor<Error | null>;
   status: Accessor<QueryStatus>;
   pending: Accessor<boolean>;
+  inFlight: Accessor<number>;
+  fetching: Accessor<boolean>;
   /** A run is in flight and there's no real data yet — show a skeleton. */
   isInitialLoading: Accessor<boolean>;
   /** A run is in flight over existing data (refetch / polling) — show data + a spinner. */
@@ -49,6 +51,8 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     error: query.$error,
     status: query.$status,
     pending: query.$pending,
+    inFlight: query.$inFlight,
+    fetching: query.$fetching,
     isInitialLoading: query.$isInitialLoading,
     isRefetching: query.$isRefetching,
     stale: query.$stale,
@@ -79,6 +83,8 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     error: state.error,
     status: state.status,
     pending: state.pending,
+    inFlight: state.inFlight,
+    fetching: state.fetching,
     isInitialLoading: state.isInitialLoading,
     isRefetching: state.isRefetching,
     stale: state.stale,

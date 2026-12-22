@@ -407,6 +407,8 @@ export interface QueryFinished<Params, Result, Error> {
  */
 export type QueryState<Params, Data, Error> = {
   pending: boolean;
+  inFlight: number;
+  fetching: boolean;
   stale: boolean;
   isPlaceholderData: boolean;
   isInitialLoading: boolean;
@@ -430,6 +432,8 @@ export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = {
   error: Store<Error | null>;
   status: Store<QueryStatus>;
   pending: Store<boolean>;
+  inFlight: Store<number>;
+  fetching: Store<boolean>;
   isInitialLoading: Store<boolean>;
   isRefetching: Store<boolean>;
   stale: Store<boolean>;
@@ -484,7 +488,12 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
   $data: Store<Data>;
   $error: Store<Error | null>;
   $status: Store<QueryStatus>;
+  /** True while at least one accepted call is outstanding. */
   $pending: Store<boolean>;
+  /** Accepted calls including queue entries and deduplicated callers. Retries reuse their reservation. */
+  $inFlight: Store<number>;
+  /** At least one active run is executing its effect. Excludes waits, prefetch and discarded attempts. */
+  $fetching: Store<boolean>;
   /** `$status === 'done'` (farfetched-compatible flag). */
   $succeeded: Store<boolean>;
   /** `$status === 'fail'` (farfetched-compatible flag). */
@@ -537,7 +546,7 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
 
   /**
    * effector `useUnit` protocol: `useUnit(query)` returns
-   * `{ data, error, status, pending, stale, enabled, params, start, refetch, refresh, reset, cancel }`.
+   * Includes the public state fields, such as `pending`, `inFlight` and `fetching`, and bound triggers.
    * Works with both effector-react and effector-vue.
    */
   '@@unitShape': () => QueryUnitShape<Params, Mapped, Error, Data>;
@@ -588,6 +597,8 @@ export type MutationUnitShape<Params, Mapped, Error> = {
   error: Store<Error | null>;
   status: Store<QueryStatus>;
   pending: Store<boolean>;
+  inFlight: Store<number>;
+  fetching: Store<boolean>;
   params: Store<Params | null>;
   dataParams: Store<Params | null>;
   errorParams: Store<Params | null>;
@@ -613,7 +624,12 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
   $data: Store<Mapped | null>;
   $error: Store<Error | null>;
   $status: Store<QueryStatus>;
+  /** True while at least one accepted call is outstanding. */
   $pending: Store<boolean>;
+  /** Accepted calls including queue entries and deduplicated callers. Retries reuse their reservation. */
+  $inFlight: Store<number>;
+  /** At least one active run is executing its effect. Excludes waits, prefetch and discarded attempts. */
+  $fetching: Store<boolean>;
   /** `$status === 'done'` (farfetched-compatible flag). */
   $succeeded: Store<boolean>;
   /** `$status === 'fail'` (farfetched-compatible flag). */

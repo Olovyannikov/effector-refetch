@@ -46,11 +46,28 @@ const query = createQuery({
 - **`source` / `mapParams`** — map public params (+ `source` store values, read fork-correctly) into the effect's params before every run (see [Params mapping](#params-mapping-source-mapparams)).
 - **`tags`** — invalidation tags: a matching [`invalidateTag(...)`](/api/mutations#invalidatetag) purges the query's cache namespace and refetches it with its last params.
 
-`$pending` stays true while any lane is busy, including cache reads and retry delays. To tell a first load from a background
-refetch: `$isInitialLoading` — in flight with no real data yet (placeholder doesn't count;
-`initialData` does) — show a skeleton; `$isRefetching` — in flight over existing data
-(refetch / polling / SWR revalidation) — keep the data visible, show a corner spinner.
-Runnable demo: [`examples/loading-flags.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/loading-flags.ts).
+### Waiting and executing
+
+`$inFlight` counts outstanding accepted calls. `$pending` is `$inFlight > 0`.
+`$fetching` tells you whether at least one active run is executing its effect.
+For example, two calls with `cache.dedupe: true` can share a single response.
+
+| Activity in this scope                                | `$inFlight` | `$pending` | `$fetching` |
+| ----------------------------------------------------- | ----------: | ---------- | ----------- |
+| Idle or only prefetching                              |           0 | `false`    | `false`     |
+| One call waiting on a barrier, cache read or debounce |           1 | `true`     | `false`     |
+| Two callers sharing one executing effect              |           2 | `true`     | `true`      |
+| Both waiting for the next retry                       |           2 | `true`     | `false`     |
+| Both received the result                              |           0 | `false`    | `false`     |
+
+Each `QUEUE` entry counts as soon as it joins the queue. Retries reuse the same
+reservation. Calls rejected by `enabled` or `TAKE_FIRST` do not count.
+Cancellation, reset and supersession immediately remove the affected calls from
+these stores even if the transport keeps running. Hydration starts with idle stores.
+
+Use `$isInitialLoading` for a skeleton on the first load and `$isRefetching` for a
+spinner over existing data. Both include waiting time. A placeholder still counts
+as a first load. See the [loading flags demo](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/loading-flags.ts).
 
 Status flags (farfetched-compatible, derived from `$status`, on queries **and** mutations):
 `$succeeded` (`'done'`), `$failed` (`'fail'`), `$finished` (settled either way).
@@ -97,7 +114,7 @@ if (state.status === 'fail') {
 }
 ```
 
-Every `$state` variant includes `pending`, `stale`, `isInitialLoading`, `isRefetching`,
+Every `$state` variant includes `pending`, `inFlight`, `fetching`, `stale`, `isInitialLoading`, `isRefetching`,
 `isPlaceholderData`, `enabled` and three parameter fields.
 
 ### Request, data and error params

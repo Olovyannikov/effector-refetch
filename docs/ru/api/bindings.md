@@ -21,12 +21,17 @@ const { data, pending, refetch } = useUnit(userQuery);
 </script>
 ```
 
-`useUnit(query)` отдаёт `{ data, error, status, pending, isInitialLoading, isRefetching,
+`useUnit(query)` отдаёт `{ data, error, status, pending, inFlight, fetching, isInitialLoading, isRefetching,
 stale, enabled, params, dataParams, errorParams, start, refetch, refresh, reset, cancel }`. `isInitialLoading` — прогон
 без реальных данных (скелетон); `isRefetching` — прогон поверх имеющихся данных (спиннер).
 
 В `useUnit(query)` и `useQuery(query)` поле `dataParams` относится к отображаемым данным,
 а `errorParams` — к текущей ошибке. Для повторного запуска используйте `params`.
+
+В `useUnit` и `useQuery` поле `inFlight` показывает число незавершённых вызовов,
+а `fetching` — выполняется ли сейчас эффект. В React это значения, в Vue — refs,
+в Solid — функции доступа. Например, за закрытым барьером `pending` может быть
+`true`, а `fetching` — `false`.
 
 ## Хелперы useQuery
 

@@ -8,6 +8,7 @@ import { useUnit } from 'effector-vue/composition';
 import { EffectorScopePlugin } from 'effector-vue';
 import { createQuery } from '../src';
 import { useQuery } from '../src/vue';
+import { deferredEffect } from './support/harness';
 
 function mountWithScope(component: ReturnType<typeof defineComponent>, scope: Scope) {
   return mount(component, {
@@ -53,6 +54,29 @@ describe('useUnit(query) — Vue binding', () => {
     expect(scope.getState(query.$data)).toBe('v1-2');
     expect(wrapper.text()).toBe('idle:v1-2');
     expect(calls).toBe(2);
+  });
+
+  it('reflects fetching and inFlight through reactive refs', async () => {
+    const calls = deferredEffect<number, string>();
+    const query = createQuery({ effect: calls.fx });
+    const scope = fork();
+    const wrapper = mountWithScope(
+      defineComponent({
+        setup() {
+          const { inFlight, fetching } = useQuery(query);
+          return () => h('span', inFlight.value + '/' + fetching.value);
+        },
+      }),
+      scope,
+    );
+    const pending = allSettled(query.start, { scope, params: 1 });
+    await nextTick();
+    expect(wrapper.text()).toBe('1/true');
+    calls.resolve(0, 'first');
+    await pending;
+    await nextTick();
+    expect(wrapper.text()).toBe('0/false');
+    wrapper.unmount();
   });
 
   it('useQuery helper exposes derived flags', async () => {

@@ -13,8 +13,12 @@ const addTodo = createMutation({ effect: addTodoFx, retry: 2 });
 addTodo.mutate({ text: 'Buy milk' });
 ```
 
-Exposes `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $params,
+Exposes `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $inFlight, $fetching, $params,
 $dataParams, $errorParams, finished, aborted }` and works with `useUnit(mutation)`.
+
+If two writes wait behind a locked barrier, `$inFlight` is `2`, `$pending` is `true`
+and `$fetching` is `false`. When the first write starts its effect, `$fetching` turns
+`true`. Each write releases its place in the count on settlement or cancellation.
 
 With concurrent writes, `$params` follows start order. If write B succeeds and
 then A fails, `$dataParams` holds B's input and `$errorParams` holds A's input.
