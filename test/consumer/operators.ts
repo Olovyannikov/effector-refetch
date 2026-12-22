@@ -144,6 +144,16 @@ fallback(name, ({ error }) => ({ id: error.missing, name: '' }));
 concurrency(save, { key: (id) => id.toUpperCase() });
 
 connectQuery({ source: name, target: byId, fn: ({ result }) => ({ params: result.toLowerCase() }) });
+expectAssignable<Store<number>>(name.$inFlight);
+expectAssignable<Store<boolean>>(name.$fetching);
+expectAssignable<Store<number>>(save.$inFlight);
+expectAssignable<Store<boolean>>(save.$fetching);
+expectAssignable<number>(useReactQuery(name).inFlight);
+expectAssignable<boolean>(useReactQuery(name).fetching);
+expectAssignable<number>(useVueQuery(name).inFlight.value);
+expectAssignable<boolean>(useVueQuery(name).fetching.value);
+expectAssignable<number>(useSolidQuery(name).inFlight());
+expectAssignable<boolean>(useSolidQuery(name).fetching());
 expectAssignable<Store<string | null>>(name.$dataParams);
 expectAssignable<Store<string | null>>(name.$errorParams);
 expectAssignable<Store<number | null>>(save.$dataParams);

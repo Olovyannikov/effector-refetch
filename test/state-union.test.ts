@@ -17,6 +17,8 @@ const INITIAL = {
   data: null,
   error: null,
   pending: false,
+  inFlight: 0,
+  fetching: false,
   stale: false,
   isPlaceholderData: false,
   isInitialLoading: false,
@@ -41,6 +43,8 @@ describe('$state — one discriminated union', () => {
       ...INITIAL,
       status: 'pending',
       pending: true,
+      inFlight: 1,
+      fetching: true,
       isInitialLoading: true, // no data yet -> skeleton
       params: 1,
     } satisfies State);
@@ -62,6 +66,8 @@ describe('$state — one discriminated union', () => {
       data: { id: 1, name: 'ada' }, // keepPreviousData
       dataParams: 1,
       pending: true,
+      inFlight: 1,
+      fetching: true,
       isRefetching: true, // data on screen -> corner spinner, not skeleton
       params: 2,
     } satisfies State);

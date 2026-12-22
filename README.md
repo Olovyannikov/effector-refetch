@@ -63,7 +63,9 @@ characterQuery.start(1); // origin loads automatically when the character resolv
 | `$data`                        | `Store<Mapped \| null>`                       | latest result                                                              |
 | `$error`                       | `Store<Error \| null>`                        | latest error                                                               |
 | `$status`                      | `Store<'initial'\|'pending'\|'done'\|'fail'>` |                                                                            |
-| `$pending`                     | `Store<boolean>`                              | request (or retry) in flight                                               |
+| `$inFlight`                    | `Store<number>`                               | outstanding calls including queued and deduplicated calls                  |
+| `$pending`                     | `Store<boolean>`                              | `$inFlight > 0`, including waits and retry delays                          |
+| `$fetching`                    | `Store<boolean>`                              | at least one active run is executing its effect                            |
 | `$isInitialLoading`            | `Store<boolean>`                              | in flight with no real data yet — show a skeleton                          |
 | `$isRefetching`                | `Store<boolean>`                              | in flight over existing data (refetch / polling) — show a corner spinner   |
 | `$stale`                       | `Store<boolean>`                              | current data is past `staleAfter`                                          |
@@ -194,7 +196,7 @@ Cross-module invalidation — give queries `tags` and fire `invalidateTag('todos
 anywhere: tagged queries purge their cache namespace and refetch with their last params;
 tagged infinite queries re-fetch the whole accumulated window.
 
-A `Mutation` exposes `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $params, $dataParams, $errorParams, finished, aborted }` and works with `useUnit(mutation)` too (`{ data, pending, mutate, ... }`).
+A `Mutation` exposes `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $inFlight, $fetching, $params, $dataParams, $errorParams, finished, aborted }` and works with `useUnit(mutation)` too (`{ data, pending, mutate, ... }`).
 
 ### `update` & optimistic updates
 
@@ -395,7 +397,7 @@ import { useUnit } from 'effector-react';
 
 function UserCard({ id }: { id: number }) {
   const { data, pending, error, refetch } = useUnit(userQuery);
-  // useUnit(query) -> { data, error, status, pending, stale, enabled, params,
+  // useUnit(query) -> { data, error, status, pending, inFlight, fetching, stale, enabled, params,
   //                     start, refetch, refresh, reset, cancel }
   return pending ? <Spinner /> : <div onClick={() => refetch(id)}>{data?.name}</div>;
 }

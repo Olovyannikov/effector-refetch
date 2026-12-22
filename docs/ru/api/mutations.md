@@ -13,8 +13,12 @@ const addTodo = createMutation({ effect: addTodoFx, retry: 2 });
 addTodo.mutate({ text: 'Купить молоко' });
 ```
 
-Предоставляет `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $params,
+Предоставляет `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $inFlight, $fetching, $params,
 $dataParams, $errorParams, finished, aborted }` и работает с `useUnit(mutation)`.
+
+Если две записи ждут закрытый барьер, `$inFlight` равен `2`, `$pending` — `true`,
+а `$fetching` — `false`. Когда первая запись начнёт выполнять эффект, `$fetching`
+станет `true`. Каждая запись уменьшает счётчик при завершении или отмене.
 
 При параллельной записи `$params` хранит параметры последнего запуска. Если запись B
 успешна, а затем запись A завершается с ошибкой, в `$dataParams` будут параметры B,

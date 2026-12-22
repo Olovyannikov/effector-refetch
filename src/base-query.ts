@@ -200,7 +200,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       return '';
     }
   };
-  type Scheduled = Run<Params> & Slot & { callers: Caller[] };
+  // Every accepted call counts, even without a promise callback. Suspense
+  // listeners can also join callers[] without starting a separate request.
+  type Scheduled = Run<Params> & Slot & { callers: Caller[]; participants: number; fetching?: boolean };
   type Active = readonly Scheduled[];
   const currentIn = (s: { active: Active }, run: Run<Params>) =>
     s.active.some((item) => item.runId === run.runId);
@@ -234,7 +236,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // ---- internal units ----
   const $runId = createStore(0, ign('$runId'));
   const $activeRuns = createStore<Active>([], ign('$activeRuns'));
-  const $pending = $activeRuns.map((runs) => runs.length > 0);
+  const updateRun = (active: Active, run: Run<Params>, patch: Partial<Scheduled>) =>
+    active.map((item) => (item.runId === run.runId ? { ...item, ...patch } : item));
+  const $inFlight = $activeRuns.map((runs) => runs.reduce((total, run) => total + run.participants, 0));
+  const $pending = $inFlight.map((count) => count > 0);
+  const $fetching = $activeRuns.map((runs) => runs.some((run) => run.fetching));
   const $cancelledThrough = createStore(0, ign('$cancelledThrough'));
   const runState = { active: $activeRuns, cancelledThrough: $cancelledThrough, defs: $queryDefaults };
 
@@ -444,6 +450,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           queued: false,
           skipLookup: r.fresh,
           callers: r.callers ?? [],
+          participants: 1,
           params: r.params,
           mapped: r.mapped,
           timeoutMs: timeoutOf(timeout, defs),
@@ -461,6 +468,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     },
   });
   sample({ clock: admission, filter: (a) => a.kind === 'join', target: joinFx });
+  $activeRuns.on(joinFx, (active, { owner }) =>
+    updateRun(active, owner, { participants: owner.participants + 1 }),
+  );
   sample({
     clock: admission,
     filter: ({ kind }) => kind === 'busy',
@@ -587,9 +597,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // Once a miss is known, a forced refresh can join the same transport.
   $activeRuns.on(toExec, (active, run) =>
-    run.key == null || run.skipLookup
-      ? active
-      : active.map((item) => (item.runId === run.runId ? { ...item, skipLookup: true } : item)),
+    run.key == null || run.skipLookup ? active : updateRun(active, run, { skipLookup: true }),
   );
 
   const setFx = createEffect({
@@ -821,6 +829,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clock: failVerdict.filterMap((v) => v.retry),
     name: evName('scheduleRetry'),
   });
+  // Only an active attempt counts as fetching. Backoff keeps the reservation,
+  // while completion, cancellation and supersession remove the whole slot.
+  $activeRuns
+    .on(runFx, (active, run) => updateRun(active, run, { fetching: true }))
+    .on(scheduleRetry, (active, run) => updateRun(active, run, { fetching: false }));
   const recovered = failVerdict.filterMap((v) => v.recovered);
   sample({ clock: failVerdict.filterMap((v) => v.final), target: finalFail });
   // Silent revalidation errors still reach observers and startAsync.
@@ -996,23 +1009,23 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // the whole state as ONE discriminated union — matching on `status` narrows
   // `data`/`error` (see QueryState); a plain combine over the granular stores
-  const $state = combine(
-    {
-      status: $status,
-      data: $data,
-      error: $error,
-      pending: $pending,
-      stale: $stale,
-      isPlaceholderData: $isPlaceholderData,
-      isInitialLoading: $isInitialLoading,
-      isRefetching: $isRefetching,
-      enabled: $enabled,
-      params: $params,
-      dataParams: $dataParams,
-      errorParams: $errorParams,
-    },
-    (s) => s as QueryState<Params, Mapped, Error>,
-  );
+  const stateFields = {
+    status: $status,
+    data: $data,
+    error: $error,
+    pending: $pending,
+    inFlight: $inFlight,
+    fetching: $fetching,
+    stale: $stale,
+    isPlaceholderData: $isPlaceholderData,
+    isInitialLoading: $isInitialLoading,
+    isRefetching: $isRefetching,
+    enabled: $enabled,
+    params: $params,
+    dataParams: $dataParams,
+    errorParams: $errorParams,
+  };
+  const $state = combine(stateFields, (s) => s as QueryState<Params, Mapped, Error>);
 
   // ---- finished / lifecycle wiring ----
   // the mapped events carry the SAME object instance that landed in $data
@@ -1122,6 +1135,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     $error,
     $status,
     $pending,
+    $inFlight,
+    $fetching,
     $succeeded,
     $failed,
     $finished: $settled,
@@ -1209,18 +1224,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
     '@@unitShape': () => ({
       state: $state,
-      data: $data,
-      error: $error,
-      status: $status,
-      pending: $pending,
-      isInitialLoading: $isInitialLoading,
-      isRefetching: $isRefetching,
-      stale: $stale,
-      enabled: $enabled,
-      params: $params,
-      dataParams: $dataParams,
-      errorParams: $errorParams,
-      isPlaceholderData: $isPlaceholderData,
+      ...stateFields,
       start: start as EventCallable<Params>,
       startAsync,
       refetch: refetch as EventCallable<Params>,

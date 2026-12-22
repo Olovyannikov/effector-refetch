@@ -21,12 +21,16 @@ const { data, pending, refetch } = useUnit(userQuery);
 </script>
 ```
 
-`useUnit(query)` yields `{ data, error, status, pending, isInitialLoading, isRefetching,
+`useUnit(query)` yields `{ data, error, status, pending, inFlight, fetching, isInitialLoading, isRefetching,
 stale, enabled, params, dataParams, errorParams, start, refetch, refresh, reset, cancel }`. `isInitialLoading` is a
 run with no real data yet (skeleton); `isRefetching` — a run over existing data (spinner).
 
 Both `useUnit(query)` and `useQuery(query)` expose `dataParams` for the displayed result
 and `errorParams` for the current error. Use `params` to repeat the latest request.
+
+In `useUnit` and `useQuery`, `inFlight` counts outstanding calls and `fetching` tracks
+effect execution. Read them as values in React, refs in Vue and accessors in Solid.
+While a barrier is locked, `pending` can be `true` with `fetching` still `false`.
 
 ## useQuery helpers
 

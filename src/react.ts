@@ -11,6 +11,8 @@ export interface UseQueryResult<Params, Mapped, Error, Data = Mapped | null> {
   error: Error | null;
   status: QueryStatus;
   pending: boolean;
+  inFlight: number;
+  fetching: boolean;
   /** A run is in flight and there's no real data yet — show a skeleton. */
   isInitialLoading: boolean;
   /** A run is in flight over existing data (refetch / polling) — show data + a spinner. */
@@ -49,6 +51,8 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     error: query.$error,
     status: query.$status,
     pending: query.$pending,
+    inFlight: query.$inFlight,
+    fetching: query.$fetching,
     isInitialLoading: query.$isInitialLoading,
     isRefetching: query.$isRefetching,
     stale: query.$stale,
