@@ -8,6 +8,7 @@ import {
   merge,
   sample,
   scopeBind,
+  setStoreName,
   type Effect,
   type Event,
   type EventCallable,
@@ -38,7 +39,8 @@ import {
 } from './request';
 import { $queryCache, inMemoryCache } from './cache';
 import { $queryDefaults, type QueryDefaults } from './defaults';
-import { replaceEqualDeep } from './utils';
+import { createLayers } from './engine/layers';
+import { replaceEqualDeep, stableStringify } from './utils';
 import { makeTrigger } from './trigger';
 import { cachePrefix, purgeNamespace, rememberKey } from './engine/cache';
 import { admit, complete, type Slot } from './engine/scheduler';
@@ -228,7 +230,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const initialData = config.initialData ?? resolvePlaceholder(null);
 
   const $enabled = config.enabled ?? createStore(true, nm('$enabled'));
-  const $data = createStore<Mapped | null>(initialData ?? null, ser('$data'));
+  const $base = createStore<Mapped | null>(initialData ?? null, ser('$data'));
   const $isPlaceholderData = createStore(
     config.placeholderData != null && config.initialData == null,
     ser('$isPlaceholderData'),
@@ -299,7 +301,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         if (reason === 'superseded' && !(handle?.transport && cacheRef?.fillOnAbort)) {
           handle?.controller.abort(abortError(reason));
         }
-        discarded({ params: run.params, callers: run.callers, reason });
+        discarded({ runId: run.runId, params: run.params, callers: run.callers, reason });
       }
     },
   });
@@ -511,7 +513,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const proceed = createEvent<Scheduled>(evName('proceed'));
   sample({ clock: tagged, filter: (run) => !run.queued, target: proceed });
   const toExec = createEvent<Scheduled>(evName('toExec'));
-  const cacheHit = createEvent<Invocation & { params: Params; result: Result }>(evName('cacheHit'));
+  const cacheHit = createEvent<Invocation & { params: Params; mapped: unknown; result: Result }>(
+    evName('cacheHit'),
+  );
   // current-run success, before validation (carries runId for the retry path)
   const rawDone = createEvent<ExecDone<Params, Result>>(evName('rawDone'));
   // validated success — drives $data, cache write, finished.done
@@ -519,10 +523,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     evName('acceptedDone'),
   );
   // SWR: a stale cache entry served immediately while a background refetch runs
-  const staleServe = createEvent<{ params: Params; result: Result }>(evName('staleServe'));
+  const staleServe = createEvent<{ params: Params; mapped: unknown; result: Result }>(evName('staleServe'));
   // fallback: a FINAL failure recovered into data (bypasses the cache write — the
   // fallback value is not server truth)
-  const recovered = createEvent<Invocation & { params: Params; result: Result }>(evName('recovered'));
+  const recovered = createEvent<Invocation & { params: Params; mapped: unknown; result: Result }>(
+    evName('recovered'),
+  );
 
   // Invalid cache candidates are misses. Only a foreground request reports
   // validation failures through the public query lifecycle.
@@ -608,7 +614,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({
     clock: lookedUp,
     filter: ({ swr }) => swr,
-    fn: ({ run, entry }) => ({ params: run.params, result: entry!.value as Result }),
+    fn: ({ run, entry }) => ({ params: run.params, mapped: run.mapped, result: entry!.value as Result }),
     target: staleServe,
   });
   sample({
@@ -893,6 +899,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       runId: f.runId,
       callers: f.callers,
       params: f.params,
+      mapped: f.mapped,
       result: recoveredValue as Result,
     }),
     target: recovered,
@@ -935,22 +942,23 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // failure instead of a dead propagation, and $data / finished.done share the SAME
   // mapped object (they used to call mapData independently, losing identity equality).
   const mapDataSafe = (
-    clock: Event<Invocation & { params: Params; result: Result }>,
-  ): Event<Invocation & { params: Params; result: Mapped }> => {
+    clock: Event<Invocation & { params: Params; mapped: unknown; result: Result }>,
+  ): Event<Invocation & { params: Params; mapped: unknown; result: Mapped }> => {
     const outcome = sample({
       clock,
-      fn: ({ params, result, callers, runId }) => {
+      fn: ({ params, mapped, result, callers, runId }) => {
         try {
           return {
             runId,
             callers,
             params,
+            mapped,
             ok: true as const,
             value: mapData({ result, params }),
             error: null as unknown,
           };
         } catch (error) {
-          return { runId, callers, params, ok: false as const, value: null as never, error };
+          return { runId, callers, params, mapped, ok: false as const, value: null as never, error };
         }
       },
     });
@@ -963,7 +971,13 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     return sample({
       clock: outcome,
       filter: (o) => o.ok,
-      fn: (o) => ({ runId: o.runId, callers: o.callers, params: o.params, result: o.value as Mapped }),
+      fn: (o) => ({
+        runId: o.runId,
+        callers: o.callers,
+        params: o.params,
+        mapped: o.mapped,
+        result: o.value as Mapped,
+      }),
     });
   };
   const dataAccepted = mapDataSafe(acceptedDone);
@@ -1005,13 +1019,29 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const setData = createEvent<Mapped | null>(evName('setData'));
   const updateData = createEvent<(prev: Mapped | null) => Mapped | null>(evName('updateData'));
 
-  $data
-    .on([dataAccepted, dataRecovered, dataCacheHit, dataStale], (prev, { result }) =>
-      commitData(prev, result),
-    )
+  const snapshots = [dataAccepted, dataRecovered, dataCacheHit, dataStale];
+  $base
+    .on(snapshots, (prev, { result }) => commitData(prev, result))
     .on(setData, (_prev, value) => value)
     .on(updateData, (prev, fn) => fn(prev))
     .reset(reset);
+
+  // The result on screen can belong to a different run than the last start.
+  const $record = createStore<{ mapped: unknown } | null>(null, ign('$record'))
+    .on(snapshots, (_, { mapped }) => ({ mapped }))
+    .reset(reset);
+  const layers = createLayers<Mapped>(
+    $base,
+    combine($record, $params, (record, params) => (record ? record.mapped : (params ?? undefined)), {
+      skipVoid: false,
+    }),
+    setData,
+    reset,
+    (mapped) => (cacheRef ? cacheRef.key(mapped as Params) : stableStringify(mapped)),
+    purgeRequested,
+  );
+  const $data = layers.$data;
+  if (ns) setStoreName($data, $base.shortName);
 
   $error
     // finalFail / intermediateFail already carry the mapped error (mapped once, at construction)
@@ -1175,6 +1205,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     aborted,
 
     __: {
+      runs: { accepted: tagged, succeeded, rejected, discarded },
       effect: effectFx,
       runFx,
       purgeFx: purgeRequested,

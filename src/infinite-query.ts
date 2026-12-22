@@ -12,6 +12,7 @@ import {
   type Event,
   type Store,
 } from 'effector';
+import { createLayers } from './engine/layers';
 import { createQuery } from './create-query';
 import { JsonResponseError } from './request';
 import { invalidateTag, matchesTag } from './invalidate';
@@ -465,7 +466,13 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
     (all, page, prefetched): QueryStatus => (all ? 'fail' : page === 'initial' && prefetched ? 'done' : page),
   );
 
-  const $pages = $infinite.map((s) => s.pages);
+  const layers = createLayers<Page[]>(
+    $infinite.map((s) => s.pages),
+    $params,
+    setData,
+    reset,
+  );
+  const $pages = layers.$data.map((pages) => pages ?? []);
   const $pageParams = $infinite.map((s) => s.pageParams);
   const $hasNextPage = $infinite.map((s) => s.hasNextPage);
   const $hasPreviousPage = $infinite.map((s) => s.hasPreviousPage);

@@ -69,7 +69,9 @@ update({ query: todosQuery, on: addTodo, fn: ({ data, result }) => [...(data ?? 
 
 ## optimisticUpdate
 
-Применяет сразу на `start`, откатывает при ошибке, опционально сверяет с сервером на успехе:
+Когда движок принимает мутацию, правка сразу появляется в `$data` текущей записи.
+Если сервер возвращает клиентский идентификатор, по нему можно узнать вставку
+в ответе на повторное чтение списка.
 
 ```ts
 import { optimisticUpdate } from 'effector-refetch';
@@ -77,9 +79,18 @@ import { optimisticUpdate } from 'effector-refetch';
 optimisticUpdate({
   query: todosQuery,
   on: addTodo,
-  update: ({ data, params }) => [{ id: -1, ...params }, ...(data ?? [])],
-  commit: ({ data, result }) => (data ?? []).map((t) => (t.id === -1 ? result : t)),
+  isApplied: ({ data, params }) => !!data?.some((t) => t.clientId === params.clientId),
+  update: ({ data, params }) => [{ ...params, pending: true }, ...(data ?? [])],
+  commit: ({ data, params, result }) =>
+    (data ?? []).map((t) => (t.clientId === params.clientId ? result : t)),
 });
+
+addTodo.mutate({ clientId: crypto.randomUUID(), text: 'Купить молоко' });
 ```
 
-Сочетайте оптимистичный фидбек с `invalidate`, чтобы сверяться с серверной правдой.
+- Необязательный `isApplied` проверяет данные перед применением правки. Если он вернул `true`, библиотека пропустит `update` и `commit` для этих данных.
+- `commit` получает результат мутации после `mapData`. Без `commit` остаётся результат `update`. Все три функции должны быть чистыми, так как могут вызываться повторно.
+- Ошибка или отмена убирает правку конкретного запуска. Чтобы сохранить её, задайте `rollbackOnFailure: false`. Сброс самого запроса отсоединяет все его правки.
+- При успехе библиотека очищает пространство ключей кеша запроса, включая другие фильтры. Для немедленного повторного чтения добавьте `invalidate({ on: addTodo, refetch: todosQuery })`.
+
+Подробнее о [параллельных правках](/ru/recipes/optimistic).
