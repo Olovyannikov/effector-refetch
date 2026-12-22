@@ -22,9 +22,7 @@ import type {
   ConcurrencyStrategy,
   CreateQueryConfig,
   CreateQueryHandlerConfig,
-  Json,
   Query,
-  QueryStatus,
   ResolvedCache,
   ResolvedRetry,
   SourcedConfig,
@@ -44,6 +42,7 @@ import { replaceEqualDeep, stableStringify } from './utils';
 import { makeTrigger } from './trigger';
 import { cachePrefix, purgeNamespace, rememberKey } from './engine/cache';
 import { admit, complete, type Slot } from './engine/scheduler';
+import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { setupPolling } from './engine/polling';
 import { setupIntrospection } from './engine/introspection';
 
@@ -142,12 +141,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // devtools labelling: name the public units when a `name` (or `debug`) is given
   const ns = config.name ?? (config.debug ? 'query' : undefined);
-  const nm = (suffix: string) => (ns ? { name: `${ns}.${suffix}` } : undefined);
-  const evName = (suffix: string): string | undefined => (ns ? `${ns}.${suffix}` : undefined);
-  // Inner page queries only serve the live feed. The feed owns the public
-  // SSR snapshot, so no page attempt should transfer separately.
-  const ign = (suffix: string) => ({ ...nm(suffix), serialize: 'ignore' as const });
-  const ser = runtimeOnly ? ign : (suffix: string) => ({ ...nm(suffix), sid: `er/${storeId}/${suffix}` });
+  const { nm, evName, ign, ser } = storeOptions(ns, runtimeOnly ? undefined : storeId);
 
   // ---- config: reactive sourced stores (fork-correct) + constant closures ----
   const $strategySrc: Store<ConcurrencyStrategy | null> =
@@ -156,10 +150,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const $staleAfterSrc: Store<number | null> = sourced.staleAfter ?? createStore<number | null>(null);
   const $timeoutSrc: Store<number | null> = sourced.timeout ?? createStore<number | null>(null);
   const $debounceSrc: Store<number | null> = sourced.debounce ?? createStore<number | null>(null);
-  const $intervalMs: Store<number> = is.store(config.refetchInterval)
-    ? (config.refetchInterval as Store<number>)
-    : createStore(typeof config.refetchInterval === 'number' ? config.refetchInterval : 0);
-
   // null = not explicitly configured -> the $queryDefaults layer (then built-ins) applies
   let strategyConst: ConcurrencyStrategy | null = null;
   let laneKeyConst: ((params: Params) => string) | null = null;
@@ -233,36 +223,15 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     config.placeholderData != null && config.initialData == null,
     ser('$isPlaceholderData'),
   );
-  const $error = createStore<Error | null>(null, ser('$error'));
-  const $status = createStore<QueryStatus>('initial', ser('$status'));
-  const $stale = createStore(false, ser('$stale'));
-  // the user's codec deals in Params; the empty store is ours to handle, so it never
-  // reaches their callbacks
-  const paramsSer = config.paramsSerialize;
-  const $params = createStore<Params | null>(null, {
-    ...ser('$params'),
-    ...(paramsSer === 'ignore'
-      ? { serialize: 'ignore' as const }
-      : paramsSer
-        ? {
-            serialize: {
-              write: (p: Params | null) => (p === null ? null : paramsSer.write(p)),
-              read: (j: Json) => (j == null ? null : paramsSer.read(j)),
-            },
-          }
-        : {}),
-  });
+  const $settledParams = paramsStore<Params>(ser('$params'), config.paramsSerialize);
+  const $latest = createStore<{ params: Params | null } | null>(null, ign('$latest')).reset(reset);
+  const $params = combine($settledParams, $latest, (stable, live) => (live ? live.params : stable));
+  if (ns) setStoreName($params, $settledParams.shortName);
 
   const aborted = createEvent<{ params: Params; reason: AbortReason }>(evName('aborted'));
   const discarded = createEvent<Invocation & { params: Params; reason: AbortReason }>(evName('discarded'));
   // farfetched-compatible `finished.skip`: the `enabled` gate prevented execution.
   const skipped = createEvent<{ params: Params }>(evName('finished.skip'));
-  const finishedDone = createEvent<{ params: Params; result: Mapped }>(evName('finished.done'));
-  const finishedFail = createEvent<{ params: Params; error: Error }>(evName('finished.fail'));
-  const finishedFinally = createEvent<{ params: Params; status: 'done' | 'fail' }>(
-    evName('finished.finally'),
-  );
-
   // ---- internal units ----
   const $runId = createStore(0, ign('$runId'));
   const $activeRuns = createStore<Active>([], ign('$activeRuns'));
@@ -511,9 +480,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const proceed = createEvent<Scheduled>(evName('proceed'));
   sample({ clock: tagged, filter: (run) => !run.queued, target: proceed });
   const toExec = createEvent<Scheduled>(evName('toExec'));
-  const cacheHit = createEvent<Invocation & { params: Params; mapped: unknown; result: Result }>(
-    evName('cacheHit'),
-  );
+  const cacheHit = createEvent<
+    Invocation & { params: Params; mapped: unknown; result: Result; storedAt: number }
+  >(evName('cacheHit'));
   // current-run success, before validation (carries runId for the retry path)
   const rawDone = createEvent<ExecDone<Params, Result>>(evName('rawDone'));
   // validated success — drives $data, cache write, finished.done
@@ -522,12 +491,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   );
   // SWR: a stale cache entry served immediately while a background refetch runs
   const staleServe = createEvent<{ params: Params; mapped: unknown; result: Result }>(evName('staleServe'));
-  // fallback: a FINAL failure recovered into data (bypasses the cache write — the
-  // fallback value is not server truth)
-  const recovered = createEvent<Invocation & { params: Params; mapped: unknown; result: Result }>(
-    evName('recovered'),
-  );
-
   // Invalid cache candidates are misses. Only a foreground request reports
   // validation failures through the public query lifecycle.
   const validForCache = (result: unknown, params: Params) => {
@@ -606,7 +569,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({
     clock: lookedUp,
     filter: ({ fresh }) => fresh,
-    fn: ({ run, entry }) => ({ ...run, result: entry!.value as Result }),
+    fn: ({ run, entry }) => ({ ...run, result: entry!.value as Result, storedAt: entry!.storedAt }),
     target: cacheHit,
   });
   sample({
@@ -723,8 +686,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // asking "has this query run?" must therefore read `$status !== 'initial'`, and anything
   // replaying the stored params must send `params ?? undefined` (a plain `start()` passes
   // `undefined`, and `null` is a DIFFERENT cache key).
-  $params.on(tagged, (_p, t) => t.params ?? null);
-  if (runtimeOnly) $params.reset(reset);
+  $latest.on(tagged, (_, { params }) => ({ params: params ?? null }));
 
   // ---- result acceptance (concurrency) ----
   sample({
@@ -757,10 +719,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
 
   // ---- failure / retry ----
-  const scheduleRetry = createEvent<Run<Params> & { error: Error }>(evName('scheduleRetry'));
   const finalFail = createEvent<Invocation & { params: Params; error: Error }>(evName('finalFail'));
-  const silentFail = createEvent<Invocation & { params: Params; error: Error }>(evName('silentFail'));
-  const intermediateFail = createEvent<{ params: Params; error: Error }>(evName('intermediateFail'));
   // unified failure stream: transport failures + validation failures
   const failed = createEvent<Run<Params> & { error: Error; confirmedWrite?: boolean }>(evName('failed'));
 
@@ -805,6 +764,15 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     target: failed,
   });
 
+  // Server barrier deadlines are terminal. Never send or replay a blocked write.
+  sample({
+    clock: barrierWaitFx.fail,
+    source: runState,
+    filter: (s, { params }) => currentIn(s, params),
+    fn: (_, { params: run, error }) => ({ ...run, error: mapErrorSafe(error as Error, run.params) }),
+    target: finalFail,
+  });
+
   // a run whose mapParams threw fails immediately (it never started executing)
   sample({
     clock: requested,
@@ -821,88 +789,40 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clock: failed,
     source: failSource,
     fn: (s, f) => {
-      const current = currentIn(s, f);
+      if (!currentIn(s, f)) return {};
       const policy = retryOf(s.defs);
-      const retry =
-        current &&
+      // A write may already have taken effect when its response fails
+      // decoding or validation. Guard every policy before calling its filter.
+      if (
         policy &&
-        // A write may already have taken effect when its response fails
-        // decoding or validation. Guard every policy before calling its filter.
         !(f.error instanceof JsonResponseError) &&
         !f.confirmedWrite &&
         f.attempts < timesOf(s.timesSrc, s.defs) &&
-        policy.filter({ error: f.error, attempt: f.attempts + 1 });
-      let kind = retry
-        ? ('retry' as const)
-        : current
-          ? fallbackRef
-            ? ('recover' as const)
-            : f.swr && cacheRef?.swrSilent
-              ? ('swrFail' as const) // silent SWR: keep serving stale, no $error/$status
-              : ('final' as const)
-          : ('stale' as const);
-      // the fallback value is computed HERE, once, under a guard: a throwing fallback
-      // demotes the verdict to a plain final failure with the ORIGINAL request error
-      let recoveredValue: Result | null = null;
-      if (kind === 'recover') {
+        policy.filter({ error: f.error, attempt: f.attempts + 1 })
+      )
+        return { retry: f };
+
+      const { runId, callers, params, mapped } = f;
+      if (fallbackRef) {
         try {
-          recoveredValue = fallbackRef!({ error: f.error, params: f.params });
+          const result = fallbackRef({ error: f.error, params });
+          return { recovered: { runId, callers, params, mapped, result } };
         } catch {
-          kind = 'final' as const;
+          // A throwing fallback surfaces the original failure, even for silent SWR.
         }
       }
-      return {
-        f,
-        kind,
-        recoveredValue,
-        // mapError applied ONCE at construction; consumers use the payload as-is
-        finalError: kind === 'final' || kind === 'swrFail' ? mapErrorSafe(f.error, f.params) : null,
-      };
+      const failure = { runId, callers, params, error: mapErrorSafe(f.error, params) };
+      return !fallbackRef && f.swr && cacheRef?.swrSilent ? { silent: failure } : { final: failure };
     },
   });
-  sample({
-    clock: failVerdict,
-    filter: ({ kind }) => kind === 'retry',
-    fn: ({ f }) => f,
-    target: scheduleRetry,
+  const scheduleRetry = sample({
+    clock: failVerdict.filterMap((v) => v.retry),
+    name: evName('scheduleRetry'),
   });
-  sample({
-    clock: failVerdict,
-    filter: ({ kind }) => kind === 'final',
-    fn: ({ f, finalError }) => ({
-      runId: f.runId,
-      callers: f.callers,
-      params: f.params,
-      error: finalError as Error,
-    }),
-    target: finalFail,
-  });
-  // silent SWR revalidation failure: the stale data stays on screen ($error/$status
-  // untouched), but finished.fail still fires — observers and startAsync learn the truth
-  sample({
-    clock: failVerdict,
-    filter: ({ kind }) => kind === 'swrFail',
-    fn: ({ f, finalError }) => ({
-      runId: f.runId,
-      callers: f.callers,
-      params: f.params,
-      error: finalError as Error,
-    }),
-    target: silentFail,
-  });
-  // fallback recovers the final failure into data (aborts/skips never reach this stream)
-  sample({
-    clock: failVerdict,
-    filter: ({ kind }) => kind === 'recover',
-    fn: ({ f, recoveredValue }) => ({
-      runId: f.runId,
-      callers: f.callers,
-      params: f.params,
-      mapped: f.mapped,
-      result: recoveredValue as Result,
-    }),
-    target: recovered,
-  });
+  const recovered = failVerdict.filterMap((v) => v.recovered);
+  sample({ clock: failVerdict.filterMap((v) => v.final), target: finalFail });
+  // Silent revalidation errors still reach observers and startAsync.
+  const silentFail = failVerdict.filterMap((v) => v.silent);
   // Retry the same reserved run. Only terminal outcomes advance a queue.
   sample({
     clock: scheduleRetry,
@@ -922,11 +842,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
 
   // surface intermediate (retried) failures only when suppression is off
-  sample({
+  const intermediateFail = sample({
     clock: scheduleRetry,
-    filter: () => !!retryRef && retryRef.suppress === false,
+    filter: () => retryRef?.suppress === false,
     fn: ({ params, error }) => ({ params, error: mapErrorSafe(error, params) }),
-    target: intermediateFail,
+    name: evName('intermediateFail'),
   });
 
   // ---- invalidation ----
@@ -941,43 +861,17 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // failure instead of a dead propagation, and $data / finished.done share the SAME
   // mapped object (they used to call mapData independently, losing identity equality).
   const mapDataSafe = (
-    clock: Event<Invocation & { params: Params; mapped: unknown; result: Result }>,
-  ): Event<Invocation & { params: Params; mapped: unknown; result: Mapped }> => {
-    const outcome = sample({
-      clock,
-      fn: ({ params, mapped, result, callers, runId }) => {
-        try {
-          return {
-            runId,
-            callers,
-            params,
-            mapped,
-            ok: true as const,
-            value: mapData({ result, params }),
-            error: null as unknown,
-          };
-        } catch (error) {
-          return { runId, callers, params, mapped, ok: false as const, value: null as never, error };
-        }
-      },
+    clock: Event<Invocation & { params: Params; mapped: unknown; result: Result; storedAt?: number }>,
+  ): Event<Invocation & { params: Params; mapped: unknown; result: Mapped; storedAt?: number }> => {
+    const outcome = clock.map(({ result, ...run }) => {
+      try {
+        return { done: { ...run, result: mapData({ result, params: run.params }) } };
+      } catch (error) {
+        return { fail: { ...run, error: error as Error } };
+      }
     });
-    sample({
-      clock: outcome,
-      filter: (o) => !o.ok,
-      fn: (o) => ({ runId: o.runId, callers: o.callers, params: o.params, error: o.error as Error }),
-      target: finalFail,
-    });
-    return sample({
-      clock: outcome,
-      filter: (o) => o.ok,
-      fn: (o) => ({
-        runId: o.runId,
-        callers: o.callers,
-        params: o.params,
-        mapped: o.mapped,
-        result: o.value as Mapped,
-      }),
-    });
+    sample({ clock: outcome.filterMap((value) => value.fail), target: finalFail });
+    return outcome.filterMap((value) => value.done);
   };
   const dataAccepted = mapDataSafe(acceptedDone);
   const dataRecovered = mapDataSafe(recovered);
@@ -985,29 +879,16 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const dataStale = mapDataSafe(staleServe);
 
   // ---- state stores ----
-  $status
-    .on(dataStale, () => 'done' as const)
-    .on(proceed, () => 'pending' as const)
-    .on(dataAccepted, () => 'done' as const)
-    .on(dataRecovered, () => 'done' as const)
-    .on(dataCacheHit, () => 'done' as const)
-    .on(finalFail, () => 'fail' as const)
-    .reset(reset);
-  // cancel leaves "pending" — restore the LAST SETTLED status (reatom-style), not a
-  // guess from `data != null`: cancelling a refetch that followed a failure with stale
-  // data must stay 'fail', not flip to 'done'. Only when actually in-flight: cancelling
-  // an already-settled query is a no-op.
-  const $lastSettled = createStore<QueryStatus>('initial', ser('$lastSettled'))
-    .on([dataAccepted, dataRecovered, dataCacheHit, dataStale], () => 'done' as const)
-    .on(finalFail, () => 'fail' as const)
-    .reset(reset);
-  sample({
-    clock: cancel,
-    source: { last: $lastSettled, status: $status },
-    filter: ({ status }) => status === 'pending',
-    fn: ({ last }): QueryStatus => last,
-    target: $status,
+  const snapshots = [dataAccepted, dataRecovered, dataCacheHit, dataStale];
+  const { $status, $error } = lifecycle<Error>(ser, {
+    start: proceed,
+    done: snapshots,
+    fail: finalFail,
+    intermediate: intermediateFail,
+    clear: [reset],
+    stop: invalidate,
   });
+  $settledParams.on([...snapshots, finalFail], (_, { params }) => params ?? null).reset(reset);
 
   const commitData = (prev: Mapped | null, value: Mapped): Mapped =>
     config.structuralSharing ? (replaceEqualDeep(prev, value) as Mapped) : value;
@@ -1018,7 +899,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const setData = createEvent<Mapped | null>(evName('setData'));
   const updateData = createEvent<(prev: Mapped | null) => Mapped | null>(evName('updateData'));
 
-  const snapshots = [dataAccepted, dataRecovered, dataCacheHit, dataStale];
   $base
     .on(snapshots, (prev, { result }) => commitData(prev, result))
     .on(setData, (_prev, value) => value)
@@ -1042,22 +922,36 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const $data = layers.$data;
   if (ns) setStoreName($data, $base.shortName);
 
-  $error
-    // finalFail / intermediateFail already carry the mapped error (mapped once, at construction)
-    .on([finalFail, intermediateFail], (_e, { error }) => error)
-    .reset([proceed, dataAccepted, dataRecovered, dataCacheHit, reset]);
-
-  $stale
+  // A finite TTL travels as an absolute expiry. Evaluate it once on hydration,
+  // leaving live SWR transitions in charge of the flag after that.
+  const $expiry = createStore<boolean | number, boolean | number>(false, {
+    ...ser('$stale'),
+    serialize: runtimeOnly
+      ? 'ignore'
+      : {
+          write: (value) => value,
+          read: (value) => (typeof value === 'number' && Date.now() >= value ? true : value),
+        },
+  })
     .on(dataStale, () => true)
-    .on([dataAccepted, dataRecovered, dataCacheHit], () => false)
-    .reset(reset);
+    .reset([reset, dataRecovered]);
+  sample({
+    clock: [dataAccepted, dataCacheHit],
+    source: { stale: $staleAfterSrc, defs: $queryDefaults },
+    fn: ({ stale, defs }, { storedAt }) => {
+      const ttl = staleOf(stale, defs);
+      return cacheRef && Number.isFinite(ttl) ? (storedAt ?? Date.now()) + ttl : false;
+    },
+    target: $expiry,
+  });
+  const $stale = $expiry.map((value) => value === true);
 
-  $isPlaceholderData.on([dataAccepted, dataRecovered, dataCacheHit, dataStale], () => false).reset(reset);
+  $isPlaceholderData.on(snapshots, () => false).reset(reset);
 
   // farfetched-compatible status flags — derived, so they need no sids to transfer
   const $succeeded = $status.map((s) => s === 'done');
   const $failed = $status.map((s) => s === 'fail');
-  const $settled = $status.map((s) => s === 'done' || s === 'fail');
+  const $settled = combine($succeeded, $failed, (done, fail) => done || fail);
 
   // first load vs background refetch: a placeholder is not real data, initialData is
   const $isInitialLoading = combine(
@@ -1098,45 +992,46 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
   $activeRuns.on(released, (_, r) => r.active);
   sample({ clock: released, filter: (r) => !!r.next, fn: (r) => r.next!, target: proceed });
-  sample({ clock: succeeded, fn: ({ params, result }) => ({ params, result }), target: finishedDone });
-  sample({ clock: rejected, fn: ({ params, error }) => ({ params, error }), target: finishedFail });
-  sample({ clock: discarded, fn: ({ params, reason }) => ({ params, reason }), target: aborted });
-  sample({
-    clock: finishedDone,
-    fn: ({ params }) => ({ params, status: 'done' as const }),
-    target: finishedFinally,
+  const finishedDone = sample({
+    clock: succeeded,
+    fn: ({ params, result }) => ({ params, result }),
+    name: evName('finished.done'),
   });
-  sample({
-    clock: finishedFail,
-    fn: ({ params }) => ({ params, status: 'fail' as const }),
-    target: finishedFinally,
+  const finishedFail = sample({
+    clock: rejected,
+    fn: ({ params, error }) => ({ params, error }),
+    name: evName('finished.fail'),
+  });
+  sample({ clock: discarded, fn: ({ params, reason }) => ({ params, reason }), target: aborted });
+  const finishedFinally = sample({
+    clock: [finishedDone, finishedFail],
+    fn: (outcome) => ({
+      params: outcome.params,
+      status: 'result' in outcome ? ('done' as const) : ('fail' as const),
+    }),
+    name: evName('finished.finally'),
   });
 
   // ---- polling (refetchInterval) ----
-  setupPolling<Params>({
-    finishedDone,
-    finishedFail,
-    refresh,
-    reset,
-    $intervalMs,
-    $enabled,
-    $params,
-    $status,
-    nm,
-    evName,
-  });
+  if (config.refetchInterval)
+    setupPolling(refresh, finishedFinally, [invalidate, tagged], {
+      ms: is.store(config.refetchInterval) ? config.refetchInterval : createStore(config.refetchInterval),
+      enabled: $enabled,
+      params: $params,
+      status: $status,
+      pending: $pending,
+    });
 
   // ---- introspection (devtools / logger) ----
-  const { inspectStart, inspectRun, inspectCacheHit, inspectCacheMiss, inspectCacheError, inspectRetry } =
-    setupIntrospection<Params, Error>({
-      requested,
-      runFx,
-      cacheHit,
-      lookupDone: lookupFx.doneData,
-      lookupFail: lookupFx.fail,
-      scheduleRetry,
-      evName,
-    });
+  const inspect = setupIntrospection<Params, Error>({
+    requested,
+    runFx,
+    cacheHit,
+    lookupDone: lookupFx.doneData,
+    lookupFail: lookupFx.fail,
+    scheduleRetry,
+    evName,
+  });
 
   // ---- imperative start (startAsync) ----
   // eslint-disable-next-line effector/enforce-effect-naming-convention -- public API name
@@ -1210,17 +1105,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       purgeFx: purgeRequested,
       setData,
       updateData,
-      inspect: {
-        start: inspectStart,
-        run: inspectRun,
-        done: finishedDone,
-        fail: finishedFail,
-        aborted,
-        cacheHit: inspectCacheHit,
-        cacheMiss: inspectCacheMiss,
-        cacheError: inspectCacheError,
-        retry: inspectRetry,
-      },
+      inspect: { ...inspect, done: finishedDone, fail: finishedFail, aborted },
       // INVARIANT: these setters mutate per-instance closure config (strategyConst /
       // retryRef / cacheRef / validateRef / timeoutConst / barrierRef) read inside pure
       // sample filter/fn stages. They are fork-safe ONLY because config is global and set

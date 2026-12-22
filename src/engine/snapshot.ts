@@ -1,0 +1,97 @@
+import { combine, createStore, setStoreName, type Event } from 'effector';
+import { RequestError } from '../request';
+import { ValidationError } from '../validation';
+import type { Json, ParamsSerialize, QueryStatus } from '../types';
+
+type Options = { name?: string; sid?: string; serialize?: 'ignore' };
+const local = { serialize: 'ignore' as const };
+
+// A page worker has no id. Only its parent window crosses the wire.
+export function storeOptions(ns: string | undefined, id?: string) {
+  const evName = (suffix: string) => (ns ? ns + '.' + suffix : undefined);
+  const nm = (suffix: string) => ({ name: evName(suffix) });
+  const ign = (suffix: string) => ({ ...nm(suffix), ...local });
+  const ser = id == null ? ign : (suffix: string) => ({ ...nm(suffix), sid: `er/${id}/${suffix}` });
+  return { nm, evName, ign, ser };
+}
+
+export function paramsStore<P>(options: Options, codec?: ParamsSerialize<P>) {
+  return createStore<P | null>(null, {
+    ...options,
+    serialize:
+      options.serialize ??
+      (!codec || codec === 'ignore'
+        ? codec
+        : {
+            write: (p) => (p === null ? null : codec.write(p)),
+            read: (j: Json) => (j == null ? null : codec.read(j)),
+          }),
+  });
+}
+
+// Never traverse an exception, call its toJSON, or copy its response body.
+// Error messages are public. Applications must redact sensitive text in mapError.
+function writeError(error: unknown): Json {
+  if (error == null) return null;
+  if (typeof error === 'string' || typeof error === 'boolean' || typeof error === 'number') return error;
+  const { name, message, status, reason, code } = error as Record<string, unknown>;
+  return {
+    name: typeof name === 'string' ? name : 'Error',
+    message: typeof message === 'string' ? message : 'Request failed',
+    status: typeof status === 'number' ? status : undefined,
+    code: typeof code === 'number' || typeof code === 'string' ? code : undefined,
+    reason: reason === 'timeout' || reason === 'body' || reason === 'parse' ? reason : undefined,
+  };
+}
+
+function readError(raw: Json) {
+  if (!raw || typeof raw !== 'object') return raw;
+  const { name, message, status, reason, code } = raw as {
+    name: string;
+    message: string;
+    status?: number;
+    reason?: string;
+    code?: string | number;
+  };
+  if (name === 'RequestError') return new RequestError(message, { status, reason });
+  if (name === 'ValidationError') return new ValidationError([message], undefined);
+  return Object.assign(new Error(message), { name, status, code });
+}
+
+// Only settled values have sids. Pending state and intermediate failures are
+// local overlays, so a client never has to guess a status from nullable data.
+export function lifecycle<E>(
+  options: (suffix: string) => Options,
+  events: {
+    start: Event<unknown>;
+    done: Event<unknown>[];
+    fail: Event<{ error: E }>;
+    intermediate: Event<{ error: E }>;
+    clear: Event<unknown>[];
+    stop: Event<unknown>;
+  },
+) {
+  const { start, done, fail, intermediate, clear, stop } = events;
+  const statusOptions = options('$status');
+  const errorOptions = options('$error');
+  const $stable = createStore<QueryStatus>('initial', statusOptions)
+    .on(done, () => 'done' as const)
+    .on(fail, () => 'fail' as const)
+    .reset(clear);
+  const $failure = createStore<E | null>(null, {
+    ...errorOptions,
+    serialize: errorOptions.serialize ?? { write: writeError, read: (raw) => readError(raw) as E | null },
+  })
+    .on(fail, (_, { error }) => error)
+    .reset([...clear, ...done]);
+  const $active = createStore<{ error: E | null } | null>(null, local)
+    .on(start, () => ({ error: null }))
+    // A cached result may already have settled this view during silent SWR.
+    .on(intermediate, (active, { error }) => active && { error })
+    .reset([...done, fail, stop]);
+  const $status = combine($stable, $active, (status, active): QueryStatus => (active ? 'pending' : status));
+  const $error = combine($failure, $active, (error, active) => (active ? active.error : error));
+  if (statusOptions.name) setStoreName($status, statusOptions.name);
+  if (errorOptions.name) setStoreName($error, errorOptions.name);
+  return { $status, $error };
+}

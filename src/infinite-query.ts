@@ -3,16 +3,18 @@ import {
   createEffect,
   createEvent,
   createStore,
+  merge,
   sample,
   type Effect,
   type EventCallable,
   type Event,
   type Store,
 } from 'effector';
+import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { createLayers } from './engine/layers';
 import { buildQuery } from './create-query';
 import { invalidateTag, matchesTag } from './invalidate';
-import type { ConcurrencyStrategy, Json, ParamsSerialize, QueryStatus, RetryConfig } from './types';
+import type { ConcurrencyStrategy, ParamsSerialize, QueryStatus, RetryConfig } from './types';
 import type { Barrier } from './barrier';
 
 export interface GetNextPageParamCtx<PageParam, Page> {
@@ -214,13 +216,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
   // The inner page query is prefixed `<name>.page` so its units (start/runFx/$data/…)
   // don't collide with this query's own `<name>.start` etc.
   const ns = config.name ?? (config.debug ? 'infinite' : undefined);
-  const nm = (suffix: string) => (ns ? { name: `${ns}.${suffix}` } : undefined);
-  // SSR: explicit stable sids for the public state (same approach and caveats as
-  // the base engine — give the query a `name` for cross-bundle stability)
-  const sidId = config.name ?? `inf${++infiniteCounter}`;
-  const ser = (suffix: string) => ({ ...nm(suffix), sid: `er/${sidId}/${suffix}` });
-  const ign = (suffix: string) => ({ ...nm(suffix), serialize: 'ignore' as const });
-  const evName = (suffix: string): string | undefined => (ns ? `${ns}.${suffix}` : undefined);
+  const { evName, ign, ser } = storeOptions(ns, config.name ?? `inf${++infiniteCounter}`);
 
   type Request = PageReq<Params, PageParam>;
   type Cursor = Pick<Request, 'params' | 'pageParam'>;
@@ -318,20 +314,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
     };
   };
 
-  const paramsSer = config.paramsSerialize;
-  const $params = createStore<Params | null>(null, {
-    ...ser('$params'),
-    ...(paramsSer === 'ignore'
-      ? { serialize: 'ignore' as const }
-      : paramsSer
-        ? {
-            serialize: {
-              write: (p: Params | null) => (p === null ? null : paramsSer.write(p)),
-              read: (j: Json) => (j == null ? null : paramsSer.read(j)),
-            },
-          }
-        : {}),
-  })
+  const $params = paramsStore<Params>(ser('$params'), config.paramsSerialize)
     // `?? null`: void params arrive as undefined, which effector treats as "skip update"
     .on(selected, (_p, { params }) => params ?? null)
     .reset(reset);
@@ -406,15 +389,14 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
 
   // The public state belongs to the selected window only. Keep the existing
   // window visible during reload and keep failed warm-ups entirely silent.
-  const $status = createStore<QueryStatus>('initial', ser('$status'))
-    .on(accepted, () => 'pending' as const)
-    .on([pageDone, warm.finished.done, reloaded], () => 'done' as const)
-    .on([pageFailed, reload.finished.fail], () => 'fail' as const)
-    .reset(reset);
-  const $error = createStore<Error | null>(null, ser('$error'))
-    .on([pageFailed, reload.finished.fail], (_, { error }) => error)
-    .on(current(pageQuery.__.runs.intermediateFail), (_, { error }) => error)
-    .reset([reset, accepted, pageDone, warm.finished.done, reload.start]);
+  const { $status, $error } = lifecycle<Error>(ser, {
+    start: accepted,
+    done: [pageDone, warm.finished.done, reloaded],
+    fail: merge([pageFailed, reload.finished.fail]),
+    intermediate: current(pageQuery.__.runs.intermediateFail),
+    clear: [reset, selected],
+    stop: reset,
+  });
   const directionError = (mode: Request['mode'], suffix: string) =>
     createStore<Error | null>(null, ign(suffix))
       .on(pageFailed, (prev, { params, error }) => (params.mode === mode ? error : prev))

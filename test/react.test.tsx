@@ -1,13 +1,46 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, afterEach } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { allSettled, createEffect, fork } from 'effector';
+import { allSettled, createEffect, fork, serialize } from 'effector';
 import { Provider, useUnit } from 'effector-react';
-import { createQuery } from '../src';
+import { createQuery, $queryServer } from '../src';
 import { useQuery } from '../src/react';
 
 describe('useQuery (React binding)', () => {
   afterEach(() => cleanup());
+
+  it('mounts fresh JSON data without a duplicate request and refetches an expired snapshot', async () => {
+    let calls = 0;
+    const query = createQuery({
+      name: 'mounted',
+      handler: (id: number) => id + ++calls,
+      cache: { staleAfter: 60_000 },
+    });
+    function View() {
+      const { data } = useQuery(query, { refetchOnMount: true });
+      return <span>{data}</span>;
+    }
+    const server = fork({ values: [[$queryServer, true]] });
+    await allSettled(query.start, { scope: server, params: 10 });
+    const values = JSON.parse(JSON.stringify(serialize(server)));
+    const fresh = render(
+      <Provider value={fork({ values })}>
+        <View />
+      </Provider>,
+    );
+    expect(fresh.getByText('11')).toBeTruthy();
+    expect(calls).toBe(1);
+    fresh.unmount();
+
+    const expired = fork({ values: { ...values, 'er/mounted/$stale': Date.now() - 1 } });
+    render(
+      <Provider value={expired}>
+        <View />
+      </Provider>,
+    );
+    await screen.findByText('12');
+    expect(calls).toBe(2);
+  });
 
   it('reflects query state and binds triggers to the scope', async () => {
     const fx = createEffect(async (id: number) => `user-${id}`);

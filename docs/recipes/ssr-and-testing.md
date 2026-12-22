@@ -15,15 +15,40 @@ expect(scope.getState(query.$data)).toEqual(/* ... */);
 
 ## SSR
 
+Create a fork per request and set `$queryServer` in that fork. This disables polling and
+limits each wait on a locked barrier to five seconds. The policy stays local to the
+request and never travels to the client.
+
 ```ts
-const scope = fork();
+import { allSettled, fork, serialize } from 'effector';
+import { $queryServer } from 'effector-refetch';
+
+const scope = fork({ values: [[$queryServer, true]] });
 await allSettled(query.start, { scope, params: req.params });
-const html = renderToString(/* app */, scope);
-const serialized = serialize(scope); // effector serialize — $data / $status / …
+const payload = JSON.stringify(serialize(scope));
+
+const client = fork({ values: JSON.parse(payload) });
 ```
 
-Bindings are scope-aware: React via `<Provider value={scope}>`, Vue via the
-`EffectorScopePlugin({ scope })`.
+For a custom deadline, pass `[$queryServer, { barrierTimeout: 1500 }]` in milliseconds.
+A deadline failure matches `isTimeoutError`. The barrier stays locked and the operation
+never reaches the transport. Configure `timeout` separately for network attempts.
+`allSettled` still waits for user effects, so pass the abort signal through to the transport.
+
+### What the client restores
+
+- A first load in progress restores as `initial`. During a refetch the client gets the last
+  settled state and its params. Active requests and intermediate retry errors stay on the
+  server. Loading another page retains the settled page window.
+- Error snapshots allow only public `name`, `message`, numeric `status`, string or numeric
+  `code` and known reasons (`timeout`, `parse`, `body`). Stack, cause, response body and invalid
+  input stay out of the payload. Remove secrets from error messages before transfer.
+  The client rebuilds `Error`, `RequestError` and `ValidationError` with the first validation message.
+- For finite `staleAfter`, hydration checks the original expiry. With `refetchOnMount: true`,
+  fresh data renders immediately and expired data triggers a refresh. To avoid a network
+  call on an explicit `query.start`, transfer the cache as shown below.
+- Discard persisted snapshots from older versions when upgrading. Provide the client fork
+  through React's `<Provider value={client}>` or Vue's `EffectorScopePlugin`.
 
 ### Isolating the cache per request (`$queryCache`)
 
@@ -31,11 +56,16 @@ With `cache: true` each fork gets a private cache. To transfer entries to the cl
 configured adapters, create a fresh adapter per request and supply it via **`$queryCache`**.
 
 ```ts
-import { $queryCache, inMemoryCache, dehydrate, hydrate } from 'effector-refetch';
+import { $queryCache, $queryServer, inMemoryCache, dehydrate, hydrate } from 'effector-refetch';
 
 // server — one adapter per request
 const cache = inMemoryCache();
-const scope = fork({ values: [[$queryCache, cache]] });
+const scope = fork({
+  values: [
+    [$queryServer, true],
+    [$queryCache, cache],
+  ],
+});
 await allSettled(todosQuery.start, { scope });
 const payload = { values: serialize(scope), cache: dehydrate(cache) };
 
@@ -61,21 +91,9 @@ Two complementary ways to keep data across reloads in the browser:
 
 - **Cache layer** — use `localStorageCache` / `sessionStorageCache` as the adapter; the query
   cache survives reloads (and `version` lets you invalidate old data).
-- **Store layer** — persist `$data` directly with [`effector-storage`](https://github.com/yumauri/effector-storage):
+- **Store layer** — save the output of `serialize(scope)` and restore with `fork({ values })`.
 
-  ```ts
-  import { persist } from 'effector-storage/local';
-  persist({ store: todosQuery.$data as StoreWritable<Todo[] | null>, key: 'todos:data' });
-  ```
+Declare queries once outside the request handler. Keep each request's fork and cache adapter private.
+Calling `allSettled(query.cancel, { scope })` cancels work in that fork alone.
 
-  (`$data` is read-only in the public type but writable at runtime — cast for `persist`.)
-
-Full runnable flow: [`examples/ssr.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/ssr.ts).
-
-## Notes
-
-- Sourced config (`Store` for `concurrency` / `retry.times` / `cache.staleAfter` / `enabled`)
-  is **fork-correct** — each scope sees its own value.
-- Reusing a supplied adapter across forks shares its entries.
-- In-flight `AbortController`s are tracked per query _instance_; avoid sharing one query
-  instance across concurrent SSR requests if you also call `cancel`.
+[SSR example](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/ssr.ts)
