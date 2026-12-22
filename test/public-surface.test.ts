@@ -71,7 +71,7 @@ const FUNCTIONS = [
   'stableStringify',
 ] as const;
 
-const STORES = ['$queryCache', '$queryDefaults'] as const;
+const STORES = ['$queryCache', '$queryDefaults', '$queryServer'] as const;
 const EVENTS = ['setQueryDefaults'] as const;
 const CLASSES = ['RequestError', 'ValidationError'] as const;
 

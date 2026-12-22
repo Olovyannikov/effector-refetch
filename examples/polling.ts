@@ -24,7 +24,7 @@ attachQueryLogger(charactersCount, {
 });
 
 const scope = fork();
-// a polling query never "settles", so we don't await it
-void allSettled(charactersCount.start, { scope });
+// The first request settles independently of future poll timers.
+await allSettled(charactersCount.start, { scope });
 
 console.log('polling every 3s — Ctrl+C to stop');

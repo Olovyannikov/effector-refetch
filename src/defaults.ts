@@ -38,3 +38,12 @@ export const $queryDefaults = createStore<QueryDefaults>(
 /** Merge a patch into `$queryDefaults` (pass `undefined` values to keep, use a fresh fork value to clear). */
 export const setQueryDefaults = createEvent<QueryDefaults>('refetch/setQueryDefaults');
 $queryDefaults.on(setQueryDefaults, (prev, patch) => ({ ...prev, ...patch }));
+
+/**
+ * Opt a request fork into SSR. No background polling and a finite barrier wait
+ * (5 seconds by default). This policy never travels to the client.
+ */
+export const $queryServer = createStore<boolean | { barrierTimeout: number }>(false, {
+  name: 'refetch/$queryServer',
+  serialize: 'ignore',
+});

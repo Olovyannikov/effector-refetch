@@ -1,4 +1,4 @@
-import { createEvent, sample, type Effect, type Event, type Store } from 'effector';
+import { sample, type Effect, type Event } from 'effector';
 
 /**
  * The native Error. Resolved here at module scope, where the `Error` generic of the
@@ -45,41 +45,31 @@ export interface IntrospectionContext<Params, Error> {
 export function setupIntrospection<Params, Error>(ctx: IntrospectionContext<Params, Error>) {
   const { requested, runFx, cacheHit, lookupDone, lookupFail, scheduleRetry, evName } = ctx;
 
-  const inspectStart = createEvent<{ params: Params }>(evName('inspect.start'));
-  const inspectRun = createEvent<{ params: Params; attempt: number }>(evName('inspect.run'));
-  const inspectCacheHit = createEvent<{ params: Params }>(evName('inspect.cacheHit'));
-  const inspectCacheMiss = createEvent<{ params: Params }>(evName('inspect.cacheMiss'));
-  const inspectCacheError = createEvent<{ params: Params; error: NativeError }>(evName('inspect.cacheError'));
-  const inspectRetry = createEvent<{ params: Params; attempt: number; error: Error }>(
-    evName('inspect.retry'),
-  );
-
-  sample({ clock: requested, fn: ({ params }) => ({ params }), target: inspectStart });
-  // per-run attempt counters ride in the payloads — no shared store to race on
-  sample({
-    clock: runFx,
-    fn: (run) => ({ params: run.params, attempt: run.attempts }),
-    target: inspectRun,
-  });
-  sample({ clock: cacheHit, fn: ({ params }) => ({ params }), target: inspectCacheHit });
-  sample({
-    clock: lookupDone,
-    filter: ({ fresh }) => !fresh,
-    fn: ({ params }) => ({ params }),
-    target: inspectCacheMiss,
-  });
-  // the run still proceeds (a failed read is treated as a miss) — this is the only
-  // place the failure is reported, so it must not be silent
-  sample({
-    clock: lookupFail,
-    fn: ({ params: req, error }) => ({ params: req.params, error }),
-    target: inspectCacheError,
-  });
-  sample({
-    clock: scheduleRetry,
-    fn: (s) => ({ params: s.params, attempt: s.attempts + 1, error: s.error }),
-    target: inspectRetry,
-  });
-
-  return { inspectStart, inspectRun, inspectCacheHit, inspectCacheMiss, inspectCacheError, inspectRetry };
+  const paramsOnly = ({ params }: { params: Params }) => ({ params });
+  return {
+    start: sample({ clock: requested, fn: paramsOnly, name: evName('inspect.start') }),
+    run: sample({
+      clock: runFx,
+      fn: (run) => ({ params: run.params, attempt: run.attempts }),
+      name: evName('inspect.run'),
+    }),
+    cacheHit: sample({ clock: cacheHit, fn: paramsOnly, name: evName('inspect.cacheHit') }),
+    cacheMiss: sample({
+      clock: lookupDone,
+      filter: ({ fresh }) => !fresh,
+      fn: paramsOnly,
+      name: evName('inspect.cacheMiss'),
+    }),
+    // A failed cache read still proceeds as a miss. Report it separately.
+    cacheError: sample({
+      clock: lookupFail,
+      fn: ({ params: req, error }) => ({ params: req.params, error }),
+      name: evName('inspect.cacheError'),
+    }),
+    retry: sample({
+      clock: scheduleRetry,
+      fn: (s) => ({ params: s.params, attempt: s.attempts + 1, error: s.error }),
+      name: evName('inspect.retry'),
+    }),
+  };
 }

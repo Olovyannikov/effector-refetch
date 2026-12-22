@@ -8,6 +8,8 @@ import {
   type EventCallable,
   type Store,
 } from 'effector';
+import { $queryServer } from './defaults';
+import { RequestError } from './request';
 
 export interface Barrier {
   /** Whether the barrier is currently closed (queries wait). */
@@ -79,13 +81,26 @@ export function createBarrier(config: CreateBarrierConfig = {}): Barrier {
   $waiters.on(ensureWaiters, (current) => current ?? { list: new Set() });
 
   const waitFx = attach({
-    source: { locked: $locked, waiters: $waiters },
-    effect: ({ locked, waiters }, signal: AbortSignal | void) => {
+    source: { locked: $locked, waiters: $waiters, server: $queryServer },
+    effect: ({ locked, waiters, server }, signal: AbortSignal | void) => {
       if (!locked || !waiters || signal?.aborted) return;
-      return new Promise<void>((resolve) => {
-        const finish = () => {
+      return new Promise<void>((resolve, reject) => {
+        const timer = server
+          ? setTimeout(
+              () => {
+                cleanup();
+                reject(new RequestError('Barrier wait timed out', { reason: 'timeout' }));
+              },
+              server === true ? 5000 : server.barrierTimeout,
+            )
+          : undefined;
+        const cleanup = () => {
+          clearTimeout(timer);
           waiters.list.delete(finish);
           signal?.removeEventListener('abort', finish);
+        };
+        const finish = () => {
+          cleanup();
           resolve();
         };
         waiters.list.add(finish);

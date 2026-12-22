@@ -19,6 +19,7 @@ import { allSettled, createEffect, fork, serialize, type StoreWritable } from 'e
 import { persist } from 'effector-storage/local';
 import {
   $queryCache,
+  $queryServer,
   createQuery,
   inMemoryCache,
   localStorageCache,
@@ -52,7 +53,12 @@ interface SsrPayload {
 // ---- server ----
 export async function renderOnServer(userId: number): Promise<SsrPayload> {
   const cache = inMemoryCache(); // one adapter per request — full isolation
-  const scope = fork({ values: [[$queryCache, cache]] });
+  const scope = fork({
+    values: [
+      [$queryServer, true],
+      [$queryCache, cache],
+    ],
+  });
   await allSettled(todosQuery.start, { scope, params: userId });
 
   return {

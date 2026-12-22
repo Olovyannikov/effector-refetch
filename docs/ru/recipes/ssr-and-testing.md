@@ -15,15 +15,40 @@ expect(scope.getState(query.$data)).toEqual(/* ... */);
 
 ## SSR
 
+Для каждого серверного запроса создайте отдельный `fork` и включите в нём `$queryServer`.
+Настройка отключает поллинг и ограничивает ожидание закрытого барьера пятью секундами.
+Клиент и соседние форки сохраняют свои настройки.
+
 ```ts
-const scope = fork();
+import { allSettled, fork, serialize } from 'effector';
+import { $queryServer } from 'effector-refetch';
+
+const scope = fork({ values: [[$queryServer, true]] });
 await allSettled(query.start, { scope, params: req.params });
-const html = renderToString(/* app */, scope);
-const serialized = serialize(scope); // effector serialize — $data / $status / …
+const payload = JSON.stringify(serialize(scope));
+
+const client = fork({ values: JSON.parse(payload) });
 ```
 
-Биндинги учитывают scope: React через `<Provider value={scope}>`, Vue через
-`EffectorScopePlugin({ scope })`.
+Чтобы изменить лимит, передайте `[$queryServer, { barrierTimeout: 1500 }]` (в миллисекундах).
+Когда время истекает, запрос завершается с ошибкой `isTimeoutError`. Барьер остаётся закрытым,
+операция не отправляется. Для сетевого запроса задавайте `timeout` отдельно.
+`allSettled` по-прежнему ждёт пользовательские эффекты, поэтому передавайте `AbortSignal` в транспорт.
+
+### Что получает клиент
+
+- При первой загрузке клиент начинает с `initial`. Во время повторного запроса он получает
+  последнее завершённое состояние с его параметрами. Промежуточные ошибки и активные
+  запросы остаются на сервере. При загрузке следующей страницы сохраняется загруженное окно.
+- Снимок ошибки содержит только публичные поля `name`, `message`, числовой `status`, строковый
+  или числовой `code` и известные причины `timeout`, `parse`, `body`. Стек, `cause`, тело ответа
+  и исходные данные валидации исключаются. Уберите секреты из текста ошибки до передачи.
+  Клиент восстанавливает `Error`, `RequestError` и `ValidationError`. Для последней остаётся первое сообщение.
+- При конечном `staleAfter` клиент проверяет срок свежести при гидратации. При
+  `refetchOnMount: true` свежие данные отображаются сразу, просроченные обновляются.
+  Для явного `query.start` без повторного сетевого запроса передайте также кэш, как показано ниже.
+- После обновления библиотеки отбросьте сохранённые снимки со старым форматом.
+  Подключите клиентский форк через `<Provider value={client}>` в React или `EffectorScopePlugin` в Vue.
 
 ### Изоляция кэша на запрос (`$queryCache`)
 
@@ -32,11 +57,16 @@ const serialized = serialize(scope); // effector serialize — $data / $status /
 запроса и передайте его через **`$queryCache`**.
 
 ```ts
-import { $queryCache, inMemoryCache, dehydrate, hydrate } from 'effector-refetch';
+import { $queryCache, $queryServer, inMemoryCache, dehydrate, hydrate } from 'effector-refetch';
 
 // сервер — один адаптер на HTTP-запрос
 const cache = inMemoryCache();
-const scope = fork({ values: [[$queryCache, cache]] });
+const scope = fork({
+  values: [
+    [$queryServer, true],
+    [$queryCache, cache],
+  ],
+});
 await allSettled(todosQuery.start, { scope });
 const payload = { values: serialize(scope), cache: dehydrate(cache) };
 
@@ -62,21 +92,9 @@ Web Storage сохраняют записи самостоятельно. При
 
 - **Слой кэша** — используйте `localStorageCache` / `sessionStorageCache` как адаптер; кэш запроса
   переживает перезагрузку (а `version` инвалидирует старые данные).
-- **Слой стора** — персистите `$data` напрямую через [`effector-storage`](https://github.com/yumauri/effector-storage):
+- **Слой стора** — сохраняйте результат `serialize(scope)` и восстанавливайте его через `fork({ values })`.
 
-  ```ts
-  import { persist } from 'effector-storage/local';
-  persist({ store: todosQuery.$data as StoreWritable<Todo[] | null>, key: 'todos:data' });
-  ```
+Объявляйте запросы один раз вне обработчика HTTP-запроса. Для каждого пользователя создавайте
+свой форк и адаптер кэша. Вызов `allSettled(query.cancel, { scope })` отменяет запросы только в этом форке.
 
-  (`$data` в публичном типе read-only, но писабельный в рантайме — кастуйте для `persist`.)
-
-Полный рабочий поток: [`examples/ssr.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/ssr.ts).
-
-## Заметки
-
-- Sourced-конфиг (`Store` для `concurrency` / `retry.times` / `cache.staleAfter` / `enabled`)
-  **fork-корректен** — каждый scope видит своё значение.
-- Если несколько форков используют один экземпляр адаптера, его записи будут общими.
-- In-flight `AbortController`-ы отслеживаются на **инстанс** query; не шарьте один инстанс
-  между конкурентными SSR-запросами, если ещё и вызываете `cancel`.
+[Пример SSR](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/ssr.ts)

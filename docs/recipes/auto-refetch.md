@@ -132,17 +132,15 @@ throttle({ source: refreshClicked, timeout: 1000, target: dashboard.refresh });
 Use the built-in `refetchInterval` for the common case; reach for patronum when you want
 explicit start/stop, debounce or throttle semantics.
 
-::: warning Polling and SSR
-With `refetchInterval > 0`, `allSettled(query.start, { scope })` never resolves — every
-settle schedules the next tick, so the scope never goes idle. For SSR (or tests that
-await the scope), make the interval a `Store<number>` and set it to `0` in that scope:
+### Polling and SSR
+
+`allSettled` waits for the current request. The next poll runs on a separate timer bound to
+the same fork. Calling `cancel` or `reset`, disabling the query or setting the interval to
+zero clears the timer immediately. Use [server mode](/recipes/ssr-and-testing#ssr) to skip scheduling entirely.
 
 ```ts
-const $interval = createStore(30_000);
-const stats = createQuery({ effect: fetchStatsFx, refetchInterval: $interval });
+import { $queryServer } from 'effector-refetch';
 
-// per-request SSR scope: polling off
-const scope = fork({ values: [[$interval, 0]] });
+const scope = fork({ values: [[$queryServer, true]] });
+await allSettled(stats.start, { scope });
 ```
-
-:::

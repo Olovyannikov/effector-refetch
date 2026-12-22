@@ -132,17 +132,15 @@ throttle({ source: refreshClicked, timeout: 1000, target: dashboard.refresh });
 Для типового случая используйте встроенный `refetchInterval`; берите patronum, когда нужны
 явные start/stop, debounce или throttle.
 
-::: warning Поллинг и SSR
-При `refetchInterval > 0` `allSettled(query.start, { scope })` не резолвится никогда —
-каждое завершение планирует следующий тик, и scope не переходит в покой. Для SSR (и
-тестов, ожидающих scope) сделайте интервал `Store<number>` и обнулите его в этом scope:
+### Поллинг и SSR
+
+`allSettled` ждёт текущий запрос. Таймер следующего опроса работает отдельно в том же форке.
+При `cancel`, `reset`, отключении запроса или интервале `0` таймер сразу удаляется.
+На сервере включите [серверный режим](/ru/recipes/ssr-and-testing#ssr), чтобы не создавать таймеры.
 
 ```ts
-const $interval = createStore(30_000);
-const stats = createQuery({ effect: fetchStatsFx, refetchInterval: $interval });
+import { $queryServer } from 'effector-refetch';
 
-// SSR-scope на запрос: поллинг выключен
-const scope = fork({ values: [[$interval, 0]] });
+const scope = fork({ values: [[$queryServer, true]] });
+await allSettled(stats.start, { scope });
 ```
-
-:::
