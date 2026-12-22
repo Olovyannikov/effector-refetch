@@ -60,13 +60,13 @@ function readError(raw: Json) {
 
 // Only settled values have sids. Pending state and intermediate failures are
 // local overlays, so a client never has to guess a status from nullable data.
-export function lifecycle<E>(
+export function lifecycle<E, P = unknown>(
   options: (suffix: string) => Options,
   events: {
     start: Event<unknown>;
     done: Event<unknown>[];
     fail: Event<{ error: E }>;
-    intermediate: Event<{ error: E }>;
+    intermediate: Event<{ error: E; params: P }>;
     clear: Event<unknown>[];
     stop: Event<unknown>;
   },
@@ -84,14 +84,14 @@ export function lifecycle<E>(
   })
     .on(fail, (_, { error }) => error)
     .reset([...clear, ...done]);
-  const $active = createStore<{ error: E | null } | null>(null, local)
+  const $active = createStore<{ error: E | null; params?: P } | null>(null, local)
     .on(start, () => ({ error: null }))
     // A cached result may already have settled this view during silent SWR.
-    .on(intermediate, (active, { error }) => active && { error })
+    .on(intermediate, (active, { error, params }) => active && { error, params })
     .reset([...done, fail, stop]);
   const $status = combine($stable, $active, (status, active): QueryStatus => (active ? 'pending' : status));
   const $error = combine($failure, $active, (error, active) => (active ? active.error : error));
   if (statusOptions.name) setStoreName($status, statusOptions.name);
   if (errorOptions.name) setStoreName($error, errorOptions.name);
-  return { $status, $error };
+  return { $status, $error, $stable, $active };
 }

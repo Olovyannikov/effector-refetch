@@ -97,9 +97,26 @@ if (state.status === 'fail') {
 }
 ```
 
-The flags (`pending`, `stale`, `isInitialLoading`, `isRefetching`, `isPlaceholderData`,
-`enabled`, `params`) ride along in every variant. Derived from the granular stores —
-subscribe to whichever granularity fits.
+Every `$state` variant includes `pending`, `stale`, `isInitialLoading`, `isRefetching`,
+`isPlaceholderData`, `enabled` and three parameter fields.
+
+### Request, data and error params
+
+| Store          | Field in `$state` | Value                                 |
+| -------------- | ----------------- | ------------------------------------- |
+| `$params`      | `params`          | Latest requested input for replay     |
+| `$dataParams`  | `dataParams`      | Input that produced the current data  |
+| `$errorParams` | `errorParams`     | Input that produced the visible error |
+
+If `start(1)` succeeds and `start(2)` fails, `dataParams` is `1` while `errorParams`
+and `params` are both `2`. If both requests run concurrently and the response for
+ID 1 arrives last, `dataParams` is `1` and `params` still holds `2`.
+
+All three fields use the public input before `mapParams`. Initial data and placeholders
+have no request input, so `dataParams` stays `null` until the first accepted result,
+including a cache hit or fallback. With no visible error, `errorParams` is `null`.
+It also tracks intermediate errors surfaced by `suppressIntermediateErrors: false`.
+For a query without arguments all three fields are `null`.
 
 ## Imperative start: `startAsync`
 
@@ -179,10 +196,9 @@ What it leaves behind:
 - **In-flight optimistic layers roll back**, so a cancelled mutation's patch doesn't stick.
 - On an already-settled query `cancel` is a **no-op** — it cannot flip `fail` into `done`.
 
-`reset` aborts the same way, then clears `$data` / `$error` and puts `$status` back to
-`initial`. What it does **not** clear is `$params`: that store holds the last _requested_
-params — the ones `invalidate` / `keepFresh` / a tag refetch replay — so it keeps the
-parameters of the run you just cancelled or reset.
+`cancel` keeps `$params` for replay and restores the last settled data and error
+with their respective inputs. `reset` returns the query to its initial state and
+clears all three parameter stores.
 
 ::: tip The signal lives in the handler, not in the params
 A run's `AbortSignal` arrives as the handler's **second argument** —
@@ -275,9 +291,11 @@ postsQuery.start('effector'); // the effect receives { search, userId, limit }
 
 ## Params across SSR: `paramsSerialize`
 
-`$params` is **serialized state**: it travels through `serialize(scope)` so a hydrated client
-knows what the last run asked for — that is what `refetchOnMount`, `invalidate`, `keepFresh`
-and tag refetches replay. Anything in the params that is not JSON-shaped degrades on the way:
+`serialize(scope)` saves the inputs for the data and the last settled error.
+Hydration restores `$params` from the last settled result or failure. Pending
+inputs and intermediate retry errors stay on the server. `paramsSerialize` applies
+to both sets of inputs. Discard persisted SSR snapshots on upgrade because the
+failure snapshot format changed. Without a codec, JSON can change parameter types.
 
 ```ts
 // server
@@ -336,3 +354,6 @@ connectQuery({ source: { a, b }, fn, target, filter? }); // multiple (waits for 
 ```
 
 `fn` receives `{ result, params }` per source and returns `{ params }` for the target.
+
+For multiple sources, `filter` and `fn` receive each source's `$data` paired with
+its `$dataParams`. Results keep their own inputs even when requests finish out of order.

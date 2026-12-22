@@ -57,6 +57,8 @@ export function createMutation<Params, Result, Error = unknown, Mapped = Result>
     $failed: query.$failed,
     $finished: query.$finished,
     $params: query.$params,
+    $dataParams: query.$dataParams,
+    $errorParams: query.$errorParams,
 
     finished: query.finished,
     aborted: query.aborted,
@@ -69,6 +71,8 @@ export function createMutation<Params, Result, Error = unknown, Mapped = Result>
       status: query.$status,
       pending: query.$pending,
       params: query.$params,
+      dataParams: query.$dataParams,
+      errorParams: query.$errorParams,
       start: query.start as EventCallable<Params>,
       startAsync: query.startAsync,
       mutate: mutate as EventCallable<Params>,

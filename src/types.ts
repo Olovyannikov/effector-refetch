@@ -167,8 +167,8 @@ export interface CreateQueryConfig<Params, Result, Error, Mapped = Result> {
   tags?: string[];
 
   /**
-   * How `$params` crosses the SSR boundary. `$params` is serialized state — a hydrated
-   * client replays it for `refetchOnMount` / `invalidate` / `keepFresh` / tag refetches —
+   * How settled data and error params cross the SSR boundary. A hydrated
+   * client replays the last settled input for `refetchOnMount`, `invalidate` and `keepFresh`,
    * so anything that is not JSON-shaped degrades on the way: a `Date` comes back a
    * `string`, silently, with the types still promising a `Date`. Cache keys then differ
    * across the boundary and the entries the server warmed are missed.
@@ -313,7 +313,7 @@ type NativeCacheError = Error;
 export type Json = null | undefined | boolean | string | number | Json[] | { [k: string]: Json };
 
 /**
- * Codec for `$params` across `serialize(scope)` / `fork({ values })`, or `'ignore'` to keep
+ * Codec for settled params across `serialize(scope)` / `fork({ values })`, or `'ignore'` to keep
  * them out of the payload. Mirrors effector's own per-store `serialize` option.
  */
 export type ParamsSerialize<Params> =
@@ -413,6 +413,8 @@ export type QueryState<Params, Data, Error> = {
   isRefetching: boolean;
   enabled: boolean;
   params: Params | null;
+  dataParams: Params | null;
+  errorParams: Params | null;
 } & (
   | { status: 'initial'; data: Data | null; error: null }
   /** `error` may be a surfaced intermediate retry failure (suppressIntermediateErrors: false). */
@@ -433,6 +435,8 @@ export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = {
   stale: Store<boolean>;
   enabled: Store<boolean>;
   params: Store<Params | null>;
+  dataParams: Store<Params | null>;
+  errorParams: Store<Params | null>;
   isPlaceholderData: Store<boolean>;
   start: EventCallable<Params>;
   startAsync: Effect<Params, Mapped>;
@@ -495,8 +499,12 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
   /** True while `$data` is the configured placeholder (no real result yet). */
   $isPlaceholderData: Store<boolean>;
   $enabled: Store<boolean>;
-  /** Last params the query ran with (null before first run). */
+  /** Latest requested public input for replay, independent of completion order. */
   $params: Store<Params | null>;
+  /** Public input of the accepted result, including retained data after a failure. */
+  $dataParams: Store<Params | null>;
+  /** Public input of the visible error, including a surfaced retry failure. */
+  $errorParams: Store<Params | null>;
 
   // lifecycle
   finished: QueryFinished<Params, Mapped, Error>;
@@ -507,7 +515,6 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
     /** @internal Scoped inputs for parameter-specific Suspense reads. */
     suspense: {
       $snapshot: Store<ReadSnapshot<Params>>;
-      $settledParams: Store<Params | null>;
       $activeRuns: Store<readonly { params: Params; mapped: unknown; callers: Caller[] }[]>;
       $mapSrc: Store<unknown>;
       mapOf: (params: Params, source: unknown) => unknown;
@@ -563,7 +570,7 @@ export interface CreateMutationConfig<Params, Result, Error, Mapped = Result> {
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy> | ConcurrencyConfig<Params>;
   /** Gate execution on a barrier (e.g. token refresh). */
   barrier?: Barrier;
-  /** How `$params` crosses the SSR boundary — same meaning as on `createQuery`. */
+  /** How data and error params cross the SSR boundary, as on `createQuery`. */
   paramsSerialize?: ParamsSerialize<Params>;
   name?: string;
   debug?: boolean;
@@ -582,6 +589,8 @@ export type MutationUnitShape<Params, Mapped, Error> = {
   status: Store<QueryStatus>;
   pending: Store<boolean>;
   params: Store<Params | null>;
+  dataParams: Store<Params | null>;
+  errorParams: Store<Params | null>;
   start: EventCallable<Params>;
   startAsync: Effect<Params, Mapped>;
   mutate: EventCallable<Params>;
@@ -611,7 +620,12 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
   $failed: Store<boolean>;
   /** Settled either way: `$status` is `'done'` or `'fail'` (farfetched-compatible flag). */
   $finished: Store<boolean>;
+  /** Latest requested public input for replay, independent of completion order. */
   $params: Store<Params | null>;
+  /** Public input of the accepted result, including retained data after a failure. */
+  $dataParams: Store<Params | null>;
+  /** Public input of the visible error, including a surfaced retry failure. */
+  $errorParams: Store<Params | null>;
 
   finished: QueryFinished<Params, Mapped, Error>;
   aborted: Event<{ params: Params; reason: AbortReason }>;

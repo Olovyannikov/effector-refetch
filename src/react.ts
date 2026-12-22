@@ -18,6 +18,8 @@ export interface UseQueryResult<Params, Mapped, Error, Data = Mapped | null> {
   stale: boolean;
   enabled: boolean;
   params: Params | null;
+  dataParams: Params | null;
+  errorParams: Params | null;
   /** Derived convenience flags. */
   isInitial: boolean;
   isPending: boolean;
@@ -52,6 +54,8 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     stale: query.$stale,
     enabled: query.$enabled,
     params: query.$params,
+    dataParams: query.$dataParams,
+    errorParams: query.$errorParams,
   });
 
   const triggers = useUnit({
@@ -114,10 +118,9 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
 ): Mapped {
   const scope = useProvidedScope();
   const engine = query.__.suspense;
-  const { state, active, settled, snapshot, src, register, start } = useUnit({
+  const { state, active, snapshot, src, register, start } = useUnit({
     state: query.$state,
     active: engine.$activeRuns,
-    settled: engine.$settledParams,
     snapshot: engine.$snapshot,
     src: engine.$mapSrc,
     register: engine.registerCaller,
@@ -156,6 +159,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   const running = active.find(matchesKey);
   if (!running && (state.status === 'done' || state.status === 'fail')) {
     const { owner } = snapshot;
+    const settled = state.status === 'done' ? state.dataParams : state.errorParams;
     const matches = owner
       ? matchesKey(owner)
       : engine.canHydrate && stableStringify(settled ?? undefined) === stableStringify(params);

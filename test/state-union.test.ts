@@ -23,6 +23,8 @@ const INITIAL = {
   isRefetching: false,
   enabled: true,
   params: null,
+  dataParams: null,
+  errorParams: null,
 } satisfies State;
 
 describe('$state — one discriminated union', () => {
@@ -48,6 +50,7 @@ describe('$state — one discriminated union', () => {
     expect(state()).toEqual({
       ...INITIAL,
       status: 'done',
+      dataParams: 1,
       data: { id: 1, name: 'ada' },
       params: 1,
     } satisfies State);
@@ -57,6 +60,7 @@ describe('$state — one discriminated union', () => {
       ...INITIAL,
       status: 'pending',
       data: { id: 1, name: 'ada' }, // keepPreviousData
+      dataParams: 1,
       pending: true,
       isRefetching: true, // data on screen -> corner spinner, not skeleton
       params: 2,
@@ -68,6 +72,8 @@ describe('$state — one discriminated union', () => {
     expect(failed).toEqual({
       ...INITIAL,
       status: 'fail',
+      dataParams: 1,
+      errorParams: 2,
       data: { id: 1, name: 'ada' }, // stale data kept
       error: new Error('boom'),
       params: 2,

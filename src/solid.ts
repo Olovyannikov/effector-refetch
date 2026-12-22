@@ -16,6 +16,8 @@ export interface UseQuerySolidResult<Params, Mapped, Error, Data = Mapped | null
   stale: Accessor<boolean>;
   enabled: Accessor<boolean>;
   params: Accessor<Params | null>;
+  dataParams: Accessor<Params | null>;
+  errorParams: Accessor<Params | null>;
   /** Derived convenience flags. */
   isInitial: Accessor<boolean>;
   isPending: Accessor<boolean>;
@@ -52,6 +54,8 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     stale: query.$stale,
     enabled: query.$enabled,
     params: query.$params,
+    dataParams: query.$dataParams,
+    errorParams: query.$errorParams,
   });
 
   const triggers = useUnit({
@@ -80,6 +84,8 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     stale: state.stale,
     enabled: state.enabled,
     params: state.params,
+    dataParams: state.dataParams,
+    errorParams: state.errorParams,
     // plain accessors (not memos): they read the reactive `status` accessor on
     // every call, so they stay correct in a tracked component scope.
     isInitial: () => state.status() === 'initial',

@@ -225,10 +225,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     config.placeholderData != null && config.initialData == null,
     ser('$isPlaceholderData'),
   );
-  const $settledParams = paramsStore<Params>(ser('$params'), config.paramsSerialize);
   const $latest = createStore<{ params: Params | null } | null>(null, ign('$latest')).reset(reset);
-  const $params = combine($settledParams, $latest, (stable, live) => (live ? live.params : stable));
-  if (ns) setStoreName($params, $settledParams.shortName);
 
   const aborted = createEvent<{ params: Params; reason: AbortReason }>(evName('aborted'));
   const discarded = createEvent<Invocation & { params: Params; reason: AbortReason }>(evName('discarded'));
@@ -885,7 +882,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // ---- state stores ----
   const snapshots = [dataAccepted, dataRecovered, dataCacheHit, dataStale];
-  const { $status, $error } = lifecycle<Error>(ser, {
+  const { $status, $error, $stable, $active } = lifecycle<Error, Params>(ser, {
     start: proceed,
     done: snapshots,
     fail: finalFail,
@@ -893,7 +890,28 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clear: [reset],
     stop: invalidate,
   });
-  $settledParams.on([...snapshots, finalFail], (_, { params }) => params ?? null).reset(reset);
+
+  // Keep the existing success snapshot sid. A failure can coexist with
+  // earlier data, so its public input needs a separate serialized slot.
+  const owner = (_: Params | null, { params }: { params: Params }) => params ?? null;
+  const $dataParams = paramsStore<Params>({ ...ser('$params'), ...nm('$dataParams') }, config.paramsSerialize)
+    .on(snapshots, owner)
+    .reset(reset);
+  const $failedParams = paramsStore<Params>(ser('$errorParams'), config.paramsSerialize)
+    .on(finalFail, owner)
+    .reset([...snapshots, reset]);
+  // Use the same overlay as $error, including unsuppressed retry failures.
+  const $errorParams = combine($failedParams, $active, (failed, active) =>
+    active ? (active.params ?? null) : failed,
+  );
+  // A fork restores only settled inputs. Live replay always follows start order.
+  const $params = combine($latest, $stable, $dataParams, $failedParams, (latest, status, data, failed) =>
+    latest ? latest.params : status === 'fail' ? failed : data,
+  );
+  if (ns) {
+    setStoreName($params, evName('$params')!);
+    setStoreName($errorParams, evName('$errorParams')!);
+  }
 
   // Keep runtime identity separate from the public, serializable params.
   // A new source value must never relabel an earlier success or failure.
@@ -925,7 +943,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     .reset(reset);
   const layers = createLayers<Mapped>(
     $base,
-    combine($record, $params, (record, params) => (record ? record.mapped : (params ?? undefined)), {
+    combine($record, $dataParams, (record, params) => (record ? record.mapped : (params ?? undefined)), {
       skipVoid: false,
     }),
     setData,
@@ -990,6 +1008,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       isRefetching: $isRefetching,
       enabled: $enabled,
       params: $params,
+      dataParams: $dataParams,
+      errorParams: $errorParams,
     },
     (s) => s as QueryState<Params, Mapped, Error>,
   );
@@ -1111,6 +1131,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     $isPlaceholderData,
     $enabled,
     $params,
+    $dataParams,
+    $errorParams,
 
     finished: {
       done: finishedDone,
@@ -1125,7 +1147,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     __: {
       suspense: {
         $snapshot,
-        $settledParams,
         $activeRuns,
         $mapSrc,
         mapOf,
@@ -1197,6 +1218,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       stale: $stale,
       enabled: $enabled,
       params: $params,
+      dataParams: $dataParams,
+      errorParams: $errorParams,
       isPlaceholderData: $isPlaceholderData,
       start: start as EventCallable<Params>,
       startAsync,

@@ -16,6 +16,8 @@ export interface UseQueryVueResult<Params, Mapped, Error, Data = Mapped | null> 
   stale: Ref<boolean>;
   enabled: Ref<boolean>;
   params: Ref<Params | null>;
+  dataParams: Ref<Params | null>;
+  errorParams: Ref<Params | null>;
   isInitial: Ref<boolean>;
   isPending: Ref<boolean>;
   isDone: Ref<boolean>;
@@ -45,6 +47,8 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     stale: Ref<boolean>;
     enabled: Ref<boolean>;
     params: Ref<Params | null>;
+    dataParams: Ref<Params | null>;
+    errorParams: Ref<Params | null>;
     start: (params: Params) => void;
     refetch: (params: Params) => void;
     refresh: (params: Params) => void;
@@ -70,6 +74,8 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     stale: u.stale,
     enabled: u.enabled,
     params: u.params,
+    dataParams: u.dataParams,
+    errorParams: u.errorParams,
     isInitial: computed(() => u.status.value === 'initial'),
     isPending: computed(() => u.status.value === 'pending'),
     isDone: computed(() => u.status.value === 'done'),
