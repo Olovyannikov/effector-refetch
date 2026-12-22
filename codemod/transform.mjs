@@ -104,14 +104,49 @@ const CONTRACT_PACKAGES = {
 };
 
 // farfetched `Time` strings ('5min', '1h', …) — effector-refetch wants numbers
+const TIME_WARNING = "farfetched Time strings ('5min') must become numbers (ms)";
 const TIME_STRING = /['"`]\s*\d+\s*(ms|sec|min|h|d)\s*['"`]/;
 
-/** Prepend a `// TODO(effector-refetch-codemod): …` line to a statement (idempotent per message). */
-function annotate(stmt, message) {
-  const text = stmt.getText();
+// Resolve the binding, not the spelling. A parameter named like an imported
+// operator, or a same-named function from another library, is unrelated.
+function importedName(expression) {
+  if (!Node.isIdentifier(expression)) return;
+  const spec = expression.getSymbol()?.getDeclarations().find(Node.isImportSpecifier);
+  if (!spec || spec.isTypeOnly()) return;
+  const source = spec.getImportDeclaration().getModuleSpecifierValue();
+  if (source === FARFETCHED || source === TARGET) return spec.getName();
+}
+
+// Unwrap only one plain property. Spreads, methods and additional options
+// could change the value or have side effects and need manual review.
+function singleOption(object, name) {
+  if (!object || !Node.isObjectLiteralExpression(object) || object.getProperties().length !== 1) return;
+  const prop = object.getProperty(name);
+  if (!prop) return;
+  if (Node.isShorthandPropertyAssignment(prop)) return prop.getNameNode();
+  if (Node.isPropertyAssignment(prop)) return prop.getInitializer();
+}
+
+function operatorWarning(name, options) {
+  if (!options || !Node.isObjectLiteralExpression(options)) return;
+  if (name === 'retry') {
+    const bad = ['otherwise', 'mapParams'].filter((key) => options.getProperty(key));
+    if (bad.length) return `retry '${bad.join("', '")}' has no equivalent — handle via query.finished.fail`;
+  } else if (name === 'concurrency') {
+    const extras = options
+      .getProperties()
+      .map((prop) => prop.getName?.() ?? prop.getText())
+      .filter((key) => key !== 'strategy' && key !== 'key');
+    if (extras.length) return `'${extras.join("', '")}' has no inline equivalent — wire it by hand`;
+  }
+}
+
+// Replace the statement once. A second replacement would use a forgotten node.
+function annotate(stmt, ...messages) {
   const full = stmt.getFullText();
-  if (full.includes(message)) return false;
-  stmt.replaceWithText(`${TODO} ${message}\n${text}`);
+  const fresh = messages.filter((message) => !full.includes(message));
+  if (!fresh.length) return false;
+  stmt.replaceWithText(`${fresh.map((m) => `${TODO} ${m}`).join('\n')}\n${stmt.getText()}`);
   return true;
 }
 
@@ -126,10 +161,19 @@ function annotate(stmt, message) {
  *    (last call wins, matching farfetched's runtime order), removing the calls
  *    and now-unused imports;
  *  - annotates known-incompatible shapes (`update(q, {...})`, `keepFresh` with
- *    `automatically`, `createBarrier({ active })`, farfetched `Time` strings,
+ *    `automatically`, additional barrier options, farfetched `Time` strings,
  *    `retry.otherwise` / `retry.mapParams`) instead of silently migrating them.
  */
 export function transformSourceFile(sf) {
+  // Avoid asking TypeScript for symbols in unrelated application files.
+  if (
+    !sf.getImportDeclarations().some((imp) => {
+      const source = imp.getModuleSpecifierValue();
+      return source === TARGET || source.startsWith('@farfetched/');
+    })
+  )
+    return false;
+  const before = sf.getFullText();
   let changed = false;
 
   // 1) validation adapter packages: @farfetched/zod -> effector-refetch (zodContract), …
@@ -162,7 +206,7 @@ export function transformSourceFile(sf) {
   //      Runs before the import split so a now-unused `declareParams` import can vanish.
   for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
     if (call.wasForgotten()) continue;
-    const callee = call.getExpression().getText();
+    const callee = importedName(call.getExpression());
     if (callee !== 'createJsonQuery' && callee !== 'createJsonMutation') continue;
     const cfg = call.getArguments()[0];
     if (!cfg || cfg.getKind() !== SyntaxKind.ObjectLiteralExpression) continue;
@@ -175,10 +219,12 @@ export function transformSourceFile(sf) {
     const paramsInit = paramsProp?.getInitializer?.();
     if (
       paramsInit?.getKind() === SyntaxKind.CallExpression &&
-      paramsInit.getExpression().getText() === 'declareParams'
+      importedName(paramsInit.getExpression()) === 'declareParams'
     ) {
       const typeArg = paramsInit.getTypeArguments()[0]?.getText() ?? 'Params';
-      notes.push(`params typing moved to generics — use ${callee}<${typeArg}, Response>({ … })`);
+      notes.push(
+        `params typing moved to generics — use ${call.getExpression().getText()}<${typeArg}, Response>({ … })`,
+      );
       paramsProp.remove();
       changed = true;
     }
@@ -211,23 +257,18 @@ export function transformSourceFile(sf) {
       }
     }
 
-    if (notes.length > 0 && holder) {
-      const fresh = notes.filter((m) => !holder.getFullText().includes(m));
-      if (fresh.length > 0) {
-        // one replaceWithText per statement — repeated annotate() would touch a forgotten node
-        holder.replaceWithText(`${fresh.map((m) => `${TODO} ${m}`).join('\n')}\n${holder.getText()}`);
-        changed = true;
-      }
-    }
+    if (holder && notes.length && annotate(holder, ...notes)) changed = true;
   }
 
   // 2) @farfetched/core -> effector-refetch, but only for names that exist there.
   //    Unknown names (declareParams, attachOperation, …) stay behind, annotated;
   //    unknown names with no remaining references (e.g. a dropped `declareParams`)
   //    are removed outright.
+  const legacyBindings = new Set();
   for (const imp of sf.getImportDeclarations()) {
     if (imp.getModuleSpecifierValue() !== FARFETCHED) continue;
     const named = imp.getNamedImports();
+    for (const spec of named) legacyBindings.add((spec.getAliasNode() ?? spec.getNameNode()).getText());
     for (const spec of named.filter((s) => !KNOWN_EXPORTS.has(s.getName()))) {
       const local = spec.getAliasNode()?.getText() ?? spec.getName();
       const uses = sf
@@ -377,9 +418,9 @@ export function transformSourceFile(sf) {
   for (const vd of sf.getDescendantsOfKind(SyntaxKind.VariableDeclaration)) {
     const init = vd.getInitializer();
     if (!init || init.getKind() !== SyntaxKind.CallExpression) continue;
-    if (!FACTORIES.has(init.getExpression().getText())) continue;
+    if (!FACTORIES.has(importedName(init.getExpression()))) continue;
     const arg = init.getArguments()[0];
-    if (arg && arg.getKind() === SyntaxKind.ObjectLiteralExpression) configs.set(vd.getName(), arg);
+    if (arg && arg.getKind() === SyntaxKind.ObjectLiteralExpression) configs.set(vd, arg);
   }
 
   // 4) fold operator expression-statements into the matching config (last call wins)
@@ -393,51 +434,42 @@ export function transformSourceFile(sf) {
   // configs stay live while folding; Time-string warnings are applied afterwards
   // (annotate() rewrites the statement text, which would invalidate the literal)
   const timeWarnings = new Set();
+  const standaloneTimeouts = new Set();
 
   for (const stmt of sf.getStatements()) {
     if (stmt.getKind() !== SyntaxKind.ExpressionStatement) continue;
     const call = stmt.getExpression();
     if (call.getKind() !== SyntaxKind.CallExpression) continue;
-    const name = call.getExpression().getText();
+    const name = importedName(call.getExpression());
     if (!FOLDABLE.has(name)) continue;
 
     const args = call.getArguments();
-    const cfg = configs.get(args[0]?.getText());
-    if (!cfg) continue; // dynamic target — leave the operator call untouched
+    if (!args[0] || !Node.isIdentifier(args[0])) continue;
+    const target = args[0].getSymbol()?.getDeclarations().find(Node.isVariableDeclaration);
+    const cfg = configs.get(target);
+    if (!cfg) continue; // A standalone timeout still needs its positional argument below.
 
     const opt = args[1];
     const optIsObject = opt && opt.getKind() === SyntaxKind.ObjectLiteralExpression;
 
+    // Leave incompatible calls for the same warning pass as imported targets.
+    if (operatorWarning(name, opt)) continue;
     if (name === 'concurrency') {
-      if (!optIsObject) continue; // unexpected shape — leave it
-      const props = opt.getProperties().map((p) => p.getName?.());
-      const extras = props.filter((p) => p !== 'strategy' && p !== 'key');
-      if (extras.length > 0) {
-        // e.g. farfetched's `abortAll` — wire it by hand (sample -> q.cancel)
-        if (annotate(stmt, `'${extras.join("', '")}' has no inline equivalent — wire it by hand`))
-          changed = true;
-        continue;
-      }
-      const strategy = opt.getProperty('strategy')?.getInitializer()?.getText();
+      if (!optIsObject) continue;
+      const strategy = opt.getProperty('strategy')?.getInitializer?.()?.getText();
       if (!strategy) continue;
-      // `{ strategy }` alone -> bare strategy value; `{ strategy, key }` -> the object as-is
-      setOption(cfg, 'concurrency', props.includes('key') ? opt.getText() : strategy);
+      setOption(cfg, 'concurrency', opt.getProperty('key') ? opt.getText() : strategy);
     } else if (name === 'timeout') {
       // farfetched: timeout(q, { after: X }) — inline wants the plain duration
-      const after = optIsObject ? opt.getProperty('after')?.getInitializer()?.getText() : opt?.getText();
-      if (!after) continue;
-      setOption(cfg, 'timeout', after);
-    } else {
-      if (name === 'retry' && optIsObject) {
-        const bad = ['otherwise', 'mapParams'].filter((p) => opt.getProperty(p));
-        if (bad.length > 0) {
-          if (
-            annotate(stmt, `retry '${bad.join("', '")}' has no equivalent — handle via query.finished.fail`)
-          )
-            changed = true;
-          continue;
-        }
+      const after = optIsObject ? singleOption(opt, 'after') : opt;
+      // Moving a read above its declaration can break initialization. Once a
+      // timeout stays at the call site, later calls must stay there too.
+      if (!after || !Node.isNumericLiteral(after) || args.length !== 2 || standaloneTimeouts.has(cfg)) {
+        standaloneTimeouts.add(cfg);
+        continue;
       }
+      setOption(cfg, 'timeout', after.getText());
+    } else {
       setOption(cfg, name, opt ? opt.getText() : 'true');
     }
     if (TIME_STRING.test(opt?.getText() ?? '')) timeWarnings.add(cfg);
@@ -446,66 +478,79 @@ export function transformSourceFile(sf) {
   }
   for (const cfg of timeWarnings) {
     const holder = cfg.getFirstAncestorByKind(SyntaxKind.VariableStatement);
-    if (holder && annotate(holder, `farfetched Time strings ('5min') must become numbers (ms)`))
-      changed = true;
+    if (holder && annotate(holder, TIME_WARNING)) changed = true;
   }
 
-  // 5) annotate calls whose farfetched shape differs from effector-refetch's
-  for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
+  // 5) Standalone calls, including queries imported from other files. Visit
+  // inner calls first and add notes last so rewriting an enclosing statement
+  // cannot invalidate nodes that still need migrating.
+  const warnings = new Map();
+  for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression).reverse()) {
     if (call.wasForgotten()) continue;
-    const callee = call.getExpression().getText();
+    const callee = importedName(call.getExpression());
+    if (!callee) continue;
     const args = call.getArguments();
-    const stmt =
-      call.getFirstAncestorByKind(SyntaxKind.ExpressionStatement) ??
-      call.getFirstAncestorByKind(SyntaxKind.VariableStatement);
+    const stmt = call.getFirstAncestor(Node.isStatement);
     if (!stmt) continue;
-
-    if (callee === 'update' && args.length === 2) {
-      if (annotate(stmt, `effector-refetch update() takes { query, on, fn } — rewrite this call`))
+    const warn = (message) => {
+      if (!warnings.has(stmt)) warnings.set(stmt, new Set());
+      warnings.get(stmt).add(message);
+    };
+    const options = args[1];
+    // An opaque argument in the old API may hide a wrapper. An already
+    // positional call in effector-refetch is valid on every subsequent pass.
+    const legacy = legacyBindings.has(call.getExpression().getText());
+    const warning = operatorWarning(callee, options);
+    if (warning) warn(warning);
+    else if (callee === 'update' && args.length === 2) {
+      warn(`effector-refetch update() takes { query, on, fn } — rewrite this call`);
+    } else if (callee === 'keepFresh' && options && Node.isObjectLiteralExpression(options)) {
+      if (options.getProperty('automatically'))
+        warn(`'automatically' has no equivalent — pass { source } or { triggers } instead`);
+    } else if (callee === 'createBarrier' && args[0] && Node.isObjectLiteralExpression(args[0])) {
+      const known = args[0].getProperties().every((prop) => {
+        if (!Node.isPropertyAssignment(prop) && !Node.isShorthandPropertyAssignment(prop)) return false;
+        if (!['active', 'perform'].includes(prop.getName())) return false;
+        return !Node.isPropertyAssignment(prop) || !Node.isObjectLiteralExpression(prop.getInitializer());
+      });
+      if (!known)
+        warn('createBarrier expects active (boolean or store) and perform (effect) — review options by hand');
+    } else if (callee === 'applyBarrier' || callee === 'timeout') {
+      const timeout = callee === 'timeout';
+      const inner = singleOption(options, timeout ? 'after' : 'barrier');
+      if (timeout && TIME_STRING.test(options?.getText() ?? '')) {
+        warn(TIME_WARNING);
+      } else if (args.length === 2 && inner && !Node.isObjectLiteralExpression(inner)) {
+        options.replaceWithText(inner.getText());
         changed = true;
-    } else if (callee === 'keepFresh' && args[1]?.getKind() === SyntaxKind.ObjectLiteralExpression) {
-      if (args[1].getProperty('automatically')) {
-        if (annotate(stmt, `'automatically' has no equivalent — pass { source } or { triggers } instead`))
-          changed = true;
-      }
-    } else if (callee === 'createBarrier' && args[0]?.getKind() === SyntaxKind.ObjectLiteralExpression) {
-      if (args[0].getProperty('active')) {
-        if (annotate(stmt, `createBarrier({ active }) has no equivalent — express the gate via { perform }`))
-          changed = true;
-      }
-    } else if (callee === 'applyBarrier' && args[1]?.getKind() === SyntaxKind.ObjectLiteralExpression) {
-      // farfetched: applyBarrier(q, { barrier }) -> positional applyBarrier(q, barrier)
-      const props = args[1].getProperties();
-      const barrier = args[1].getProperty('barrier');
-      if (barrier && props.length === 1) {
-        const inner = barrier.getInitializer?.()?.getText() ?? barrier.getName();
-        args[1].replaceWithText(inner);
-        changed = true;
-      } else if (barrier) {
-        if (annotate(stmt, `applyBarrier takes (query, barrier) — extra options need hand-migration`))
-          changed = true;
+      } else if (
+        args.length !== 2 ||
+        Node.isObjectLiteralExpression(options) ||
+        (legacy && !(timeout && Node.isNumericLiteral(options)))
+      ) {
+        warn(
+          timeout
+            ? 'timeout takes (query, ms) — review options by hand'
+            : 'applyBarrier takes (query, barrier) — review options by hand',
+        );
       }
     }
+  }
+  for (const [stmt, messages] of warnings) {
+    if (annotate(stmt, ...messages)) changed = true;
   }
 
   // 6) drop operator names from the import if they are no longer referenced
   for (const imp of sf.getImportDeclarations()) {
     if (imp.getModuleSpecifierValue() !== TARGET) continue;
     for (const spec of imp.getNamedImports()) {
-      const local = spec.getName();
-      if (!FOLDABLE.has(local)) continue;
-      // count real reference positions — excluding the import specifier itself and
-      // object-literal property *names* (the folded `retry:`/`cache:`/… keys,
-      // which are identifiers with the same text but a different symbol)
-      const uses = sf.getDescendantsOfKind(SyntaxKind.Identifier).filter((id) => {
-        if (id.getText() !== local) return false;
-        const p = id.getParent();
-        if (Node.isImportSpecifier(p)) return false;
-        if (Node.isPropertyAssignment(p) && p.getNameNode() === id) return false;
-        if (Node.isShorthandPropertyAssignment(p)) return false;
-        return true;
-      }).length;
-      if (uses === 0) {
+      if (!FOLDABLE.has(spec.getName())) continue;
+      const local = spec.getAliasNode() ?? spec.getNameNode();
+      // Include shorthand values and re-exports, exclude the import itself.
+      const used = local
+        .findReferencesAsNodes()
+        .some((ref) => ref.getSourceFile() === sf && !Node.isImportSpecifier(ref.getParent()));
+      if (!used) {
         spec.remove();
         changed = true;
       }
@@ -516,13 +561,14 @@ export function transformSourceFile(sf) {
     }
   }
 
-  return changed;
+  return changed && before !== sf.getFullText();
 }
 
 /** Transform a code string and return the result (used by tests). */
 export function migrateCode(code, fileName = 'input.tsx') {
   const project = new Project({
     useInMemoryFileSystem: true,
+    compilerOptions: { noLib: true, types: [] },
     manipulationSettings: { quoteKind: QuoteKind.Single },
   });
   const sf = project.createSourceFile(fileName, code, { overwrite: true });

@@ -1,8 +1,14 @@
+import { resolve } from 'node:path';
+import { ModuleKind, ModuleResolutionKind, Project, ScriptTarget } from 'ts-morph';
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — plain .mjs helper, no type declarations
 import { migrateCode } from '../codemod/transform.mjs';
 
-const run = (code: string): string => migrateCode(code) as string;
+function run(code: string): string {
+  const out = migrateCode(code) as string;
+  expect(migrateCode(out)).toBe(out);
+  return out;
+}
 
 describe('farfetched → effector-refetch codemod', () => {
   it('rewrites the import source', () => {
@@ -263,4 +269,142 @@ applyBarrier(q, { barrier: authBarrier });
     expect(out).toContain("Time strings ('5min') must become numbers");
     expect(out).toContain("cache: { staleAfter: '5min' }"); // folded, but flagged above
   });
+});
+
+describe('barriers and operator bindings', () => {
+  const model = `
+import { createEffect, createStore } from 'effector';
+import { createQuery as make, createBarrier, applyBarrier as gate, retry as again, timeout as limit } from '@farfetched/core';
+const $unauthorized = createStore(true);
+const auth = createBarrier({ active: $unauthorized });
+export const query = make({ effect: createEffect(async (id: number) => id) });
+again(query, { times: 2 });
+limit(query, { after: 5000 });
+gate(query, { barrier: auth });
+`;
+  const external = `
+import { query } from './model';
+import { timeout as limit, applyBarrier, createBarrier } from '@farfetched/core';
+const after = 3000;
+limit(query, { after });
+applyBarrier(query, { barrier: createBarrier({ active: true }) });
+export const operators = { limit };
+`;
+
+  it('keeps active stores and folds imported aliases into the matching factory', () => {
+    const out = run(model);
+    expect(out).not.toContain('TODO');
+    expect(out).toContain('createBarrier({ active: $unauthorized })');
+    expect(out).toContain('gate(query, auth)');
+    expect(out).toContain('retry: { times: 2 }');
+    expect(out).toContain('timeout: 5000');
+    expect(out).not.toMatch(/as limit|as again/);
+  });
+
+  it('keeps the aliased import and unwraps a standalone timeout on an imported query', () => {
+    const out = run(external);
+    expect(out).toContain('timeout as limit');
+    expect(out).toContain('limit(query, after)');
+    expect(out).toContain('applyBarrier(query, createBarrier({ active: true }))');
+    expect(out).not.toContain('TODO');
+  });
+
+  it('unwraps a cross-file timeout even when no local factory exists', () => {
+    const out = run(`import { timeout } from '@farfetched/core';
+import { query } from './model';
+timeout(query, { after: 1200 });`);
+    expect(out).toContain('timeout(query, 1200)');
+    expect(out).toContain('import { timeout }');
+  });
+
+  it('preserves shorthand and exported operator bindings even after folding', () => {
+    const out = run(`import { createQuery, retry as again, timeout as limit } from '@farfetched/core';
+const q = createQuery({ effect: fx });
+again(q, { times: 2 });
+limit(q, { after: 42 });
+export const ops = { again };
+export { limit as setLimit };`);
+    expect(out).toContain('retry as again');
+    expect(out).toContain('timeout as limit');
+    expect(out).toContain('timeout: 42');
+    expect(out).toContain('retry: { times: 2 }');
+  });
+
+  it('leaves unrelated names and shadowed aliases alone', () => {
+    const out = run(`import { createQuery, timeout as limit, applyBarrier as gate } from '@farfetched/core';
+import { timeout } from './other';
+const q = createQuery({ effect: fx });
+timeout(q, { after: 40 });
+function configure(limit, gate) { limit(q, { after: 30 }); gate(q, { barrier: auth }); }
+export function init() { limit(q, { after: 20 }); gate(q, { barrier: auth }); }`);
+    expect(out).toContain('timeout(q, { after: 40 })');
+    expect(out).toContain('limit(q, { after: 30 }); gate(q, { barrier: auth })');
+    expect(out).toContain('limit(q, 20); gate(q, auth)');
+    expect(out).toContain('timeout as limit');
+  });
+
+  it('flags unsupported options without dropping them or duplicating notes', () => {
+    const out =
+      run(`import { createQuery, timeout as limit, applyBarrier as gate, createBarrier } from '@farfetched/core';
+const q = createQuery({ effect: fx });
+const auth = createBarrier({ active: $blocked, activateOn: event });
+limit(q, { after: 10, ...extras });
+limit(remote, { after: '5min' });
+gate(q, { barrier: auth, extra: true });`);
+    expect(out).toContain('limit(q, { after: 10, ...extras })');
+    expect(out).toContain('gate(q, { barrier: auth, extra: true })');
+    expect(out).toContain('timeout');
+    expect(out).toContain("Time strings ('5min')");
+    expect(out.match(/TODO\(effector-refetch-codemod\)/g)).toHaveLength(4);
+  });
+
+  it('also flags incompatible aliased operators on imported queries', () => {
+    const out = run(`import { retry as again, concurrency as plan } from '@farfetched/core';
+import { query } from './model';
+again(query, { times: 3, otherwise: onFailure });
+plan(query, { strategy, abortAll });`);
+    expect(out).toContain("retry 'otherwise' has no equivalent");
+    expect(out).toContain("'abortAll' has no inline equivalent");
+    expect(out).toContain('retry as again');
+    expect(out).toContain('concurrency as plan');
+  });
+
+  it('keeps standalone timeout order when a duration is declared after the query', () => {
+    const out = run(`import { createQuery, timeout as limit } from '@farfetched/core';
+const q = createQuery({ effect: fx });
+const after = 10;
+limit(q, { after });
+limit(q, { after: 30 });`);
+    expect(out).toContain('limit(q, after);\nlimit(q, 30);');
+    expect(out).not.toContain('TODO');
+  });
+
+  it('requests manual review for opaque wrappers and unsupported sourced forms', () => {
+    const out = run(`import { timeout as limit, applyBarrier, createBarrier } from '@farfetched/core';
+limit(q, options);
+limit(q, { after: { source: $duration, fn: toMs } });
+applyBarrier(q, barrierOptions);
+const auth = createBarrier({ active: { source: $user, fn: isAnonymous } });`);
+    expect(out).toContain('limit(q, options)');
+    expect(out).toContain('limit(q, { after: { source: $duration, fn: toMs } })');
+    expect(out.match(/TODO\(effector-refetch-codemod\)/g)).toHaveLength(4);
+  });
+
+  it('typechecks the migrated modules together against the current public exports', () => {
+    const project = new Project({
+      compilerOptions: {
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        target: ScriptTarget.ES2022,
+        module: ModuleKind.ESNext,
+        moduleResolution: ModuleResolutionKind.Bundler,
+        paths: { 'effector-refetch': [resolve('src/index.ts')] },
+        types: [],
+      },
+    });
+    project.createSourceFile('test/migration/model.ts', run(model));
+    project.createSourceFile('test/migration/external.ts', run(external));
+    expect(project.formatDiagnosticsWithColorAndContext(project.getPreEmitDiagnostics())).toBe('');
+  }, 15_000);
 });

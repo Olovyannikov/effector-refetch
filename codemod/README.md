@@ -17,8 +17,8 @@ npx effector-refetch-codemod "src/**/*.ts" --dry   # preview, write nothing
   `@farfetched/runtypes` / `@farfetched/superstruct` / `@farfetched/typed-contracts` →
   main-entry `zodContract` / `ioTsContract` / `runtypesContract` / `superstructContract` /
   `typedContract` (aliased where names differ, so call sites don't change).
-- Folds the standalone operators — `retry` / `cache` / `concurrency` / `timeout` (translating
-  farfetched's `{ after }` shape) — into the inline config of `createQuery`, `createMutation`,
+- Folds standalone `retry`, `cache`, `concurrency` and numeric `timeout` calls
+  into the inline config of `createQuery`, `createMutation`,
   `createJsonQuery` and `createJsonMutation`, and removes the now-unused operator imports.
   A conflicting inline option is **overwritten** (the operator ran later — last wins, matching
   farfetched's runtime). Lane keys fold as the object form `concurrency: { strategy, key }`.
@@ -41,7 +41,12 @@ npx effector-refetch-codemod "src/**/*.ts" --dry   # preview, write nothing
   });
   ```
 
-- Rewrites `applyBarrier(q, { barrier })` to the positional `applyBarrier(q, barrier)`.
+- Preserves `createBarrier({ active: $unauthorized })` and rewrites
+  `applyBarrier(q, { barrier })` to `applyBarrier(q, barrier)`.
+- Resolves named import aliases, including `timeout as limit`. For an imported query,
+  `limit(q, { after: 5000 })` becomes `limit(q, 5000)` and keeps the import.
+  A nonliteral duration stays at the call site so it can safely reference a later declaration.
+  Local parameters that shadow the import are left alone.
 - Migrates the `createJsonQuery` / `createJsonMutation` shape: drops `params: declareParams<T>()`
   (leaving a TODO pointing at the `createJsonQuery<T, Response>` generics), hoists
   `response.mapData` / `response.validate` to the top level (supported inline since 0.17), and
@@ -54,9 +59,10 @@ npx effector-refetch-codemod "src/**/*.ts" --dry   # preview, write nothing
   gate, so those calls are kept and annotated instead.
 - **Annotates instead of silently migrating** shapes that differ between the libraries:
   `update(q, { on, by })` (here it's `update({ query, on, fn })`), `keepFresh(q, { automatically })`,
-  `createBarrier({ active })`, `retry({ otherwise, mapParams })`, `concurrency({ abortAll })`,
+  unsupported barrier or timeout options, `retry({ otherwise, mapParams })`, `concurrency({ abortAll })`,
   and farfetched `Time` strings (`'5min'` → milliseconds number).
 
-`connectQuery` keeps the same API — only its import is rewritten. Operators applied to a query
-the codemod can't resolve statically (e.g. imported from another module) are left untouched, so
-review the diff (grep for `TODO(effector-refetch-codemod)`) and run your formatter afterwards.
+`connectQuery` keeps the same API. For queries defined elsewhere the codemod keeps
+standalone calls and converts the argument shapes above. Check
+`TODO(effector-refetch-codemod)` for extra fields, spreads and options supplied
+through a variable. Review the diff, run your formatter and typecheck the result.
