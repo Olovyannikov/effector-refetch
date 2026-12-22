@@ -1,17 +1,19 @@
 import { combine, sample } from 'effector';
 import type { ParamsOf, Query, ResultOf } from './types';
 
+// Connections use public params and results regardless of the underlying effect params.
+type PublicQuery<P, E = any, M = any> = Query<P, any, E, M, M | null, any>;
 type SourceCtx<P, R> = { result: R; params: P | null };
 
 interface SingleNoParams<SP, SR, SE> {
-  source: Query<SP, any, SE, SR>;
-  target: Query<void, any, any, any>;
+  source: PublicQuery<SP, SE, SR>;
+  target: PublicQuery<void>;
   filter?: (ctx: SourceCtx<SP, SR>) => boolean;
 }
 interface SingleWithFn<SP, SR, SE, TP> {
-  source: Query<SP, any, SE, SR>;
+  source: PublicQuery<SP, SE, SR>;
   fn: (ctx: SourceCtx<SP, SR>) => { params: TP };
-  target: Query<TP, any, any, any>;
+  target: PublicQuery<TP>;
   filter?: (ctx: SourceCtx<SP, SR>) => boolean;
 }
 
@@ -21,13 +23,13 @@ type MultiCtx<S extends Sources> = {
 };
 interface MultiNoParams<S extends Sources> {
   source: S;
-  target: Query<void, any, any, any>;
+  target: PublicQuery<void>;
   filter?: (ctx: MultiCtx<S>) => boolean;
 }
 interface MultiWithFn<S extends Sources, TP> {
   source: S;
   fn: (ctx: MultiCtx<S>) => { params: TP };
-  target: Query<TP, any, any, any>;
+  target: PublicQuery<TP>;
   filter?: (ctx: MultiCtx<S>) => boolean;
 }
 

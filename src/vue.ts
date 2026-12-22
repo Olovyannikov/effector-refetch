@@ -32,7 +32,7 @@ export interface UseQueryVueResult<Params, Mapped, Error, Data = Mapped | null> 
  * EffectorScope plugin) and adds derived status flags. Does not auto-start.
  */
 export function useQuery<Params, Result, Error, Mapped, Data>(
-  query: Query<Params, Result, Error, Mapped, Data>,
+  query: Query<Params, Result, Error, Mapped, Data, any>,
   options?: UseQueryOptions,
 ): UseQueryVueResult<Params, Mapped, Error, Data> {
   const u = useUnit(query) as unknown as {

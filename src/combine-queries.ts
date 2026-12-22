@@ -1,11 +1,11 @@
-import { combine, type Store } from 'effector';
+import { combine, type Store, type UnitValue } from 'effector';
 import type { Query, QueryStatus } from './types';
 
 type AnyQuery = Query<any, any, any, any>;
-type DataOf<Q> = Q extends Query<any, any, any, infer M> ? M | null : never;
+type DataOf<Q extends AnyQuery> = UnitValue<Q['$data']>;
 
 export interface CombinedQueries<Q extends ReadonlyArray<AnyQuery>> {
-  /** Per-query data, in order (tuple of `Mapped | null`). */
+  /** Per-query data, in order, preserving the nullability of each store. */
   $data: Store<{ [K in keyof Q]: DataOf<Q[K]> }>;
   $statuses: Store<QueryStatus[]>;
   $errors: Store<unknown[]>;
@@ -23,7 +23,7 @@ export interface CombinedQueries<Q extends ReadonlyArray<AnyQuery>> {
  *
  *   const { $data, $pending } = combineQueries([userQuery, postsQuery]);
  */
-export function combineQueries<Q extends ReadonlyArray<AnyQuery>>(queries: Q): CombinedQueries<Q> {
+export function combineQueries<const Q extends ReadonlyArray<AnyQuery>>(queries: Q): CombinedQueries<Q> {
   const $data = combine(queries.map((q) => q.$data)) as Store<{ [K in keyof Q]: DataOf<Q[K]> }>;
   const $statuses = combine(queries.map((q) => q.$status)) as Store<QueryStatus[]>;
   const $errors = combine(queries.map((q) => q.$error)) as Store<unknown[]>;

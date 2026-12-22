@@ -1,10 +1,29 @@
-import { is, merge, sample, type Event, type Unit, type Store } from 'effector';
+import {
+  is,
+  merge,
+  sample,
+  type Event,
+  type EffectParams,
+  type EffectResult,
+  type Unit,
+  type Store,
+} from 'effector';
 import { stableStringify } from './utils';
 import { isTrigger, type Trigger } from './trigger';
 import type { Barrier } from './barrier';
-import type { CacheConfig, ConcurrencyStrategy, DelayFn, Query, RetryConfig } from './types';
+import type {
+  CacheConfig,
+  ConcurrencyStrategy,
+  DelayFn,
+  ErrorOf,
+  Mutation,
+  ParamsOf,
+  Query,
+  RetryConfig,
+} from './types';
 
 type AnyQuery = Query<any, any, any, any>;
+type Operation = AnyQuery | Mutation<any, any, any, any>;
 
 /**
  * Set the concurrency strategy and/or lane key. Standalone & composable:
@@ -18,9 +37,9 @@ type AnyQuery = Query<any, any, any, any>;
  *
  * `createQuery({ concurrency })` is sugar over this.
  */
-export function concurrency<Q extends AnyQuery>(
+export function concurrency<Q extends Operation>(
   query: Q,
-  opts: { strategy?: ConcurrencyStrategy; key?: ((params: any) => string) | null },
+  opts: { strategy?: ConcurrencyStrategy; key?: ((params: ParamsOf<Q>) => string) | null },
 ): Q {
   if (opts.strategy != null) query.__.setStrategy(opts.strategy);
   if (opts.key !== undefined) query.__.setLaneKey(opts.key);
@@ -35,7 +54,7 @@ export function concurrency<Q extends AnyQuery>(
  * fork/SSR-correct. For per-scope reactive retry use the inline `createQuery({ retry })`
  * option, which wires the store through the engine's sourced layer at creation.
  */
-export function retry<Q extends AnyQuery>(query: Q, opts: number | RetryConfig<any>): Q {
+export function retry<Q extends Operation>(query: Q, opts: number | RetryConfig<ErrorOf<Q>>): Q {
   const cfg = typeof opts === 'number' ? { times: opts } : opts;
   const times = typeof cfg.times === 'number' ? cfg.times : (cfg.times as Store<number>).getState();
   const delay: DelayFn =
@@ -57,7 +76,10 @@ export function retry<Q extends AnyQuery>(query: Q, opts: number | RetryConfig<a
  * For per-scope reactive `staleAfter` use the inline `createQuery({ cache: { staleAfter } })`
  * option, which wires the store through the engine's sourced layer at creation.
  */
-export function cache<Q extends AnyQuery>(query: Q, opts: boolean | CacheConfig<any> = true): Q {
+export function cache<Q extends AnyQuery>(
+  query: Q,
+  opts: boolean | CacheConfig<EffectParams<Q['__']['effect']>> = true,
+): Q {
   if (opts === false) {
     query.__.setCache(null);
     return query;
@@ -92,7 +114,7 @@ export function cache<Q extends AnyQuery>(query: Q, opts: boolean | CacheConfig<
  * `createQuery({ timeout })` option, which wires the store through the engine's sourced
  * layer at creation.
  */
-export function timeout<Q extends AnyQuery>(query: Q, ms: number | Store<number>): Q {
+export function timeout<Q extends Operation>(query: Q, ms: number | Store<number>): Q {
   query.__.setTimeout(is.store(ms) ? ms.getState() : ms);
   return query;
 }
@@ -105,7 +127,7 @@ export function timeout<Q extends AnyQuery>(query: Q, ms: number | Store<number>
  * `createQuery({ debounce })` is sugar over this. A `Store<number>` is accepted but
  * **snapshotted** at setup; for per-scope reactive debounce use the inline option.
  */
-export function debounce<Q extends AnyQuery>(query: Q, ms: number | Store<number>): Q {
+export function debounce<Q extends Operation>(query: Q, ms: number | Store<number>): Q {
   query.__.setDebounce(is.store(ms) ? ms.getState() : ms);
   return query;
 }
@@ -118,7 +140,10 @@ export function debounce<Q extends AnyQuery>(query: Q, ms: number | Store<number
  */
 export function fallback<Q extends AnyQuery>(
   query: Q,
-  value: unknown | ((ctx: { error: unknown; params: unknown }) => unknown) | null,
+  value:
+    | EffectResult<Q['__']['effect']>
+    | ((ctx: { error: ErrorOf<Q>; params: ParamsOf<Q> }) => EffectResult<Q['__']['effect']>)
+    | null,
 ): Q {
   query.__.setFallback(
     value == null
@@ -197,7 +222,7 @@ export function keepFresh<Q extends AnyQuery>(
  *   const auth = createBarrier({ perform: refreshTokenFx });
  *   applyBarrier(userQuery, auth);
  */
-export function applyBarrier<Q extends AnyQuery>(query: Q, barrier: Barrier | null): Q {
+export function applyBarrier<Q extends Operation>(query: Q, barrier: Barrier | null): Q {
   query.__.setBarrier(barrier);
   return query;
 }

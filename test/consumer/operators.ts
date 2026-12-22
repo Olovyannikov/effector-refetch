@@ -1,0 +1,149 @@
+// The consumer project resolves the package's exports without the root tsconfig's source paths.
+import { createEffect, createStore, type Store } from 'effector';
+import {
+  applyBarrier,
+  cache,
+  combineQueries,
+  concurrency,
+  connectQuery,
+  createBarrier,
+  createMutation,
+  createQuery,
+  debounce,
+  fallback,
+  getQueryData,
+  keepFresh,
+  optimisticUpdate,
+  retry,
+  setQueryData,
+  timeout,
+  update,
+} from 'effector-refetch';
+import { useQuery as useReactQuery } from 'effector-refetch/react';
+import { useQuery as useVueQuery } from 'effector-refetch/vue';
+import { useQuery as useSolidQuery } from 'effector-refetch/solid';
+
+type User = { id: number; name: string };
+type Failure = { code: number };
+declare function expectAssignable<T>(value: T): void;
+
+const fetchUserFx = createEffect<number, User, Failure>();
+const guest = { id: 0, name: 'guest' };
+const user = createQuery({ effect: fetchUserFx, initialData: guest });
+const empty = createQuery({ effect: fetchUserFx });
+expectAssignable<User>(getQueryData(user));
+setQueryData(user, guest);
+setQueryData(user, (prev) => ({ ...prev, id: prev.id + 1 }));
+// @ts-expect-error a seeded query cannot be cleared with null
+setQueryData(user, null);
+// @ts-expect-error returning null must not widen the target
+setQueryData(user, () => null);
+// @ts-expect-error updater must return a User
+setQueryData(user, () => 123);
+setQueryData(empty, null);
+setQueryData(empty, (prev) => prev ?? guest);
+// @ts-expect-error no initial value
+expectAssignable<User>(getQueryData(empty));
+
+const byId = createQuery({
+  effect: fetchUserFx,
+  mapParams: (key: string) => Number(key),
+  initialData: guest,
+});
+expectAssignable<Store<User>>(byId.$data);
+const name = createQuery({
+  effect: fetchUserFx,
+  source: createStore(10),
+  mapParams: (key: string, offset) => Number(key) + offset,
+  mapData: ({ result }) => result.name,
+  initialData: '',
+});
+expectAssignable<string>(getQueryData(name));
+setQueryData(name, (prev) => prev.toUpperCase());
+// @ts-expect-error mapped data is a string
+setQueryData(name, guest);
+const [first, second, third] = combineQueries([byId, name, empty]).$data.getState();
+expectAssignable<User>(first);
+expectAssignable<string>(second);
+expectAssignable<User | null>(third);
+// @ts-expect-error third query is nullable
+expectAssignable<User>(third);
+const nullableFx = createEffect<number, User | null, Failure>();
+const nullable = createQuery({ effect: nullableFx, mapParams: (id: string) => +id, initialData: null });
+setQueryData(nullable, guest);
+setQueryData(nullable, null);
+
+fallback(user, guest);
+fallback(user, null);
+// @ts-expect-error a number cannot recover a User
+fallback(user, 12345);
+fallback(name, ({ error, params }) => ({ id: error.code, name: params.toUpperCase() }));
+// @ts-expect-error fallback runs before mapData
+fallback(name, () => 'guest');
+// @ts-expect-error callback gets the public params
+fallback(name, ({ params }) => ({ id: params.missing, name: '' }));
+cache(name, { key: (id) => id.toFixed() });
+// @ts-expect-error cache uses the effect params
+cache(name, { key: (id) => id.toUpperCase() });
+concurrency(name, { key: (key) => key.toLowerCase() });
+// @ts-expect-error lanes use the public params
+concurrency(name, { key: (key) => key.toFixed() });
+retry(name, { times: 1, filter: ({ error }) => error.code === 503 });
+// @ts-expect-error only the declared error fields are available
+retry(name, { times: 1, filter: ({ error }) => error.missing });
+
+const save = createMutation({ effect: fetchUserFx });
+const gated = applyBarrier(save, createBarrier());
+gated.mutate(1);
+applyBarrier(gated, null);
+concurrency(save, { key: (id) => id.toFixed() });
+retry(save, { times: 1, filter: ({ error }) => error.code === 503 });
+timeout(save, 1000);
+debounce(save, 100);
+// @ts-expect-error mutation params must survive composition
+gated.mutate('1');
+// @ts-expect-error writes cannot be served from cache
+cache(save);
+// @ts-expect-error a failed write cannot be recovered as a successful read
+fallback(save, guest);
+// @ts-expect-error mutations cannot auto-refetch
+keepFresh(save, { source: createStore(false) });
+
+update({ query: name, on: save, fn: ({ data, result }) => data.toUpperCase() + result.name });
+optimisticUpdate({ query: user, on: save, update: ({ data, params }) => ({ name: data.name, id: params }) });
+
+// @ts-expect-error a patch cannot clear seeded data
+update({ query: name, on: save, fn: () => null });
+// @ts-expect-error an optimistic patch cannot clear seeded data
+optimisticUpdate({ query: name, on: save, update: () => null });
+// @ts-expect-error invalid initialData must not invent a new mapped type
+createQuery({ effect: fetchUserFx, mapParams: (key: string) => +key, initialData: 42 });
+const unseeded = createQuery({
+  effect: fetchUserFx,
+  mapParams: (key: string) => +key,
+  mapData: ({ result }) => result.name,
+});
+expectAssignable<Store<string | null>>(unseeded.$data);
+// @ts-expect-error mapParams alone does not guarantee initial data
+expectAssignable<string>(getQueryData(unseeded));
+
+const names = createQuery({
+  effect: fetchUserFx,
+  mapParams: (key: string) => +key,
+  mapData: ({ result }) => [result.name],
+  initialData: [],
+});
+setQueryData(names, (list) => [...list, 'Ada']);
+// @ts-expect-error a numeric element cannot be appended to string[]
+setQueryData(names, [1]);
+// @ts-expect-error a wider callback must not widen the data type
+setQueryData(user, (_prev: User | null) => null);
+// @ts-expect-error the error context must not be any
+fallback(name, ({ error }) => ({ id: error.missing, name: '' }));
+// @ts-expect-error the mutation key gets a number
+concurrency(save, { key: (id) => id.toUpperCase() });
+
+connectQuery({ source: name, target: byId, fn: ({ result }) => ({ params: result.toLowerCase() }) });
+expectAssignable<string>(useReactQuery(name).data);
+expectAssignable<string>(useVueQuery(name).data.value);
+expectAssignable<string>(useSolidQuery(name).data());
