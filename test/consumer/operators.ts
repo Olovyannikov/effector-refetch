@@ -144,6 +144,15 @@ fallback(name, ({ error }) => ({ id: error.missing, name: '' }));
 concurrency(save, { key: (id) => id.toUpperCase() });
 
 connectQuery({ source: name, target: byId, fn: ({ result }) => ({ params: result.toLowerCase() }) });
+expectAssignable<Store<string | null>>(name.$dataParams);
+expectAssignable<Store<string | null>>(name.$errorParams);
+expectAssignable<Store<number | null>>(save.$dataParams);
+expectAssignable<Store<number | null>>(save.$errorParams);
+// @ts-expect-error data belongs to a public string input, even when the effect accepts a number
+expectAssignable<Store<number | null>>(name.$dataParams);
+expectAssignable<string | null>(useReactQuery(name).dataParams);
+expectAssignable<string | null>(useVueQuery(name).errorParams.value);
+expectAssignable<string | null>(useSolidQuery(name).dataParams());
 expectAssignable<string>(useReactQuery(name).data);
 expectAssignable<string>(useSuspenseQuery(name, '1'));
 // @ts-expect-error Suspense takes the public key, not the mapped effect params

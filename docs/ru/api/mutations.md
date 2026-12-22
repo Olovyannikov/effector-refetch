@@ -14,7 +14,11 @@ addTodo.mutate({ text: 'Купить молоко' });
 ```
 
 Предоставляет `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $params,
-finished, aborted }` и работает с `useUnit(mutation)`.
+$dataParams, $errorParams, finished, aborted }` и работает с `useUnit(mutation)`.
+
+При параллельной записи `$params` хранит параметры последнего запуска. Если запись B
+успешна, а затем запись A завершается с ошибкой, в `$dataParams` будут параметры B,
+а в `$errorParams` — параметры A. В `useUnit(mutation)` это поля `dataParams` и `errorParams`.
 
 `cancel` / `reset` ведут себя ровно как у запроса: запись в полёте аборится по-настоящему,
 `optimisticUpdate` в полёте откатывается, а `$status` возвращается к последнему завершённому

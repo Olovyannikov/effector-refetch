@@ -76,7 +76,7 @@ export function connectQuery(config: any): void {
 
   const $ctx = combine(
     keys.reduce<Record<string, any>>((acc, k) => {
-      acc[k] = combine({ result: queries[k].$data, params: queries[k].$params });
+      acc[k] = combine({ result: queries[k].$data, params: queries[k].$dataParams });
       return acc;
     }, {}),
   );

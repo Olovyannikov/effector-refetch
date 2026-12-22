@@ -178,8 +178,8 @@ sample({ clock: userRoute.closed, target: userQuery.cancel });
   не трогая соседние» не выразить. Для такой ленты заводите отдельную квери.
 - Отмена откатывает [`optimisticUpdate`](/ru/recipes/optimistic), который был в полёте, — патч
   отменённой мутации не залипает.
-- `reset` не чистит `$params`: там лежат последние _запрошенные_ параметры, те самые, которые
-  повторяют `invalidate` / `keepFresh` / рефетч по тегу.
+- `cancel` сохраняет `$params` для повторного запуска. `reset` очищает `$params`,
+  `$dataParams` и `$errorParams`.
 - `Date` (как и любой инстанс класса) в параметрах переживает SSR строкой, если не дать ему
   кодек — см. [`paramsSerialize`](/ru/api/queries#параметры-и-ssr-paramsserialize), родственную
   ловушку в том же сторе.

@@ -102,6 +102,8 @@ describe('cache: silent SWR', () => {
     expect(scope.getState(query.$data)).toBe('v1'); // stale stays on screen
     expect(scope.getState(query.$status)).toBe('done'); // no error state
     expect(scope.getState(query.$error)).toBeNull();
+    expect(scope.getState(query.$errorParams)).toBeNull();
+    expect(scope.getState(query.$dataParams)).toBe(1);
     expect(fails).toEqual(['revalidation down']); // observers still learn the truth
   });
 

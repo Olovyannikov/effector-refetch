@@ -47,13 +47,17 @@ describe('useQuery (React binding)', () => {
     const query = createQuery({ effect: fx });
 
     function View() {
-      const { data, status, isPending, isInitialLoading, isRefetching } = useQuery(query);
+      const { data, status, isPending, isInitialLoading, isRefetching, dataParams, errorParams } =
+        useQuery(query);
       const load = isInitialLoading ? 'first' : isRefetching ? 'refetch' : 'idle';
       return (
         <div>
           <span data-testid="status">{isPending ? 'pending' : status}</span>
           <span data-testid="data">{data ?? 'null'}</span>
           <span data-testid="load">{load}</span>
+          <span data-testid="owners">
+            {String(dataParams)}/{String(errorParams)}
+          </span>
         </div>
       );
     }
@@ -74,6 +78,7 @@ describe('useQuery (React binding)', () => {
 
     expect(screen.getByTestId('status').textContent).toBe('done');
     expect(screen.getByTestId('data').textContent).toBe('user-7');
+    expect(screen.getByTestId('owners').textContent).toBe('7/null');
   });
 
   it('triggers fired from the component update the scoped state', async () => {

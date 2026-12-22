@@ -173,8 +173,7 @@ before they reach the network.
   is not expressible. Give such a feed its own query instead.
 - Cancelling rolls back an in-flight [`optimisticUpdate`](/recipes/optimistic), so a patch from
   a cancelled mutation doesn't stick.
-- `reset` does not clear `$params` — it holds the last _requested_ params, which
-  `invalidate` / `keepFresh` / a tag refetch replay.
+- `cancel` keeps `$params` for replay. `reset` clears `$params`, `$dataParams` and `$errorParams`.
 - A `Date` (or any class instance) in params survives SSR as a string unless you give it a
   codec — see [`paramsSerialize`](/api/queries#params-across-ssr-paramsserialize), the related
   trap in the same store.

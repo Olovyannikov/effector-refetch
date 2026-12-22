@@ -22,8 +22,11 @@ const { data, pending, refetch } = useUnit(userQuery);
 ```
 
 `useUnit(query)` yields `{ data, error, status, pending, isInitialLoading, isRefetching,
-stale, enabled, params, start, refetch, refresh, reset, cancel }`. `isInitialLoading` is a
+stale, enabled, params, dataParams, errorParams, start, refetch, refresh, reset, cancel }`. `isInitialLoading` is a
 run with no real data yet (skeleton); `isRefetching` — a run over existing data (spinner).
+
+Both `useUnit(query)` and `useQuery(query)` expose `dataParams` for the displayed result
+and `errorParams` for the current error. Use `params` to repeat the latest request.
 
 ## useQuery helpers
 

@@ -39,6 +39,8 @@ describe('useQuery — Solid binding', () => {
           expect(q.isPending()).toBe(false);
           expect(q.data()).toBe('user-3');
           expect(q.params()).toBe(3);
+          expect(q.dataParams()).toBe(3);
+          expect(q.errorParams()).toBeNull();
           expect(q.isInitialLoading()).toBe(false);
           expect(q.isRefetching()).toBe(false);
 

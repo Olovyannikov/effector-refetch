@@ -61,22 +61,21 @@ describe('useUnit(query) — Vue binding', () => {
 
     const Comp = defineComponent({
       setup() {
-        const { data, isInitial, isPending, isDone, isInitialLoading, isRefetching } = useQuery(query);
-        return { data, isInitial, isPending, isDone, isInitialLoading, isRefetching };
+        return useQuery(query);
       },
       render() {
         const flag = this.isInitial ? 'initial' : this.isDone ? 'done' : this.isPending ? 'pending' : '?';
         const load = this.isInitialLoading ? 'first' : this.isRefetching ? 'refetch' : 'idle';
-        return h('span', `${flag}:${this.data ?? 'null'}:${load}`);
+        return h('span', `${flag}:${this.data ?? 'null'}:${load}:${this.dataParams}/${this.errorParams}`);
       },
     });
 
     const scope = fork();
     const wrapper = mountWithScope(Comp, scope);
-    expect(wrapper.text()).toBe('initial:null:idle');
+    expect(wrapper.text()).toBe('initial:null:idle:null/null');
 
     await allSettled(query.start, { scope, params: 3 });
     await nextTick();
-    expect(wrapper.text()).toBe('done:user-3:idle');
+    expect(wrapper.text()).toBe('done:user-3:idle:3/null');
   });
 });

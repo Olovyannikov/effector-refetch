@@ -120,6 +120,8 @@ describe('public API surface', () => {
       '$isPlaceholderData',
       '$enabled',
       '$params',
+      '$dataParams',
+      '$errorParams',
     ] as const) {
       expect(is.store(query[key]), key).toBe(true);
     }
@@ -142,7 +144,15 @@ describe('public API surface', () => {
     }
     expect(is.effect(mutation.startAsync), 'startAsync').toBe(true);
     expect(is.effect(mutation.mutateAsync), 'mutateAsync').toBe(true);
-    for (const key of ['$data', '$error', '$status', '$pending', '$params'] as const) {
+    for (const key of [
+      '$data',
+      '$error',
+      '$status',
+      '$pending',
+      '$params',
+      '$dataParams',
+      '$errorParams',
+    ] as const) {
       expect(is.store(mutation[key]), key).toBe(true);
     }
   });

@@ -68,7 +68,9 @@ characterQuery.start(1); // origin loads automatically when the character resolv
 | `$isRefetching`                | `Store<boolean>`                              | in flight over existing data (refetch / polling) — show a corner spinner   |
 | `$stale`                       | `Store<boolean>`                              | current data is past `staleAfter`                                          |
 | `$enabled`                     | `Store<boolean>`                              | gate                                                                       |
-| `$params`                      | `Store<Params \| null>`                       | last params the query ran with                                             |
+| `$params`                      | `Store<Params \| null>`                       | latest requested public input for replay                                   |
+| `$dataParams`                  | `Store<Params \| null>`                       | public input for the result in `$data`                                     |
+| `$errorParams`                 | `Store<Params \| null>`                       | public input for the error in `$error`                                     |
 | `$isPlaceholderData`           | `Store<boolean>`                              | `$data` is the placeholder, not a real result                              |
 | `finished.{done,fail,finally}` | `Event<…>`                                    | lifecycle (+ farfetched-compatible `success` / `failure` / `skip` aliases) |
 | `aborted`                      | `Event<{ params }>`                           | result discarded (concurrency / cancel / skip)                             |
@@ -192,7 +194,7 @@ Cross-module invalidation — give queries `tags` and fire `invalidateTag('todos
 anywhere: tagged queries purge their cache namespace and refetch with their last params;
 tagged infinite queries re-fetch the whole accumulated window.
 
-A `Mutation` exposes `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $params, finished, aborted }` and works with `useUnit(mutation)` too (`{ data, pending, mutate, ... }`).
+A `Mutation` exposes `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $params, $dataParams, $errorParams, finished, aborted }` and works with `useUnit(mutation)` too (`{ data, pending, mutate, ... }`).
 
 ### `update` & optimistic updates
 
