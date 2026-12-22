@@ -15,6 +15,11 @@ import type {
   SourcedConfig,
 } from './types';
 
+type QueryDefinition<P, R, E, M> =
+  | CreateQueryConfig<P, R, E, M>
+  | CreateQueryHandlerConfig<P, R, E, M>
+  | CreateQueryMappedConfig<P, unknown, QuerySource | undefined, R, E, M>;
+
 /**
  * Build a query on top of a real effect, then apply the inline `concurrency` /
  * `retry` / `cache` options. Constants go through the standalone operators
@@ -61,10 +66,15 @@ export function createQuery<Params, Result, Error = unknown, Mapped = Result>(
   config: CreateQueryHandlerConfig<Params, Result, Error, Mapped>,
 ): Query<Params, Result, Error, Mapped>;
 export function createQuery<Params, Result, Error = unknown, Mapped = Result>(
-  config:
-    | CreateQueryConfig<Params, Result, Error, Mapped>
-    | CreateQueryHandlerConfig<Params, Result, Error, Mapped>
-    | CreateQueryMappedConfig<Params, unknown, QuerySource | undefined, Result, Error, Mapped>,
+  config: QueryDefinition<Params, Result, Error, Mapped>,
+): Query<Params, Result, Error, Mapped> {
+  return buildQuery(config);
+}
+
+/** @internal Infinite queries transfer their public window, never private page attempts. */
+export function buildQuery<Params, Result, Error, Mapped = Result>(
+  config: QueryDefinition<Params, Result, Error, Mapped>,
+  { runtimeOnly = false } = {},
 ): Query<Params, Result, Error, Mapped> {
   // concurrency: a strategy (string | Store) or the object form { strategy?, key? }
   const cRaw = config.concurrency;
@@ -88,6 +98,7 @@ export function createQuery<Params, Result, Error = unknown, Mapped = Result>(
   const query = createBaseQuery<Params, Result, Error, Mapped>(
     config as CreateQueryConfig<Params, Result, Error, Mapped>,
     sourced,
+    runtimeOnly,
   );
 
   // constants via the standalone operators; sourced stores already wired above.

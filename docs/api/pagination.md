@@ -32,6 +32,25 @@ returns the next page param, or `null`/`undefined` when there are no more pages.
 Offset feeds need a little more care than cursor feeds — local inserts and reorders shift the
 offsets of the pages you have not loaded yet. See [Offset pagination](/recipes/offset-pagination).
 
+### Changing filters and resetting the feed
+
+When the feed accepts `start(B)`, it sets `$params` to B and clears the previous
+window. Only the selected request can update pages, errors and loading flags or emit
+`finished.done` and `finished.fail`. This also applies when switching back to the
+original filter in a sequence such as A → B → A.
+
+| `concurrency`           | What happens when `start(B)` arrives during a page load for A    |
+| ----------------------- | ---------------------------------------------------------------- |
+| `TAKE_LATEST` (default) | Cancel A and start B.                                            |
+| `TAKE_FIRST`            | Drop B and keep A’s params and pages.                            |
+| `TAKE_EVERY`            | Let both requests finish. Only B can update the feed.            |
+| `QUEUE`                 | Select B immediately and wait for A to settle before fetching B. |
+
+An accepted start interrupts `prefetch` and `refetchAll`. Calling `reset` immediately
+clears pages, params, errors and loading flags, and cancels retries and barrier waits.
+An effect that ignores `AbortSignal` may still finish, but its result cannot update the
+feed. SSR transfers only the selected feed’s state.
+
 ### Warming a feed that isn't on screen: `prefetch`
 
 A collapsed sidebar or the next tab can be loaded ahead of time. `start` is the wrong tool for
@@ -174,9 +193,10 @@ const feed = createInfiniteQuery({
 });
 ```
 
-`refetchAll` reloads the window straight through the effect (outside the page query), so
-`timeout` doesn't reach it — but the `retry` config is applied per page inside the reload
-loop, and a replayed page waits on the `barrier` like any other attempt.
+Each page in `refetchAll` gets its own retry budget. Each attempt waits for the barrier
+and has its own `timeout`. The current window remains visible until every page succeeds.
+A failure preserves the previous window. The timeout also applies to the single
+`prefetch` attempt.
 
 ### Barrier
 

@@ -193,12 +193,11 @@ const feed = createInfiniteQuery({
 });
 ```
 
-`refetchAll` reloads the window straight through the effect, outside the page query, so its
-attempts are run by the reload loop itself — with the same `retry` config, and waiting on the
-barrier before every attempt. A 401 in the middle of the window therefore behaves like
-anywhere else: the refresh runs, the page is replayed, the reload finishes. Only when a page
-is out of attempts (or `retry.filter` rejects the error) does the reload fail, leaving the
-previous window on screen and the error in `$error` / `$status`.
+Each attempt in `refetchAll` waits for the barrier to open. If a page returns 401
+midway through the window, that page retries after the token refresh. If the retry
+budget runs out or `retry.filter` rejects the error, the previous pages stay visible.
+The error appears in `$error` and `$status` becomes `'fail'`. Changing filters or
+calling `reset` releases the obsolete reload from the barrier.
 
 Load a page or two, expire the token, then load the next one — the `401` locks the barrier,
 the refresh runs once, and the page retry resumes when it opens:
