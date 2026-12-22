@@ -345,6 +345,13 @@ export interface QueryInspect<Params, Mapped, Error> {
   retry: Event<{ params: Params; attempt: number; error: Error }>;
 }
 
+interface RunEvents<P, R> {
+  accepted: Event<{ runId: number; params: P }>;
+  succeeded: Event<{ runId?: number; params: P; result: R }>;
+  rejected: Event<{ runId?: number }>;
+  discarded: Event<{ runId?: number }>;
+}
+
 /** Internal engine seams that standalone operators (retry/cache/concurrency) configure. */
 export interface QueryEngine<Params, Error> {
   setStrategy: (strategy: ConcurrencyStrategy) => void;
@@ -488,6 +495,7 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
 
   /** Escape hatch — "based on real effects" — plus engine seams used by operators. */
   __: {
+    runs: RunEvents<Params, Mapped>;
     effect: QueryEffect<Params, Result, Error>;
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
@@ -590,6 +598,7 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
   aborted: Event<{ params: Params; reason: AbortReason }>;
 
   __: {
+    runs: RunEvents<Params, Mapped>;
     effect: QueryEffect<Params, Result, Error>;
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },

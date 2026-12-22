@@ -68,7 +68,9 @@ update({ query: todosQuery, on: addTodo, fn: ({ data, result }) => [...(data ?? 
 
 ## optimisticUpdate
 
-Apply immediately on `start`, roll back on failure, optionally reconcile on success:
+An accepted mutation immediately adds an edit to the current record’s `$data`.
+If the server echoes a client ID, use it to recognize an insert that already
+appears in a refreshed list.
 
 ```ts
 import { optimisticUpdate } from 'effector-refetch';
@@ -76,9 +78,18 @@ import { optimisticUpdate } from 'effector-refetch';
 optimisticUpdate({
   query: todosQuery,
   on: addTodo,
-  update: ({ data, params }) => [{ id: -1, ...params }, ...(data ?? [])],
-  commit: ({ data, result }) => (data ?? []).map((t) => (t.id === -1 ? result : t)),
+  isApplied: ({ data, params }) => !!data?.some((t) => t.clientId === params.clientId),
+  update: ({ data, params }) => [{ ...params, pending: true }, ...(data ?? [])],
+  commit: ({ data, params, result }) =>
+    (data ?? []).map((t) => (t.clientId === params.clientId ? result : t)),
 });
+
+addTodo.mutate({ clientId: crypto.randomUUID(), text: 'Buy milk' });
 ```
 
-Combine optimistic feedback with `invalidate` to reconcile against server truth.
+- Optional `isApplied` checks the data before applying the edit. Returning `true` skips both `update` and `commit` for that snapshot.
+- `commit` receives the mutation result after `mapData`. Without it, the edit keeps the result of `update`. Keep all three callbacks pure because they may run again.
+- Failure or cancellation removes that run’s edit. Set `rollbackOnFailure: false` to retain it. Resetting the target query detaches all its edits.
+- Success clears the query’s cache namespace, including other filters. Add `invalidate({ on: addTodo, refetch: todosQuery })` for an immediate refetch.
+
+See [parallel optimistic edits](/recipes/optimistic).

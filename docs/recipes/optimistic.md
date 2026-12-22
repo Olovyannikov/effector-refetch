@@ -70,22 +70,18 @@ addTodo.mutate({ text: 'Buy milk' });
 
 ## How it works
 
-- On `addTodo` **start**, the pre-mutation `$data` is snapshotted as the _base_ (once per
-  burst of in-flight mutations) and this mutation's optimistic layer is stacked on top.
-- On **failure** — or an **aborted** run (`enabled` gate skip, `TAKE_LATEST` supersede) —
-  only _that_ mutation's layer is removed; the remaining in-flight layers are re-applied
-  over the base.
-- On **success**, the layer is materialized into the base (`commit` reconciles it with the
-  server result; without `commit` the optimistic value is kept).
-- `cancel` / `reset` roll back **all** in-flight layers at once.
+Within each fork, all `optimisticUpdate` calls targeting one query share an ordered
+list of edits. When the mutation is accepted, the edit binds to the displayed
+record’s key. Regular queries use the params after `mapParams` and honor `cache.key`.
+Infinite queries use the list params.
 
-Parallel (`TAKE_EVERY`) mutations are safe: each keeps its own layer, so one failure can't
-wipe another's optimistic value or the original data.
-Runnable demo: [`examples/optimistic-parallel.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/optimistic-parallel.ts).
+Switching from filter A to B keeps A’s edits out of B’s data. Returning to A
+while the mutation is pending applies the edit to the latest snapshot again.
+Only confirmed data transfers through SSR.
 
-::: warning
-With out-of-order settles the layers are re-applied in **start order** — if your `update`
-functions don't commute, the composition may differ from the server's; reconcile via
-`commit` or pair with `invalidate` when exact ordering matters. In-flight layers are
-matched to settles by their params (stable JSON), so identical params pair FIFO.
-:::
+- If A starts before B and B completes first, B’s result stays after A’s edit. This also works when both mutations have identical params.
+- If A fails, its edit disappears and B’s confirmed result remains. Cancelling a mutation affects only its own pending runs.
+- If a refreshed list already includes the new item, use [`isApplied` with a client ID](/api/mutations#optimisticupdate). Without this check the edit runs again over the new snapshot.
+- `todosQuery.reset` detaches every edit. A late mutation response cannot change a newly loaded list, even for the same key.
+
+Try [`examples/optimistic-parallel.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/optimistic-parallel.ts).
