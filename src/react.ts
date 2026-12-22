@@ -1,11 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { createWatch, type Unit } from 'effector';
+import { createWatch, type Store } from 'effector';
+import { stableStringify } from './utils';
 import { useUnit, useProvidedScope } from 'effector-react';
-import type { Query, QueryStatus, UseQueryOptions } from './types';
+import type { Caller, Query, QueryStatus, UseQueryOptions } from './types';
 
 export type { UseQueryOptions };
-
-type AnyQuery = Query<any, any, any, any>;
 
 export interface UseQueryResult<Params, Mapped, Error, Data = Mapped | null> {
   data: Data;
@@ -85,85 +84,143 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
   };
 }
 
-// Per-(scope, query) promise cache: while a query is loading we throw a *stable*
-// promise (React keys Suspense retries on identity) that resolves on the next settle.
-// Keyed by scope so concurrent forks don't share each other's settle signal; the
-// inner map is a WeakMap so a query GC's with its scope.
-const NO_SCOPE = {};
-const suspenseByScope = new WeakMap<object, WeakMap<object, Promise<void>>>();
-function suspenseCacheFor(scope: object): WeakMap<object, Promise<void>> {
-  let cache = suspenseByScope.get(scope);
-  if (!cache) {
-    cache = new WeakMap();
-    suspenseByScope.set(scope, cache);
-  }
-  return cache;
+interface Entry {
+  promise?: Promise<void>;
+  result?: { ok: boolean; value: unknown };
+  users: number;
+  expiry?: ReturnType<typeof setTimeout>;
 }
 
-/**
- * Suspense binding for a Query. Returns the data directly (never null):
- *
- *  - `initial` → auto-starts with the given params, then suspends;
- *  - `pending` → suspends (the nearest `<Suspense>` shows its fallback);
- *  - `fail` → throws the error (caught by the nearest Error Boundary);
- *  - `done` → returns the data.
- *
- * Client-side Suspense (CSR). Scope-aware throughout: reads/triggers via
- * effector-react, the settle signal via a scope-bound `createWatch`. Not meant
- * for concurrent SSR streaming.
- *
- * The suspense promise is cached per (scope, query) and dropped on settle. A query
- * holds a single state, so when several components suspend on the same query the
- * params of the first starter win — pass the same params, or use separate queries.
- */
+// Reset replaces the query's generation. Forks and generations can both be collected.
+const root = {};
+const gates = new WeakMap<object, Promise<void>>();
+const byScope = new WeakMap<object, WeakMap<object, Map<string, Entry>>>();
+
+function resources(scope: object, generation: object) {
+  let queries = byScope.get(scope);
+  if (!queries) byScope.set(scope, (queries = new WeakMap()));
+  let entries = queries.get(generation);
+  if (!entries) queries.set(generation, (entries = new Map()));
+  return entries;
+}
+
+// mapData can use public params even when two inputs map to the same effect params.
+const readKey = (params: unknown, mapped: unknown) => stableStringify({ params, mapped });
+
+/** Client Suspense reads share pending work within a fork and parameter key. */
 export function useSuspenseQuery<Params, Result, Error, Mapped>(
   query: Query<Params, Result, Error, Mapped, Mapped | null, any>,
   ...args: [Params] extends [void] ? [] : [Params]
 ): Mapped {
   const scope = useProvidedScope();
-  const cache = suspenseCacheFor(scope ?? NO_SCOPE);
-  const { data, status, error } = useUnit({
-    data: query.$data,
-    status: query.$status,
-    error: query.$error,
+  const engine = query.__.suspense;
+  const { state, active, settled, snapshot, src, register, start } = useUnit({
+    state: query.$state,
+    active: engine.$activeRuns,
+    settled: engine.$settledParams,
+    snapshot: engine.$snapshot,
+    src: engine.$mapSrc,
+    register: engine.registerCaller,
+    start: query.start,
   });
-  const start = useUnit(query.start) as (...a: unknown[]) => void;
+  const entries = resources(scope ?? root, snapshot.generation);
+  const params = args[0] as Params;
+  const key = readKey(params, engine.mapOf(params, src));
+  const entry: Entry = entries.get(key) ?? { users: 0 };
+  const release = () => {
+    if (!entry.users && !entry.promise && entries.get(key) === entry) entries.delete(key);
+  };
+  // React may abandon a suspended tree without running effect cleanup. Keep
+  // outcomes long enough for a retry, including siblings in the same boundary.
+  const retain = () => {
+    entries.set(key, entry);
+    if (!entry.users && !entry.expiry) {
+      entry.expiry = setTimeout(release, 30_000);
+      entry.expiry.unref?.();
+    }
+  };
+  useEffect(() => {
+    clearTimeout(entry.expiry);
+    entry.expiry = undefined;
+    entries.set(key, entry);
+    entry.users++;
+    return () => {
+      entry.users--;
+      release();
+    };
+  }, [entries, key, entry]);
 
-  if (status === 'done') {
-    cache.delete(query as object);
-    return data as Mapped;
+  if (entry.promise) throw entry.promise;
+
+  const matchesKey = (run: { params: Params; mapped: unknown }) => readKey(run.params, run.mapped) === key;
+  const running = active.find(matchesKey);
+  if (!running && (state.status === 'done' || state.status === 'fail')) {
+    const { owner } = snapshot;
+    const matches = owner
+      ? matchesKey(owner)
+      : engine.canHydrate && stableStringify(settled ?? undefined) === stableStringify(params);
+    if (matches)
+      entry.result =
+        state.status === 'done' ? { ok: true, value: state.data } : { ok: false, value: state.error };
   }
-  if (status === 'fail') {
-    cache.delete(query as object);
-    throw error;
+  if (!running && entry.result) {
+    retain();
+    if (!entry.result.ok) throw entry.result.value;
+    return entry.result.value as Mapped;
   }
 
-  // initial / pending → suspend until the query settles. The settle signal is
-  // observed scope-correctly via createWatch (no scope -> default, same as before).
-  // Discards count as settles too: `aborted` (a dropped run reporting in), and
-  // `cancel`/`reset` themselves — for a NON-abortable effect a cancelled run's promise
-  // may never settle, so no `aborted` would ever fire. Without these the promise stays
-  // pending forever and the component hangs in the Suspense fallback; resolving lets
-  // React retry the render, where an `initial` status auto-restarts the query.
-  let promise = cache.get(query as object);
-  if (!promise) {
-    promise = new Promise<void>((resolve) => {
-      const q = query as unknown as AnyQuery;
-      const unwatchers: Array<() => void> = [];
-      const settle = () => {
-        unwatchers.forEach((un) => un());
-        // drop the entry HERE, not only on a `done`/`fail` render: if the component
-        // unmounted before the settle, a stale RESOLVED promise would otherwise be
-        // re-thrown on the next pending cycle — React retries it instantly, in a loop
-        cache.delete(query as object);
-        resolve();
-      };
-      for (const unit of [q.finished.finally, q.aborted, q.cancel, q.reset] as Array<Unit<unknown>>) {
-        unwatchers.push(createWatch({ unit, scope: scope ?? undefined, fn: settle }));
+  // A disabled query has no run to join. Share one scoped signal across keys.
+  if (!running && !state.enabled) {
+    let gate = gates.get(entries);
+    if (!gate) {
+      gate = new Promise<void>((resolve) => {
+        const stop = createWatch<unknown>({
+          unit: [query.$enabled.updates, query.reset],
+          scope: scope ?? undefined,
+          fn: () => {
+            stop();
+            gates.delete(entries);
+            resolve();
+          },
+        });
+      });
+      gates.set(entries, gate);
+    }
+    throw gate;
+  }
+
+  clearTimeout(entry.expiry);
+  entry.expiry = undefined;
+  entries.set(key, entry);
+  const promise = new Promise<void>((wake) => {
+    const settle: Caller = (outcome, value) => {
+      entry.promise = undefined;
+      if (outcome !== 'discarded') {
+        entry.result = { ok: outcome === 'done', value };
+        retain();
+      } else release();
+      wake();
+    };
+    if (running) {
+      running.callers.push(settle);
+      return;
+    }
+    // Starting synchronously here would update subscribed siblings during render.
+    // Retry if a reset, new result, source change or matching start raced us.
+    queueMicrotask(() => {
+      const read = <T>(store: Store<T>) => (scope ? scope.getState(store) : store.getState());
+      if (
+        read(engine.$snapshot) !== snapshot ||
+        !Object.is(read(engine.$mapSrc), src) ||
+        read(engine.$activeRuns).some(matchesKey)
+      ) {
+        settle('discarded', null);
+        return;
       }
+      register({ callers: [settle], lane: Symbol() });
+      start(params);
     });
-    cache.set(query as object, promise);
-    if (status === 'initial') start(...args);
-  }
+  });
+  entry.promise = promise;
   throw promise;
 }

@@ -19,7 +19,7 @@ import {
   timeout,
   update,
 } from 'effector-refetch';
-import { useQuery as useReactQuery } from 'effector-refetch/react';
+import { useQuery as useReactQuery, useSuspenseQuery } from 'effector-refetch/react';
 import { useQuery as useVueQuery } from 'effector-refetch/vue';
 import { useQuery as useSolidQuery } from 'effector-refetch/solid';
 
@@ -145,5 +145,8 @@ concurrency(save, { key: (id) => id.toUpperCase() });
 
 connectQuery({ source: name, target: byId, fn: ({ result }) => ({ params: result.toLowerCase() }) });
 expectAssignable<string>(useReactQuery(name).data);
+expectAssignable<string>(useSuspenseQuery(name, '1'));
+// @ts-expect-error Suspense takes the public key, not the mapped effect params
+useSuspenseQuery(name, 1);
 expectAssignable<string>(useVueQuery(name).data.value);
 expectAssignable<string>(useSolidQuery(name).data());

@@ -17,6 +17,9 @@ import {
 
 import type {
   AbortReason,
+  Caller,
+  ReadSnapshot,
+  Registration,
   QueryState,
   CacheAdapter,
   ConcurrencyStrategy,
@@ -52,9 +55,8 @@ const NEVER_ABORTED = new AbortController().signal;
 /** Fallback namespace id for queries without a `name` or an effect sid. */
 let queryCounter = 0;
 
-// One group per request. A second caller joins only at the explicit dedupe gate.
-// Optional for direct __.runFx calls and ordinary fire-and-forget starts.
-type Caller = (ok: boolean, value: unknown) => void;
+// A scheduled run owns one caller group, also used to join an active run
+// from Suspense. Direct __.runFx calls need no group.
 type Invocation = { callers?: Caller[]; runId?: number };
 
 interface Run<P> extends Invocation {
@@ -198,7 +200,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       return '';
     }
   };
-  type Scheduled = Run<Params> & Slot;
+  type Scheduled = Run<Params> & Slot & { callers: Caller[] };
   type Active = readonly Scheduled[];
   const currentIn = (s: { active: Active }, run: Run<Params>) =>
     s.active.some((item) => item.runId === run.runId);
@@ -363,15 +365,15 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
 
   const requested = createEvent<
-    Invocation & { params: Params; mapped: unknown; fresh: boolean; broken?: unknown }
+    Invocation & { params: Params; mapped: unknown; fresh: boolean; broken?: unknown; lane?: symbol }
   >(evName('requested'));
   // lazily create this scope's run registry before anything can need it: effects read
   // their attached source at effect priority, after this pure update has applied
   sample({ clock: requested, target: ensureRegistry });
-  // The startAsync handler binds exactly its next synchronous start in this
+  // startAsync and Suspense bind exactly their next synchronous start in this
   // scope. Consume the binding before any mapping, cache read or user effect.
-  const registerCaller = createEvent<Caller>(evName('registerCaller'));
-  const $nextCaller = createStore<Caller | null>(null, ign('$nextCaller'))
+  const registerCaller = createEvent<Registration>(evName('registerCaller'));
+  const $nextCaller = createStore<Registration | null>(null, ign('$nextCaller'))
     .on(registerCaller, (_, caller) => caller)
     .reset(requested);
   // mapParams is applied HERE, with the source store sampled fork-correctly. A throwing
@@ -389,7 +391,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     source: { src: $mapSrc, caller: $nextCaller },
     fn: ({ src, caller }, params) => ({
       ...mapOfSafe(params, src, false),
-      callers: caller ? [caller] : undefined,
+      ...caller,
     }),
     target: requested,
   });
@@ -439,11 +441,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         active,
         {
           runId: id + 1,
-          lane: laneOf(r.params),
+          // A Suspense sibling must not supersede another key or a manual run.
+          lane: r.lane ?? laneOf(r.params),
           key,
           queued: false,
           skipLookup: r.fresh,
-          callers: r.callers ?? (key == null ? undefined : []),
+          callers: r.callers ?? [],
           params: r.params,
           mapped: r.mapped,
           timeoutMs: timeoutOf(timeout, defs),
@@ -457,7 +460,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const joinFx = createEffect({
     name: evName('joinFx'),
     handler: ({ owner, run }: { owner: Scheduled; run: Scheduled }) => {
-      if (run.callers) owner.callers?.push(...run.callers);
+      owner.callers.push(...run.callers);
     },
   });
   sample({ clock: admission, filter: (a) => a.kind === 'join', target: joinFx });
@@ -719,7 +722,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
 
   // ---- failure / retry ----
-  const finalFail = createEvent<Invocation & { params: Params; error: Error }>(evName('finalFail'));
+  const finalFail = createEvent<Invocation & { params: Params; mapped: unknown; error: Error }>(
+    evName('finalFail'),
+  );
   // unified failure stream: transport failures + validation failures
   const failed = createEvent<Run<Params> & { error: Error; confirmedWrite?: boolean }>(evName('failed'));
 
@@ -777,7 +782,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({
     clock: requested,
     filter: (r) => r.broken != null,
-    fn: (r) => ({ callers: r.callers, params: r.params, error: r.broken as Error }),
+    fn: (r) => ({ callers: r.callers, params: r.params, mapped: r.mapped, error: r.broken as Error }),
     target: finalFail,
   });
 
@@ -811,7 +816,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           // A throwing fallback surfaces the original failure, even for silent SWR.
         }
       }
-      const failure = { runId, callers, params, error: mapErrorSafe(f.error, params) };
+      const failure = { runId, callers, params, mapped, error: mapErrorSafe(f.error, params) };
       return !fallbackRef && f.swr && cacheRef?.swrSilent ? { silent: failure } : { final: failure };
     },
   });
@@ -889,6 +894,15 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     stop: invalidate,
   });
   $settledParams.on([...snapshots, finalFail], (_, { params }) => params ?? null).reset(reset);
+
+  // Keep runtime identity separate from the public, serializable params.
+  // A new source value must never relabel an earlier success or failure.
+  const $snapshot = createStore<ReadSnapshot<Params>>({ generation: {} }, ign('$snapshot'))
+    .on([...snapshots, finalFail], ({ generation }, { params, mapped }) => ({
+      generation,
+      owner: { params, mapped },
+    }))
+    .on(reset, () => ({ generation: {} }));
 
   const commitData = (prev: Mapped | null, value: Mapped): Mapped =>
     config.structuralSharing ? (replaceEqualDeep(prev, value) as Mapped) : value;
@@ -1039,28 +1053,38 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     name: evName('startAsync'),
     handler: (params) =>
       new Promise<Mapped>((resolve, reject) => {
-        registerCaller((ok, value) => (ok ? resolve(value as Mapped) : reject(value)));
+        registerCaller({
+          callers: [(outcome, value) => (outcome === 'done' ? resolve(value as Mapped) : reject(value))],
+        });
         start(params);
       }),
   });
 
   const settleAsyncFx = createEffect({
     name: evName('settleAsyncFx'),
-    handler: ({ callers, ok, value }: Invocation & { ok: boolean; value: unknown }) => {
-      for (const settle of callers?.splice(0) ?? []) settle(ok, value);
+    handler: ({
+      callers,
+      outcome,
+      value,
+    }: Invocation & { outcome: Parameters<Caller>[0]; value: unknown }) => {
+      for (const settle of callers?.splice(0) ?? []) settle(outcome, value);
     },
   });
-  const wireSettle = <P extends Invocation>(clock: Event<P>, ok: boolean, value: (p: P) => unknown) => {
+  const wireSettle = <P extends Invocation>(
+    clock: Event<P>,
+    outcome: Parameters<Caller>[0],
+    value: (p: P) => unknown,
+  ) => {
     sample({
       clock,
       filter: (p) => !!p.callers?.length,
-      fn: (p) => ({ callers: p.callers, ok, value: value(p) }),
+      fn: (p) => ({ callers: p.callers, outcome, value: value(p) }),
       target: settleAsyncFx,
     });
   };
-  wireSettle(succeeded, true, (p) => p.result);
-  wireSettle(rejected, false, (p) => p.error);
-  wireSettle(discarded, false, (p) => new Error(`startAsync: run discarded (${p.reason})`));
+  wireSettle(succeeded, 'done', (p) => p.result);
+  wireSettle(rejected, 'fail', (p) => p.error);
+  wireSettle(discarded, 'discarded', (p) => new Error(`startAsync: run discarded (${p.reason})`));
 
   const refetch = refresh;
 
@@ -1099,6 +1123,16 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     aborted,
 
     __: {
+      suspense: {
+        $snapshot,
+        $settledParams,
+        $activeRuns,
+        $mapSrc,
+        mapOf,
+        registerCaller,
+        // Snapshots omit mapped params. A dynamic source could now be different.
+        canHydrate: config.paramsSerialize !== 'ignore' && !(mapFn && mapCfg.source),
+      },
       runs: { accepted: tagged, succeeded, rejected, discarded, intermediateFail },
       effect: effectFx,
       runFx,

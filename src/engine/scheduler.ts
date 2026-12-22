@@ -2,7 +2,7 @@ import type { ConcurrencyStrategy } from '../types';
 
 export interface Slot {
   runId: number;
-  lane: string;
+  lane: string | symbol;
   key: string | null;
   queued: boolean;
   skipLookup: boolean;

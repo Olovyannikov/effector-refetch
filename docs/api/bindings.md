@@ -75,11 +75,15 @@ of staleness; `'always'` ignores it.
 
 ## Suspense (React)
 
-`useSuspenseQuery` returns the data directly (never `null`): it **auto-starts** the query,
-suspends the nearest `<Suspense>` while loading, throws to the nearest Error Boundary on failure,
-and returns the data when done.
-The suspense promise is cached per (scope, query) and dropped on settle; a query holds a single
-state, so when several components suspend on the same query, the first starter's params win.
+`useSuspenseQuery(userQuery, id)` returns the data for that `id`. React shows the
+nearest `<Suspense>` fallback while the data loads and sends failures to the
+nearest Error Boundary.
+
+Within one scope, two components with `id={1}` share one load. A component with
+`id={2}` can load in parallel, even under `TAKE_LATEST`. If the ID changes during
+loading, a late response for the old ID cannot supply the new view. The key
+includes both the hook argument and the output of `mapParams`. Use JSON-compatible
+values. Object property order does not matter.
 
 ```tsx
 import { Suspense } from 'react';
@@ -101,5 +105,12 @@ function Page({ id }: { id: number }) {
 }
 ```
 
-This is for **client-side** Suspense: reads and triggers are scope-aware, but the settle signal
-is observed globally, so use it with `fork` outside of concurrent SSR streaming.
+The hook schedules a start in a microtask after render or joins a matching run
+already in progress. After `query.cancel()`, React can retry the read even if the
+old transport never settles. `query.reset()` clears all keys for that query in the
+current scope. Both `query.$data` and `useQuery` still expose a single shared value.
+
+Use this hook for **client-side Suspense**. It reuses hydrated data only for
+matching params. With `paramsSerialize: 'ignore'` or a `mapParams` that uses
+`source`, the snapshot lacks the inputs needed to verify the key, so the hook
+loads again. Streaming SSR is unsupported.

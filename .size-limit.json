@@ -2,13 +2,13 @@
   {
     "name": "core (effector-refetch)",
     "path": "dist/index.mjs",
-    "limit": "14 kB",
+    "limit": "14.25 kB",
     "ignore": ["effector"]
   },
   {
     "name": "react binding",
     "path": "dist/react.mjs",
-    "limit": "1 kB",
+    "limit": "1.35 kB",
     "ignore": ["effector", "effector-react", "react"]
   },
   {
