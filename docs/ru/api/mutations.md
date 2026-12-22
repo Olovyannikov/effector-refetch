@@ -14,7 +14,13 @@ addTodo.mutate({ text: 'Купить молоко' });
 ```
 
 Предоставляет `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $inFlight, $fetching, $params,
-$dataParams, $errorParams, finished, aborted }` и работает с `useUnit(mutation)`.
+$dataParams, $errorParams, started, settled, finished, aborted }` и работает с `useUnit(mutation)`.
+
+События [`started` и `settled`](/ru/api/queries#run-lifecycle) позволяют связать
+каждую запись с её результатом по `runId`, даже если две одинаковые записи
+завершились в обратном порядке. `mutate` и `mutateAsync` — алиасы `start` и
+`startAsync`. Для одной записи достаточно одной цели. Если указать и `start`,
+и `mutate` в одном `sample`, при стандартной стратегии `TAKE_EVERY` произойдут две записи.
 
 Если две записи ждут закрытый барьер, `$inFlight` равен `2`, `$pending` — `true`,
 а `$fetching` — `false`. Когда первая запись начнёт выполнять эффект, `$fetching`

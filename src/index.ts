@@ -95,6 +95,8 @@ export type {
   QueryInspect,
   QueryStatus,
   QueryFinished,
+  RunStarted,
+  RunSettled,
   AbortableEffect,
   QueryEffect,
   ConcurrencyStrategy,

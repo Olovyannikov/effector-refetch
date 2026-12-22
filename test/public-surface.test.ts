@@ -104,7 +104,16 @@ describe('public API surface', () => {
   it('a query instance exposes the documented unit shape', () => {
     const query = lib.createQuery({ effect: createEffect(async (n: number) => n) });
 
-    for (const key of ['start', 'refresh', 'refetch', 'prefetch', 'reset', 'cancel'] as const) {
+    for (const key of [
+      'start',
+      'started',
+      'settled',
+      'refresh',
+      'refetch',
+      'prefetch',
+      'reset',
+      'cancel',
+    ] as const) {
       expect(is.event(query[key]), key).toBe(true);
     }
     expect(is.effect(query.startAsync), 'startAsync').toBe(true);
@@ -141,7 +150,7 @@ describe('public API surface', () => {
 
   it('a mutation instance exposes the documented unit shape', () => {
     const mutation = lib.createMutation({ effect: createEffect(async (n: number) => n) });
-    for (const key of ['start', 'mutate', 'reset', 'cancel'] as const) {
+    for (const key of ['start', 'started', 'settled', 'mutate', 'reset', 'cancel'] as const) {
       expect(is.event(mutation[key]), key).toBe(true);
     }
     expect(is.effect(mutation.startAsync), 'startAsync').toBe(true);

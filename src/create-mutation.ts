@@ -62,6 +62,8 @@ export function createMutation<Params, Result, Error = unknown, Mapped = Result>
     $dataParams: query.$dataParams,
     $errorParams: query.$errorParams,
 
+    started: query.started,
+    settled: query.settled,
     finished: query.finished,
     aborted: query.aborted,
 

@@ -156,6 +156,39 @@ const user = await userQuery.startAsync(1); // resolves with mapped data
 
 ## Lifecycle events
 
+### Tracking individual calls {#run-lifecycle}
+
+`started` emits `{ runId, params }` before parameter mapping and the enabled check.
+`settled` emits the same ID and public params exactly once, with a `status` that
+determines which other fields are available. The package exports both event payload
+types as `RunStarted<Params>` and `RunSettled<Params, Mapped, Error>`.
+
+| `status`    | Additional field     | When                                                          |
+| ----------- | -------------------- | ------------------------------------------------------------- |
+| `done`      | `result`             | The effect succeeded or the cache supplied a fresh result     |
+| `recovered` | `result`             | `fallback` supplied a result after failure                    |
+| `fail`      | `error`              | The call failed, including errors in `mapParams` or `mapData` |
+| `skipped`   | `reason: 'disabled'` | The enabled check blocked the call                            |
+| `aborted`   | `reason`             | `cancelled`, `superseded` or `take-first-busy`                |
+
+```ts
+query.started.watch(({ runId, params }) => console.log('start', runId, params));
+query.settled.watch((outcome) => {
+  if (outcome.status === 'fail') console.error(outcome.runId, outcome.error);
+});
+```
+
+IDs are numeric and local to one operation in one Effector scope. `reset` keeps
+the counter. Each `start`, `startAsync`, `refresh` or `refetch` gets its own ID.
+Retries keep it. `prefetch` emits neither event.
+
+For example, two callers sharing one request through `cache.dedupe` receive two
+`settled` events with the same mapped result and their own original params.
+`finished.done` and `finished.finally` each fire once for that request.
+A successful fallback also counts as `done` for `finished.finally`.
+
+### Execution events
+
 ```ts
 query.finished.done; //    { params, result } — a run succeeded
 query.finished.fail; //    { params, error }  — a run failed

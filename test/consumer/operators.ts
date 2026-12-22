@@ -1,6 +1,8 @@
 // The consumer project resolves the package's exports without the root tsconfig's source paths.
-import { createEffect, createStore, type Store } from 'effector';
+import { createEffect, createStore, type Event, type Store } from 'effector';
 import {
+  type RunStarted,
+  type RunSettled,
   applyBarrier,
   cache,
   combineQueries,
@@ -169,3 +171,34 @@ expectAssignable<string>(useSuspenseQuery(name, '1'));
 useSuspenseQuery(name, 1);
 expectAssignable<string>(useVueQuery(name).data.value);
 expectAssignable<string>(useSolidQuery(name).data());
+
+expectAssignable<Event<RunStarted<string>>>(name.started);
+expectAssignable<Event<RunSettled<string, string, Failure>>>(name.settled);
+expectAssignable<Event<RunStarted<number>>>(save.started);
+expectAssignable<Event<RunSettled<number, User, Failure>>>(save.settled);
+
+name.settled.watch((outcome) => {
+  expectAssignable<number>(outcome.runId);
+  expectAssignable<string>(outcome.params);
+  switch (outcome.status) {
+    case 'done':
+    case 'recovered':
+      expectAssignable<string>(outcome.result);
+      // @ts-expect-error mapData returns a name, not the underlying user
+      outcome.result.id;
+      break;
+    case 'fail':
+      expectAssignable<Failure>(outcome.error);
+      break;
+    case 'skipped':
+      expectAssignable<'disabled'>(outcome.reason);
+      break;
+    case 'aborted':
+      expectAssignable<'cancelled' | 'superseded' | 'take-first-busy'>(outcome.reason);
+      // @ts-expect-error an aborted run has no result
+      outcome.result;
+      break;
+    default:
+      expectAssignable<never>(outcome);
+  }
+});
