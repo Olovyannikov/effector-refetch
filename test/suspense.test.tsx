@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, afterEach } from 'vitest';
 import { Component, Suspense, type ReactNode } from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { createEffect, fork } from 'effector';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { allSettled, createEffect, createEvent, createStore, fork, scopeBind, serialize } from 'effector';
 import { Provider } from 'effector-react';
 import { createQuery } from '../src';
+import { deferredEffect } from './support/harness';
 import { useSuspenseQuery } from '../src/react';
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -68,7 +69,7 @@ describe('useSuspenseQuery', () => {
 
     expect(screen.getByText('loading…')).toBeTruthy();
     await waitFor(() => expect(screen.getByText('user-7')).toBeTruthy());
-    // the run (and its settle, observed via the scoped createWatch) happened in the fork
+    // the run (and its settle, observed via the run caller) happened in the fork
     expect(scope.getState(query.$status)).toBe('done');
   });
 
@@ -92,6 +93,7 @@ describe('useSuspenseQuery', () => {
     // mount -> suspend -> unmount BEFORE the settle (the cached promise is orphaned)
     const first = render(ui);
     expect(screen.getByText('loading…')).toBeTruthy();
+    await waitFor(() => expect(resolvers).toHaveLength(1));
     first.unmount();
 
     // cycle 1 settles: the orphaned cached promise resolves
@@ -137,7 +139,6 @@ describe('useSuspenseQuery — cancel while suspended (audit regression)', () =>
   afterEach(() => cleanup());
 
   it('a cancelled data-less query does not hang in the fallback: the retry render restarts it', async () => {
-    const { allSettled } = await import('effector');
     let calls = 0;
     const resolvers: Array<(v: string) => void> = [];
     const fx = createEffect((_: void) => {
@@ -159,7 +160,7 @@ describe('useSuspenseQuery — cancel while suspended (audit regression)', () =>
       </Provider>,
     );
     expect(screen.getByText('loading')).toBeTruthy();
-    expect(calls).toBe(1);
+    await waitFor(() => expect(calls).toBe(1));
 
     // cancel the in-flight run: no data, status back to initial. Before the fix the
     // suspense promise never resolved and the component hung in the fallback forever.
@@ -175,5 +176,279 @@ describe('useSuspenseQuery — cancel while suspended (audit regression)', () =>
 
     resolvers[0]('stale'); // let the zombie run settle so the scope can idle
     await cancelled;
+  });
+});
+
+describe('useSuspenseQuery — parameter ownership', () => {
+  afterEach(() => cleanup());
+
+  function setup() {
+    const calls = deferredEffect<number, string>();
+    const query = createQuery({ name: 'users', effect: calls.fx });
+    function User({ id }: { id: number }) {
+      const name = useSuspenseQuery(query, id);
+      return <span data-testid={'user-' + id}>{name}</span>;
+    }
+    const row = (id: number) => (
+      <Suspense fallback={<span>waiting for {id}</span>}>
+        <User id={id} />
+      </Suspense>
+    );
+    return { calls, query, row };
+  }
+
+  it('keeps a loaded sibling on its own result while another key loads', async () => {
+    const { calls, query, row } = setup();
+    const loaded = query.startAsync(1);
+    calls.resolve(0, 'Ada');
+    await loaded;
+    render(
+      <>
+        {row(1)}
+        {row(2)}
+      </>,
+    );
+    await waitFor(() => expect(calls.started).toEqual([1, 2]));
+    expect(screen.getByTestId('user-1').textContent).toBe('Ada');
+    expect(screen.queryByTestId('user-2')).toBeNull();
+    await act(async () => calls.resolve(1, 'Bob'));
+    expect(screen.getByTestId('user-1').textContent).toBe('Ada');
+    expect(screen.getByTestId('user-2').textContent).toBe('Bob');
+    await waitFor(() => expect(calls.started).toEqual([1, 2]));
+  });
+
+  it('shares one load per key and accepts reverse-order sibling results', async () => {
+    const { calls, row } = setup();
+    render(
+      <>
+        {row(1)}
+        {row(2)}
+        {row(1)}
+      </>,
+    );
+    await waitFor(() => expect(calls.started).toEqual([1, 2]));
+    await act(async () => calls.resolve(1, 'Bob'));
+    expect(screen.getByText('Bob')).toBeTruthy();
+    await act(async () => calls.resolve(0, 'Ada'));
+    expect(screen.getAllByText('Ada')).toHaveLength(2);
+    expect(screen.getByText('Bob')).toBeTruthy();
+    await waitFor(() => expect(calls.started).toEqual([1, 2]));
+  });
+
+  it('switches params while suspended without showing the late result', async () => {
+    const { calls, row } = setup();
+    const ui = render(row(1));
+    await waitFor(() => expect(calls.started).toEqual([1]));
+    ui.rerender(row(2));
+    await waitFor(() => expect(calls.started).toEqual([1, 2]));
+    await act(async () => calls.resolve(1, 'Bob'));
+    await act(async () => calls.resolve(0, 'Ada'));
+    expect(screen.getByTestId('user-2').textContent).toBe('Bob');
+    expect(screen.queryByText('Ada')).toBeNull();
+    expect(calls.started).toHaveLength(2);
+  });
+
+  it('only reuses JSON hydration for the matching params and fork', async () => {
+    const { calls, query, row } = setup();
+    async function hydrated(value: string) {
+      const scope = fork({ handlers: [[query.__.effect, () => value]] });
+      await allSettled(query.start, { scope, params: 1 });
+      return fork({ values: JSON.parse(JSON.stringify(serialize(scope))) });
+    }
+    const a = await hydrated('a1');
+    const b = await hydrated('b1');
+    render(
+      <>
+        <Provider value={a}>
+          {row(1)}
+          {row(2)}
+        </Provider>
+        <Provider value={b}>
+          {row(1)}
+          {row(2)}
+        </Provider>
+      </>,
+    );
+    await waitFor(() => expect(calls.started).toEqual([2, 2]));
+    expect(screen.getByText('a1')).toBeTruthy();
+    expect(screen.getByText('b1')).toBeTruthy();
+    await act(async () => calls.resolve(1, 'b2'));
+    expect(screen.getByText('b2')).toBeTruthy();
+    expect(screen.getByText('waiting for 2')).toBeTruthy();
+    await act(async () => calls.resolve(0, 'a2'));
+    for (const name of ['a1', 'a2', 'b1', 'b2']) expect(screen.getByText(name)).toBeTruthy();
+    expect(calls.started).toHaveLength(2);
+  });
+
+  it('restarts only the cancelled key without waiting for an abandoned transport', async () => {
+    const { calls, query, row } = setup();
+    const scope = fork();
+    const ui = render(<Provider value={scope}>{row(1)}</Provider>);
+    await waitFor(() => expect(calls.started).toEqual([1]));
+    await act(async () => calls.resolve(0, 'Ada'));
+    ui.rerender(<Provider value={scope}>{row(2)}</Provider>);
+    await waitFor(() => expect(calls.started).toEqual([1, 2]));
+    await act(async () => scopeBind(query.cancel, { scope })());
+    await waitFor(() => expect(calls.started).toEqual([1, 2, 2]));
+    await act(async () => calls.resolve(2, 'Bob'));
+    await act(async () => calls.resolve(1, 'obsolete'));
+    expect(screen.getByTestId('user-2').textContent).toBe('Bob');
+  });
+
+  it('does not throw one sibling’s error into the other boundary', async () => {
+    const { calls, row } = setup();
+    render(
+      <>
+        <ErrorBoundary>{row(1)}</ErrorBoundary>
+        <ErrorBoundary>{row(2)}</ErrorBoundary>
+      </>,
+    );
+    await waitFor(() => expect(calls.started).toEqual([1, 2]));
+    await act(async () => calls.reject(0, new Error('first only')));
+    await act(async () => calls.resolve(1, 'Bob'));
+    expect(screen.getAllByText('boundary: first only')).toHaveLength(1);
+    expect(screen.getByText('Bob')).toBeTruthy();
+  });
+
+  it('keeps a preloaded result through a shared boundary retry before the first commit', async () => {
+    const { calls, query } = setup();
+    const loaded = query.startAsync(1);
+    calls.resolve(0, 'Ada');
+    await loaded;
+    function Both() {
+      const a = useSuspenseQuery(query, 1);
+      const b = useSuspenseQuery(query, 2);
+      return (
+        <span>
+          {a} and {b}
+        </span>
+      );
+    }
+    render(
+      <Suspense fallback="loading">
+        <Both />
+      </Suspense>,
+    );
+    await waitFor(() => expect(calls.started).toEqual([1, 2]));
+    await act(async () => calls.resolve(1, 'Bob'));
+    expect(calls.started).toEqual([1, 2]);
+    expect(screen.getByText('Ada and Bob')).toBeTruthy();
+  });
+
+  it('shares structurally equal keys and waits for the scoped enabled gate', async () => {
+    const calls = deferredEffect<{ id: number; page: number }, string>();
+    const enable = createEvent();
+    const query = createQuery({ enabled: createStore(false).on(enable, () => true), effect: calls.fx });
+    function View() {
+      const a = useSuspenseQuery(query, { id: 1, page: 2 });
+      const b = useSuspenseQuery(query, { page: 2, id: 1 });
+      return (
+        <span>
+          {a} and {b}
+        </span>
+      );
+    }
+    const scope = fork();
+    render(
+      <Provider value={scope}>
+        <Suspense fallback="loading">
+          <View />
+        </Suspense>
+      </Provider>,
+    );
+    expect(calls.started).toHaveLength(0);
+    await act(async () => scopeBind(enable, { scope })());
+    await waitFor(() => expect(calls.started).toEqual([{ id: 1, page: 2 }]));
+    await act(async () => calls.resolve(0, 'Ada'));
+    expect(screen.getByText('Ada and Ada')).toBeTruthy();
+    expect(calls.started).toHaveLength(1);
+  });
+
+  it('joins a matching manual start between render and the scheduled auto-start', async () => {
+    const { calls, query, row } = setup();
+    render(row(1));
+    query.start(1);
+    await act(async () => calls.resolve(0, 'Ada'));
+    expect(screen.getByText('Ada')).toBeTruthy();
+    expect(calls.started).toEqual([1]);
+  });
+
+  it('keeps separate public params when mapData uses them and effect params match', async () => {
+    const calls = deferredEffect<number, string>();
+    const query = createQuery({
+      effect: calls.fx,
+      mapParams: (key: string) => Number(key),
+      mapData: ({ params, result }) => params + ' ' + result,
+    });
+    function View({ id }: { id: string }) {
+      return <span>{useSuspenseQuery(query, id)}</span>;
+    }
+    render(
+      <>
+        <Suspense fallback="one">
+          <View id="1" />
+        </Suspense>
+        <Suspense fallback="two">
+          <View id="01" />
+        </Suspense>
+      </>,
+    );
+    await waitFor(() => expect(calls.started).toEqual([1, 1]));
+    await act(async () => calls.resolveAll('Ada'));
+    expect(screen.getByText('1 Ada')).toBeTruthy();
+    expect(screen.getByText('01 Ada')).toBeTruthy();
+  });
+
+  it('joins a manual load and forgets both keys on reset', async () => {
+    const { calls, query, row } = setup();
+    query.start(1);
+    render(
+      <>
+        {row(1)}
+        {row(2)}
+      </>,
+    );
+    await waitFor(() => expect(calls.started).toEqual([1, 2]));
+    await act(async () => {
+      calls.resolve(0, 'Ada');
+      calls.resolve(1, 'Bob');
+    });
+    expect(screen.getByText('Ada')).toBeTruthy();
+    expect(screen.getByText('Bob')).toBeTruthy();
+    await act(async () => query.reset());
+    await waitFor(() => expect(calls.started).toEqual([1, 2, 1, 2]));
+    await act(async () => {
+      calls.resolve(2, 'new Ada');
+      calls.resolve(3, 'new Bob');
+    });
+    expect(screen.getByText('new Ada')).toBeTruthy();
+    expect(screen.getByText('new Bob')).toBeTruthy();
+  });
+
+  it('uses the mapped params captured for a failure even after the source changes', async () => {
+    const calls = deferredEffect<number, string>();
+    const change = createEvent<number>();
+    const query = createQuery({
+      effect: calls.fx,
+      source: createStore(0).on(change, (_, n) => n),
+      mapParams: (id: number, offset) => id + offset,
+    });
+    const pending = query.startAsync(1);
+    calls.reject(0, new Error('old source'));
+    await expect(pending).rejects.toThrow('old source');
+    change(10);
+    function View() {
+      return <span>{useSuspenseQuery(query, 1)}</span>;
+    }
+    render(
+      <ErrorBoundary>
+        <Suspense fallback="loading">
+          <View />
+        </Suspense>
+      </ErrorBoundary>,
+    );
+    await waitFor(() => expect(calls.started).toEqual([1, 11]));
+    await act(async () => calls.resolve(1, 'new source'));
+    expect(screen.getByText('new source')).toBeTruthy();
   });
 });

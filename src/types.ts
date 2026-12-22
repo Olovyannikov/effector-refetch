@@ -345,6 +345,13 @@ export interface QueryInspect<Params, Mapped, Error> {
   retry: Event<{ params: Params; attempt: number; error: Error }>;
 }
 
+/** @internal Discards wake Suspense without surfacing a request error. */
+export type Caller = (outcome: 'done' | 'fail' | 'discarded', value: unknown) => void;
+/** @internal */
+export type Registration = { callers: Caller[]; lane?: symbol };
+/** @internal */
+export type ReadSnapshot<P> = { generation: object; owner?: { params: P; mapped: unknown } };
+
 interface RunEvents<P, R, E> {
   intermediateFail: Event<{ params: P; error: E }>;
   accepted: Event<{ runId: number; params: P }>;
@@ -497,6 +504,16 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
 
   /** Escape hatch — "based on real effects" — plus engine seams used by operators. */
   __: {
+    /** @internal Scoped inputs for parameter-specific Suspense reads. */
+    suspense: {
+      $snapshot: Store<ReadSnapshot<Params>>;
+      $settledParams: Store<Params | null>;
+      $activeRuns: Store<readonly { params: Params; mapped: unknown; callers: Caller[] }[]>;
+      $mapSrc: Store<unknown>;
+      mapOf: (params: Params, source: unknown) => unknown;
+      canHydrate: boolean;
+      registerCaller: EventCallable<Registration>;
+    };
     runs: RunEvents<Params, Mapped, Error>;
     effect: QueryEffect<EffectParams, Result, Error>;
     runFx: Effect<
