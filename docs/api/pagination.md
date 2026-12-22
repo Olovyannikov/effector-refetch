@@ -170,6 +170,9 @@ const { $data, $pending, $isSuccess, $isError, $statuses, $errors } = combineQue
 // $data: [User | null, Post[] | null]   $pending: any in flight   $isSuccess: all done
 ```
 
+Each tuple element keeps its own `$data` type. With `initialData: []` on `postsQuery`,
+the second element is `Post[]` and the first stays `User | null`.
+
 Start the queries as usual; `combineQueries` just reads their combined state.
 
 ::: tip

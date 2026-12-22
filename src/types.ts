@@ -120,7 +120,7 @@ export interface CreateQueryConfig<Params, Result, Error, Mapped = Result> {
   /** Primary input: a real effector Effect (plain or abort-aware). */
   effect: QueryEffect<Params, Result, Error>;
   /** Initial $data value before the first success. */
-  initialData?: Mapped;
+  initialData?: NoInfer<Mapped>;
   /** Placeholder shown while there's no real data (value or `(prev) => …`); flagged via `$isPlaceholderData`. */
   placeholderData?: Mapped | ((previousData: Mapped | null) => Mapped | null);
   /** Gate: while false, start/refresh are skipped. */
@@ -354,12 +354,12 @@ interface RunEvents<P, R, E> {
 }
 
 /** Internal engine seams that standalone operators (retry/cache/concurrency) configure. */
-export interface QueryEngine<Params, Error> {
+export interface QueryEngine<Params, Error, EffectParams = Params> {
   setStrategy: (strategy: ConcurrencyStrategy) => void;
   /** Lane key for concurrency: runs with the same key compete, others are independent. */
   setLaneKey: (fn: ((params: Params) => string) | null) => void;
   setRetry: (cfg: ResolvedRetry<Error> | null) => void;
-  setCache: (cfg: ResolvedCache<Params> | null) => void;
+  setCache: (cfg: ResolvedCache<EffectParams> | null) => void;
   /** Validation check: return error messages (invalid) or null (ok). */
   setValidate: (fn: ((result: unknown, params: Params) => string[] | null) | null) => void;
   setTimeout: (ms: number) => void;
@@ -437,10 +437,11 @@ export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = {
 
 /**
  * `Data` is the `$data` value type: `Mapped | null` by default, narrowed to `Mapped`
- * by the `createQuery({ initialData })` overloads — with initial data the store can
- * never hold `null` (farfetched-compatible typing).
+ * by `createQuery({ initialData })` to `Mapped`, which can itself include `null`.
+ * With `mapParams`, the effect and cache key receive `EffectParams` while the
+ * public triggers, lane key and lifecycle events keep `Params`.
  */
-export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | null> {
+export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | null, EffectParams = Params> {
   // triggers
   start: EventCallable<Params>;
   /**
@@ -497,7 +498,7 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
   /** Escape hatch — "based on real effects" — plus engine seams used by operators. */
   __: {
     runs: RunEvents<Params, Mapped, Error>;
-    effect: QueryEffect<Params, Result, Error>;
+    effect: QueryEffect<EffectParams, Result, Error>;
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
       any,
@@ -508,7 +509,7 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
     setData: EventCallable<Mapped | null>;
     /** Imperative `prev -> next` update of `$data` — applied in the reducer (scope-correct, no getState). */
     updateData: EventCallable<(prev: Mapped | null) => Mapped | null>;
-  } & QueryEngine<Params, Error>;
+  } & QueryEngine<Params, Error, EffectParams>;
 
   /**
    * effector `useUnit` protocol: `useUnit(query)` returns
@@ -606,7 +607,10 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
       any,
       Error
     >;
-  };
+  } & Pick<
+    QueryEngine<Params, Error>,
+    'setStrategy' | 'setLaneKey' | 'setRetry' | 'setTimeout' | 'setDebounce' | 'setBarrier'
+  >;
 
   '@@unitShape': () => MutationUnitShape<Params, Mapped, Error>;
 
@@ -624,9 +628,17 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
 // ---- type-level helpers ----
 
 export type ParamsOf<Q> =
-  Q extends Query<infer P, any, any, any> ? P : Q extends Mutation<infer P, any, any, any> ? P : never;
+  Q extends Query<infer P, any, any, any, any, any>
+    ? P
+    : Q extends Mutation<infer P, any, any, any>
+      ? P
+      : never;
 export type ResultOf<Q> =
-  Q extends Query<any, any, any, infer M> ? M : Q extends Mutation<any, any, any, infer M> ? M : never;
+  Q extends Query<any, any, any, infer M, any, any>
+    ? M
+    : Q extends Mutation<any, any, any, infer M>
+      ? M
+      : never;
 export type ErrorOf<Q> =
   Q extends Query<any, any, infer E, any> ? E : Q extends Mutation<any, any, infer E, any> ? E : never;
 

@@ -1,7 +1,8 @@
 # Operators
 
-Every inline `createQuery` option is sugar over a **standalone operator** — `import` them and apply
-to any query/mutation (even one built elsewhere). They're composable and tree-shakeable.
+Use `concurrency`, `retry`, `timeout`, `debounce` and `applyBarrier` on queries and mutations.
+Use `cache`, `fallback` and `keepFresh` on queries only.
+Each operator returns the original object, so `applyBarrier(saveMutation, auth)` still exposes `.mutate(payload)`.
 
 ```ts
 import {
@@ -13,6 +14,8 @@ import {
   fallback,
   keepFresh,
   applyBarrier,
+  createQuery,
+  setQueryData,
 } from 'effector-refetch';
 ```
 
@@ -138,6 +141,28 @@ server truth), and aborts/skips are exempt. Pass `null` to detach.
 fallback(productsQuery, []); // empty list instead of an error screen
 fallback(profileQuery, ({ error, params }) => cachedProfileOr(params, error));
 ```
+
+TypeScript infers the callback arguments from the query. With `mapParams`, the lane key and
+`fallback` receive the public params. The cache key receives the effect params.
+The fallback value goes through `mapData`. If you previously supplied the mapped data,
+return the original effect response shape instead.
+
+```ts
+// loadUserFx: Effect<number, { name: string }, Error>
+const profile = createQuery({
+  effect: loadUserFx,
+  mapParams: (key: string) => Number(key),
+  mapData: ({ result }) => result.name,
+  initialData: 'Guest',
+});
+cache(profile, { key: (id) => id.toFixed() });
+fallback(profile, ({ params }) => ({ name: params.toUpperCase() }));
+setQueryData(profile, (name) => name.trim());
+```
+
+Here `setQueryData` accepts a string or an updater returning a string. To restore the initial
+value, call `profile.reset()`. For explicit annotations, the sixth type parameter of `Query`
+describes the effect params. In this example you can use `typeof profile`.
 
 ## `keepFresh`
 

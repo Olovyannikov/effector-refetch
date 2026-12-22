@@ -1,6 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import { allSettled, createEffect, createEvent, fork } from 'effector';
-import { cache, concurrency, createQuery, retry } from '../src';
+import {
+  applyBarrier,
+  cache,
+  concurrency,
+  createBarrier,
+  createMutation,
+  createQuery,
+  fallback,
+  retry,
+} from '../src';
 
 /** A query with no inline options — operators are applied standalone afterwards. */
 function bareQuery<P, R>(handler: (p: P) => Promise<R>) {
@@ -8,6 +17,53 @@ function bareQuery<P, R>(handler: (p: P) => Promise<R>) {
 }
 
 describe('standalone operators (post-hoc, composable)', () => {
+  it('gates a mutation in the fork where the barrier is locked', async () => {
+    const barrier = createBarrier();
+    const calls: number[] = [];
+    const save = createMutation({ handler: (id: number) => calls.push(id) });
+    expect(applyBarrier(save, barrier)).toBe(save);
+    const locked = fork();
+    await allSettled(barrier.lock, { scope: locked });
+    const waiting = allSettled(save.mutate, { scope: locked, params: 1 });
+    await allSettled(save.mutate, { scope: fork(), params: 2 });
+    expect(calls).toEqual([2]);
+    await allSettled(barrier.unlock, { scope: locked });
+    await waiting;
+    expect(calls).toEqual([2, 1]);
+  });
+
+  it('uses mapped params for cache keys and public params for lanes and recovery', async () => {
+    const loadFx = createEffect(async (_id: number): Promise<{ name: string }> => {
+      throw new Error();
+    });
+    const query = createQuery({
+      effect: loadFx,
+      mapParams: (key: string) => Number(key),
+      mapData: ({ result }) => result.name.toUpperCase(),
+      initialData: 'guest',
+    });
+    const keys: number[] = [];
+    const lanes: string[] = [];
+    cache(query, {
+      key: (id) => {
+        keys.push(id);
+        return String(id);
+      },
+    });
+    concurrency(query, {
+      key: (key) => {
+        lanes.push(key);
+        return key;
+      },
+    });
+    fallback(query, ({ params }) => ({ name: 'user-' + params }));
+    const scope = fork();
+    await allSettled(query.start, { scope, params: '01' });
+    expect(keys).toContain(1);
+    expect(lanes).toContain('01');
+    expect(scope.getState(query.$data)).toBe('USER-01');
+  });
+
   it('concurrency(query, { strategy }) applied after creation', async () => {
     const resolvers: Array<(v: string) => void> = [];
     const fx = createEffect((_p: number) => new Promise<string>((res) => resolvers.push(res)));

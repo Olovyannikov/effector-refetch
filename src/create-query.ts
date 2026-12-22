@@ -20,6 +20,30 @@ type QueryDefinition<P, R, E, M> =
   | CreateQueryHandlerConfig<P, R, E, M>
   | CreateQueryMappedConfig<P, unknown, QuerySource | undefined, R, E, M>;
 
+interface MappedWithInitialAndMapData<
+  P,
+  EP,
+  S extends QuerySource | undefined,
+  R,
+  E,
+  M,
+> extends CreateQueryMappedConfig<P, EP, S, R, E, M> {
+  initialData: M;
+  mapData: (ctx: { result: R; params: P }) => M;
+}
+
+interface MappedWithInitial<P, EP, S extends QuerySource | undefined, R, E> extends CreateQueryMappedConfig<
+  P,
+  EP,
+  S,
+  R,
+  E,
+  R
+> {
+  initialData: R;
+  mapData?: undefined;
+}
+
 /**
  * Build a query on top of a real effect, then apply the inline `concurrency` /
  * `retry` / `cache` options. Constants go through the standalone operators
@@ -31,12 +55,41 @@ type QueryDefinition<P, R, E, M> =
  * `attach({ source, mapParams })` idiom that also works for abortable
  * (`createRequestFx`) effects. The cache key is computed from the mapped params.
  */
-// `initialData` overloads come first: with initial data `$data` can never be null,
-// so the query is typed `Query<..., Mapped, Mapped>` (farfetched-compatible).
+// Match mapParams first so mapData sees the public params even when source
+// needs contextual typing. With initialData the store keeps Mapped exactly.
 // Dedicated interfaces (not `& { initialData }` intersections) keep the
 // context-sensitive `mapData` inference intact, and the mapData/no-mapData split
 // gives `Mapped` the right inference candidates: a bare `initialData: null` types
 // against `Result` instead of collapsing the store type to `null`.
+export function createQuery<
+  Params,
+  EffectParams,
+  Result,
+  Error = unknown,
+  Mapped = Result,
+  Src extends QuerySource | undefined = undefined,
+>(
+  config: MappedWithInitialAndMapData<Params, EffectParams, Src, Result, Error, Mapped>,
+): Query<Params, Result, Error, Mapped, Mapped, EffectParams>;
+export function createQuery<
+  Params,
+  EffectParams,
+  Result,
+  Error = unknown,
+  Src extends QuerySource | undefined = undefined,
+>(
+  config: MappedWithInitial<Params, EffectParams, Src, Result, Error>,
+): Query<Params, Result, Error, Result, Result, EffectParams>;
+export function createQuery<
+  Params,
+  EffectParams,
+  Result,
+  Error = unknown,
+  Mapped = Result,
+  Src extends QuerySource | undefined = undefined,
+>(
+  config: CreateQueryMappedConfig<Params, EffectParams, Src, Result, Error, Mapped>,
+): Query<Params, Result, Error, Mapped, Mapped | null, EffectParams>;
 export function createQuery<Params, Result, Error = unknown, Mapped = Result>(
   config: CreateQueryConfigWithInitialMapped<Params, Result, Error, Mapped>,
 ): Query<Params, Result, Error, Mapped, Mapped>;
@@ -49,16 +102,6 @@ export function createQuery<Params, Result, Error = unknown, Mapped = Result>(
 export function createQuery<Params, Result, Error = unknown>(
   config: CreateQueryHandlerConfigWithInitial<Params, Result, Error>,
 ): Query<Params, Result, Error, Result, Result>;
-export function createQuery<
-  Params,
-  EffectParams,
-  Result,
-  Error = unknown,
-  Mapped = Result,
-  Src extends QuerySource | undefined = undefined,
->(
-  config: CreateQueryMappedConfig<Params, EffectParams, Src, Result, Error, Mapped>,
-): Query<Params, Result, Error, Mapped>;
 export function createQuery<Params, Result, Error = unknown, Mapped = Result>(
   config: CreateQueryConfig<Params, Result, Error, Mapped>,
 ): Query<Params, Result, Error, Mapped>;
