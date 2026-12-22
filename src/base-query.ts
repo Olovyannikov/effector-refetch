@@ -1073,15 +1073,20 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     });
 
   // ---- introspection (devtools / logger) ----
-  const inspect = setupIntrospection<Params, Error>({
-    requested,
-    runFx,
-    cacheHit,
-    lookupDone: lookupFx.doneData,
-    lookupFail: lookupFx.fail,
-    scheduleRetry,
-    evName,
-  });
+  const inspect = {
+    ...setupIntrospection<Params, Error>({
+      requested,
+      runFx,
+      cacheHit,
+      lookupDone: lookupFx.doneData,
+      lookupFail: lookupFx.fail,
+      scheduleRetry,
+      evName,
+    }),
+    done: finishedDone,
+    fail: finishedFail,
+    aborted,
+  };
 
   // ---- imperative start (startAsync) ----
   // eslint-disable-next-line effector/enforce-effect-naming-convention -- public API name
@@ -1175,6 +1180,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     $dataParams,
     $errorParams,
 
+    effect: effectFx,
+    inspect,
     started,
     settled,
     finished: {
@@ -1203,7 +1210,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       purgeFx: purgeRequested,
       setData,
       updateData,
-      inspect: { ...inspect, done: finishedDone, fail: finishedFail, aborted },
+      inspect,
       // INVARIANT: these setters mutate per-instance closure config (strategyConst /
       // retryRef / cacheRef / validateRef / timeoutConst / barrierRef) read inside pure
       // sample filter/fn stages. They are fork-safe ONLY because config is global and set

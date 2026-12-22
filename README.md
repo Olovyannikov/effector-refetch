@@ -79,7 +79,8 @@ characterQuery.start(1); // origin loads automatically when the character resolv
 | `finished.{done,fail,finally}` | `Event<…>`                                    | lifecycle (+ farfetched-compatible `success` / `failure` / `skip` aliases) |
 | `aborted`                      | `Event<{ params, reason }>`                   | result discarded (concurrency / cancel / skip)                             |
 | `@@trigger`                    | protocol                                      | usable as a `@@trigger` (e.g. farfetched `keepFresh`)                      |
-| `__.effect` / `__.runFx`       | `Effect`                                      | escape hatch to the real effects                                           |
+| `effect`                       | `Effect<EffectParams, Result, Error>`         | original effect, with its raw input and output types                       |
+| `inspect`                      | `QueryInspect<Params, Mapped, Error>`         | execution events for logging and DevTools                                  |
 
 ### Options
 
@@ -459,9 +460,13 @@ There's also a **visual, TanStack-style devtools panel** for each framework —
 
 ### Introspection / logging
 
-Every query exposes a lifecycle event stream at `query.__.inspect`
-(`start / run / done / fail / aborted / cacheHit / cacheMiss / retry`).
-`attachQueryLogger` turns it into structured, timed log entries:
+Queries and mutations expose their original `effect` and a public `inspect` stream.
+Use `fork({ handlers: [[todos.effect, mockHandler]] })` to replace the handler in a test.
+Calling the effect directly bypasses the operation's barrier, cache, retries and state.
+Use `start` or `mutate` for normal calls.
+
+`attachQueryLogger` subscribes to `inspect` and produces timed entries for starts,
+attempts, retries, outcomes and cache events.
 
 ```ts
 import { attachQueryLogger } from 'effector-refetch';

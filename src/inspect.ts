@@ -1,6 +1,6 @@
 import { createWatch, type Scope, type Unit } from 'effector';
 import { stableStringify } from './utils';
-import type { Query } from './types';
+import type { QueryInspect } from './types';
 
 export type QueryLogType =
   | 'start'
@@ -39,7 +39,7 @@ export interface QueryLoggerOptions {
 }
 
 /**
- * Subscribe to a query's lifecycle and emit structured log entries
+ * Subscribe to a query or mutation lifecycle and emit structured log entries
  * (start → run → done/fail/abort, plus cache hit/miss and retries) with
  * per-run duration. Returns an unsubscribe function.
  *
@@ -50,7 +50,7 @@ export interface QueryLoggerOptions {
  *   const stop = attachQueryLogger(todosQuery, { name: 'todos' });
  */
 export function attachQueryLogger(
-  query: Query<any, any, any, any>,
+  { inspect }: { readonly inspect: QueryInspect<unknown, unknown, unknown> },
   options: QueryLoggerOptions = {},
 ): () => void {
   const {
@@ -59,7 +59,6 @@ export function attachQueryLogger(
     now = () => Date.now(),
     scope,
   } = options;
-  const { inspect } = query.__;
 
   const runAt = new Map<string, number>();
   const emit = (entry: QueryLogEntry) => handler(entry);

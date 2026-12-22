@@ -37,10 +37,10 @@ attachQueryLogger(todos, {
 });
 ```
 
-`type` is one of `start | run | done | fail | aborted | cache-hit | cache-miss | retry`.
+`type` is one of `start | run | done | fail | aborted | cache-hit | cache-miss | cache-error | retry`.
 Forward these into Sentry breadcrumbs, a custom timeline, or `console`.
 
 ## Low-level stream
 
 If you need the raw effector events (e.g. to wire your own `sample`), use
-`query.__.inspect` — see [Introspection](/api/introspection).
+`query.inspect` — see [Introspection](/api/introspection).

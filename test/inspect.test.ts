@@ -1,6 +1,94 @@
 import { describe, it, expect } from 'vitest';
-import { allSettled, createEffect, fork } from 'effector';
-import { attachQueryLogger, createQuery, inMemoryCache, type CacheAdapter, type QueryLogEntry } from '../src';
+import { allSettled, createEffect, createWatch, fork, is } from 'effector';
+import {
+  attachQueryLogger,
+  createJsonQuery,
+  createJsonMutation,
+  createMutation,
+  createQuery,
+  inMemoryCache,
+  type CacheAdapter,
+  type QueryLogEntry,
+} from '../src';
+
+describe('public effect and inspection stream', () => {
+  it('keeps effect and event identity for queries and mutations', () => {
+    const fx = createEffect(async (id: number) => id);
+    for (const op of [createQuery({ effect: fx }), createMutation({ effect: fx })]) {
+      expect(op.effect).toBe(fx);
+      expect(op.effect).toBe(op.__.effect);
+      expect(op.inspect).toBe(op.__.inspect);
+      expect(op.inspect.done).toBe(op.finished.done);
+      expect(op.inspect.fail).toBe(op.finished.fail);
+      expect(op.inspect.aborted).toBe(op.aborted);
+    }
+  });
+
+  it('overrides the raw effect per fork while inspection observes public params and mapped data', async () => {
+    const fx = createEffect(async (id: number) => ({ id, name: 'original' }));
+    const q = createQuery({
+      effect: fx,
+      mapParams: (key: string) => Number(key),
+      mapData: ({ result }) => result.name,
+    });
+    const scope = fork({ handlers: [[q.effect, (id: number) => ({ id, name: 'user-' + id })]] });
+    const other = fork();
+    const seen: unknown[] = [];
+    createWatch({ unit: q.inspect.run, scope, fn: (event) => seen.push(event) });
+    createWatch({ unit: q.inspect.done, scope, fn: (event) => seen.push(event) });
+    await allSettled(q.start, { scope, params: '007' });
+    await allSettled(q.start, { scope: other, params: '008' });
+    expect(scope.getState(q.$data)).toBe('user-7');
+    expect(other.getState(q.$data)).toBe('original');
+    expect(seen).toEqual([
+      { params: '007', attempt: 0 },
+      { params: '007', result: 'user-7' },
+    ]);
+  });
+
+  it('exposes generated effects for handler and JSON operations without starting the operation', async () => {
+    const request = { url: '/users' };
+    for (const op of [
+      createQuery({ handler: async (id: number) => id }),
+      createMutation({ handler: async (id: number) => id }),
+      createJsonQuery<number, number>({ request }),
+      createJsonMutation<number, number>({ request }),
+    ]) {
+      expect(is.effect(op.effect)).toBe(true);
+      expect(op.effect).toBe(op.__.effect);
+      expect(op.inspect).toBe(op.__.inspect);
+      const scope = fork({ handlers: [[op.effect, () => 10]] });
+      const entries: QueryLogEntry[] = [];
+      const stop = attachQueryLogger(op, { scope, handler: (entry) => entries.push(entry) });
+      expect(await allSettled(op.effect, { scope, params: 1 })).toEqual({ status: 'done', value: 10 });
+      expect(scope.getState(op.$status)).toBe('initial');
+      expect(entries).toEqual([]);
+      await allSettled(op.start, { scope, params: 1 });
+      expect(scope.getState(op.$data)).toBe(10);
+      expect(entries.map((entry) => entry.type)).toEqual(['start', 'run', 'done']);
+      stop();
+    }
+  });
+
+  it('logs a mutation through only its public inspection stream and detaches cleanly', async () => {
+    const save = createMutation({ handler: async (id: number) => id });
+    const scope = fork();
+    const entries: QueryLogEntry[] = [];
+    const stop = attachQueryLogger(
+      { inspect: save.inspect },
+      { scope, handler: (entry) => entries.push(entry) },
+    );
+    await allSettled(save.mutate, { scope, params: 1 });
+    await allSettled(save.mutate, { scope: fork(), params: 2 });
+    stop();
+    await allSettled(save.mutate, { scope, params: 3 });
+    expect(entries.map(({ type, params }) => [type, params])).toEqual([
+      ['start', 1],
+      ['run', 1],
+      ['done', 1],
+    ]);
+  });
+});
 
 describe('attachQueryLogger', () => {
   it('logs start -> run -> done with duration', async () => {

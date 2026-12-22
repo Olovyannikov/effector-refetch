@@ -66,7 +66,7 @@ limit(query, 5000);
 
 Заметные отличия:
 
-- Query оборачивает **реальный эффект** (`query.__.effect`), видимый в devtools.
+- Query оборачивает **реальный эффект** (`query.effect`), видимый в devtools.
 - Отмена реальная для эффектов из `createRequestFx` (AbortSignal), а не только discard.
 - Sourced-конфиг доступен inline (`Store` для `concurrency` / `retry.times` / `cache.staleAfter` / `enabled` / `timeout`), а `createJsonQuery`/`createJsonMutation` делают sourced `url` / `query` / `body` / `headers`.
 - `useUnit(query)` работает напрямую в React и Vue через `@@unitShape`.
@@ -81,3 +81,5 @@ sourced поля декларативного HTTP + выборочный кон
 changelog. Из заметного:
 
 - Адаптеры web-storage теперь принимают **объект опций**: `localStorageCache({ version, maxAge })` (раньше — строку-префикс).
+- В запросах и мутациях замените `__.effect` на `effect`, а `__.inspect` на `inspect`.
+  Старые пути помечены как устаревшие и пока ссылаются на те же объекты.

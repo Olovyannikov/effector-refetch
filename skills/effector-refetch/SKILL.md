@@ -29,7 +29,7 @@ pnpm add effector-solid solid-js     # effector-refetch/solid
 ## Mental model (read first)
 
 - **Effect-first.** You bring an `Effect` (often built with `createRequestFx` or `attach`); the
-  query wraps it. `query.__.effect` is your original effect. `createRequestFx` effects are
+  query wraps it. `query.effect` is your original effect. `createRequestFx` effects are
   regular `Effect<Params, Result>` units — callable directly and composable with a plain
   `attach` (the AbortSignal rides a synchronous side channel, so cancellation survives).
 - **Queries never auto-start.** Call `query.start(params)` / `refresh` / `refetch` yourself
@@ -76,7 +76,8 @@ discriminated union (`status === 'done'` narrows `data` non-null, `'fail'` narro
 The reason also rides on the run's AbortSignal: `signal.reason` is an AbortError whose
 message is the reason ('timeout' for the deadline race).
 
-**Escape hatch:** `query.__` exposes `effect`, `runFx`, `setData`, `purgeFx`, `inspect.*`.
+Use `query.effect` or `mutation.effect` for fork overrides and `inspect` for execution events.
+Direct effect calls bypass operation policies and state. Use `start` or `mutate` to run the operation.
 
 ## Mutations + invalidation
 

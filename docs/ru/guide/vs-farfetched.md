@@ -29,7 +29,7 @@
 ## Чем effector-refetch отличается (и часто удобнее)
 
 - **Effect-first.** Единица работы — ваш реальный `Effect` (в т.ч. `attach`-фабрики): виден в
-  devtools, композируется, тестируется отдельно. `query.__.effect` — ровно то, что вы передали.
+  devtools, композируется, тестируется отдельно. `query.effect` — ровно то, что вы передали.
 - **Дружелюбный конфиг.** `retry` / `cache` / `concurrency` / `timeout` — inline-опции `createQuery`
   **и** standalone-операторы (`retry()`, `cache()`, `concurrency()`, `timeout()`, `keepFresh()`,
   `applyBarrier()`) — сахар над тем же движком.

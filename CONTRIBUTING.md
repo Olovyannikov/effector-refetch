@@ -55,8 +55,8 @@ against source with no build step: `npx tsx examples/graphql.ts`.
 
 These keep the library small, predictable, and effector-idiomatic:
 
-- **Effect-first.** The unit of work is the user's real `Effect`. `query.__.effect` must always be
-  exactly what they passed — the query is a thin reactive shell, not a black box.
+- **Effect-first.** `query.effect` and `mutation.effect` must preserve the identity of the
+  supplied Effector unit. Keep the compatibility aliases pointing to the same objects.
 - **Inline option == operator sugar.** Anything offered as a `createQuery({ … })` option is thin
   sugar over a public, composable operator — power users are never boxed in.
 - **No silent behavior.** Dropped/aborted runs surface via `aborted`; truncation and limits are

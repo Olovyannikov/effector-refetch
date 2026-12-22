@@ -8,7 +8,7 @@ Query оборачивает ваш **реальный effector `Effect`**. Эт
 
 ```ts
 const query = createQuery({ effect: myFx });
-query.__.effect === myFx; // тот самый эффект
+query.effect === myFx; // тот самый эффект
 ```
 
 ## Жизненный цикл и статус

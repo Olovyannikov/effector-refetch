@@ -8,7 +8,7 @@ executor — your effect is a first-class unit: visible in devtools, composable 
 
 ```ts
 const query = createQuery({ effect: myFx });
-query.__.effect === myFx; // the real effect
+query.effect === myFx; // the real effect
 ```
 
 ## Lifecycle & status

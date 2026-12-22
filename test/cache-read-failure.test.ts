@@ -60,7 +60,7 @@ describe('a failing cache read', () => {
     const scope = fork();
     const errors: string[] = [];
     createWatch({
-      unit: query.__.inspect.cacheError,
+      unit: query.inspect.cacheError,
       scope,
       fn: ({ error }) => errors.push(error.message),
     });
