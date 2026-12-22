@@ -90,3 +90,7 @@ in the changelog. Notable so far:
 - Web-storage cache adapters take an **options object** now: `localStorageCache({ version, maxAge })` (previously a prefix string).
 - On queries and mutations, replace `__.effect` with `effect` and `__.inspect` with `inspect`.
   The deprecated aliases still reference the same objects.
+- For regular queries, replace `query.__.setData` and `query.__.updateData` with
+  [`query.setData` and `query.updateData`](/api/queries#scoped-writes).
+  When `initialData` rules out `null`, use `typeof query` or the exact data type as
+  the fifth `Query` parameter. A nullable annotation would allow unsafe writes.

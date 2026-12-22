@@ -44,7 +44,7 @@ to observe attempts and cache reads.
 - **`fallback`** — recover a final failure (after retries) into data: a value or `({ error, params }) => value`; `$status` becomes `done`, `finished.done` fires, the cache is not written; aborts/skips exempt.
 - **`structuralSharing`** — preserve referential identity of unchanged parts of the result (fewer re-renders).
 - **`placeholderData`** — a value or `(prev) => …` shown while there's no real data; `$isPlaceholderData` is `true` until the first real result. Unlike `initialData`, it's not treated as cached.
-- **`initialData`** sets the starting `$data` value. The store keeps the result type after `mapData`, even with `mapParams`. If the result itself includes `null`, it stays nullable. `getQueryData`, `setQueryData`, `update` and `optimisticUpdate` use the store's data type.
+- **`initialData`** sets the starting `$data` value. The store keeps the result type after `mapData`, even with `mapParams`. If the result itself includes `null`, it stays nullable. `setData`, `updateData`, `getQueryData`, `setQueryData`, `update` and `optimisticUpdate` use the store's data type.
 - **`mapData` / `mapError`** — normalize result / error before the stores.
 - **`source` / `mapParams`** — map public params (+ `source` store values, read fork-correctly) into the effect's params before every run (see [Params mapping](#params-mapping-source-mapparams)).
 - **`tags`** — invalidation tags: a matching [`invalidateTag(...)`](/api/mutations#invalidatetag) purges the query's cache namespace and refetches it with its last params.
@@ -137,6 +137,39 @@ have no request input, so `dataParams` stays `null` until the first accepted res
 including a cache hit or fallback. With no visible error, `errorParams` is `null`.
 It also tracks intermediate errors surfaced by `suppressIntermediateErrors: false`.
 For a query without arguments all three fields are `null`.
+
+## Editing data in a scope {#scoped-writes}
+
+`query.setData` replaces the confirmed value. `query.updateData` takes a pure
+function of the previous value. Both events use the type of `$data` after
+`mapData`. If `initialData` rules out `null`, neither event accepts a null value.
+
+```ts
+import { allSettled, fork, scopeBind } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const counter = createQuery({ handler: async () => 0, initialData: 0 });
+const scope = fork();
+await allSettled(counter.setData, { scope, params: 10 });
+const edit = scopeBind(counter.updateData, { scope });
+edit((prev) => prev + 1);
+
+scope.getState(counter.$data); // 11
+counter.$data.getState(); // 0
+```
+
+The updater reads the confirmed value in this scope before optimistic edits.
+Pending edits are applied again on top of the new value. If a mutation rolls
+back, your local edit survives.
+
+Writes preserve `$dataParams` and `$status`. They do not start a request or
+replace the response in the cache. A later `start` can serve that cached response.
+Use `refresh` to fetch fresh data or `reset` to restore the initial data and status.
+
+Use either event as a `sample` target. In components, use
+[`useUnit(query)` or `useQuery(query)`](/api/bindings). For function-valued data,
+pass the function directly to `setData`. The `setQueryData` helper treats a function
+as an updater.
 
 ## Imperative start: `startAsync`
 

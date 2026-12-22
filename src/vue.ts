@@ -29,6 +29,8 @@ export interface UseQueryVueResult<Params, Mapped, Error, Data = Mapped | null> 
   refresh: (params: Params) => void;
   reset: () => void;
   cancel: () => void;
+  setData: (value: Data) => void;
+  updateData: (updater: (prev: Data) => Data) => void;
 }
 
 /**
@@ -58,6 +60,8 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     refresh: (params: Params) => void;
     reset: () => void;
     cancel: () => void;
+    setData: (value: Data) => void;
+    updateData: (updater: (prev: Data) => Data) => void;
   };
 
   // refetch-stale-on-mount (with the last params), opt-in
@@ -91,5 +95,7 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     refresh: u.refresh,
     reset: u.reset,
     cancel: u.cancel,
+    setData: u.setData,
+    updateData: u.updateData,
   };
 }

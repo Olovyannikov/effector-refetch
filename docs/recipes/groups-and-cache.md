@@ -52,28 +52,25 @@ not registered by the factory and are unaffected.
 Its natural pair is a framework abort in an SSR loader — see
 [Cancelling requests](/recipes/cancellation#bridging-an-outside-abortsignal-ssr-loaders).
 
-## Read & write cache imperatively
+## Reading and writing query data
 
-```ts
-import { getQueryData, setQueryData } from 'effector-refetch';
-
-const todos = getQueryData(todosQuery); // current $data
-setQueryData(todosQuery, (prev) => [...(prev ?? []), newTodo]); // value or (prev) => next
-```
-
-These read/write the no-scope store — for a single client app. The `(prev) => next`
-updater is applied inside the store reducer (`__.updateData`), so it reads `prev`
-without `getState`. In scoped code read `scope.getState(query.$data)` and write into a
-scope with:
+Outside a scope, `getQueryData` and `setQueryData` access the query's global
+state. Use the public query events to write to a specific fork.
 
 ```ts
 import { allSettled } from 'effector';
 
-allSettled(todosQuery.__.updateData, { scope, params: (prev) => [...(prev ?? []), newTodo] });
+await allSettled(todosQuery.setData, { scope, params: [firstTodo] });
+await allSettled(todosQuery.updateData, {
+  scope,
+  params: (prev) => [...(prev ?? []), newTodo],
+});
+const todos = scope.getState(todosQuery.$data);
 ```
 
-For mutation-driven edits prefer the [`update`](/api/mutations#update) /
-[`optimisticUpdate`](/recipes/optimistic) operators (they're scope-correct).
+These [local edits](/api/queries#scoped-writes) leave cached responses untouched.
+For mutation-driven edits use [`update`](/api/mutations#update) or
+[`optimisticUpdate`](/recipes/optimistic).
 
 ## gcTime?
 

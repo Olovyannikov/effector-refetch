@@ -43,6 +43,36 @@ describe('useQuery (React binding)', () => {
     expect(calls).toBe(2);
   });
 
+  it('binds query writes from useQuery and useUnit to the provider', async () => {
+    const query = createQuery({ handler: async () => 0, initialData: 0 });
+    const scope = fork();
+    function View() {
+      const { setData, updateData, data } = useQuery(query);
+      const units = useUnit(query);
+      return (
+        <button
+          onClick={() => {
+            setData(1);
+            updateData((prev) => prev + 1);
+            units.updateData((prev) => prev * 2);
+          }}
+        >
+          {data}
+        </button>
+      );
+    }
+    render(
+      <Provider value={scope}>
+        <View />
+      </Provider>,
+    );
+    const button = screen.getByRole('button');
+    await act(async () => button.click());
+    expect(button.textContent).toBe('4');
+    expect(scope.getState(query.$data)).toBe(4);
+    expect(query.$data.getState()).toBe(0);
+  });
+
   it('reflects query state and binds triggers to the scope', async () => {
     const fx = createEffect(async (id: number) => `user-${id}`);
     const query = createQuery({ effect: fx });

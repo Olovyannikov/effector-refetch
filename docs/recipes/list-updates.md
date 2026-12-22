@@ -58,4 +58,4 @@ update({
 ```
 
 The same shape works with `optimisticUpdate` (its `update`/`commit` callbacks also receive the
-page array). Patches go through the query's `__.setData` seam, so they're scope-correct.
+page array). Both operators apply patches in the scope that triggered the edit.

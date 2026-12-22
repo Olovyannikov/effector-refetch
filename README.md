@@ -58,6 +58,8 @@ characterQuery.start(1); // origin loads automatically when the character resolv
 | `start`                        | `EventCallable<Params>`                       | run (honoring cache / concurrency / enabled)                               |
 | `refresh` / `refetch`          | `EventCallable<Params>`                       | run, bypassing cache freshness (`refetch` alias)                           |
 | `prefetch`                     | `EventCallable<Params>`                       | warm the cache without touching `$data`/`$status`                          |
+| `setData`                      | `EventCallable<Data>`                         | replace confirmed data in the current scope                                |
+| `updateData`                   | `EventCallable<(prev: Data) => Data>`         | transform confirmed data before optimistic edits                           |
 | `reset`                        | `EventCallable<void>`                         | reset to initial + invalidate in-flight                                    |
 | `cancel`                       | `EventCallable<void>`                         | drop in-flight result, keep data                                           |
 | `$data`                        | `Store<Mapped \| null>`                       | latest result                                                              |
@@ -401,7 +403,7 @@ import { useUnit } from 'effector-react';
 function UserCard({ id }: { id: number }) {
   const { data, pending, error, refetch } = useUnit(userQuery);
   // useUnit(query) -> { data, error, status, pending, inFlight, fetching, stale, enabled, params,
-  //                     start, refetch, refresh, reset, cancel }
+  //                     start, refetch, refresh, setData, updateData, reset, cancel }
   return pending ? <Spinner /> : <div onClick={() => refetch(id)}>{data?.name}</div>;
 }
 ```
@@ -502,7 +504,7 @@ applyBarrier(publicFeedQuery, offline);
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `combineQueries([...])`                             | aggregate queries into combined stores (`$data` tuple, `$pending`, `$errors`, …) — `useQueries` |
 | `attachToRoute({ route, query })`                   | start a query when an atomic-router route opens, reset on close (structural — no router import) |
-| `getQueryData` / `setQueryData`                     | imperative cache read / write                                                                   |
+| `getQueryData` / `setQueryData`                     | read or edit current query data                                                                 |
 | `dehydrate(adapter)` / `hydrate(adapter, snapshot)` | snapshot & restore the whole cache for SSR (pairs with `serialize` / `fork({ values })`)        |
 | `refetchOnWindowFocus` / `refetchOnReconnect`       | opt-in, tree-shakeable browser refetch triggers                                                 |
 | `keepFresh(query, { source, triggers })`            | refetch on a source store change or a `@@trigger` (another query/mutation, a focus event, …)    |

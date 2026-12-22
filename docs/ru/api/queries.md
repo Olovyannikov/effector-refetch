@@ -44,7 +44,7 @@ const query = createQuery({
 - **`fallback`** — превратить финальную ошибку (после ретраев) в данные: значение или `({ error, params }) => value`; `$status` становится `done`, срабатывает `finished.done`, кэш не пишется; aborts/skips не затрагиваются.
 - **`structuralSharing`** — сохранять ссылочную идентичность неизменённых частей результата (меньше ре-рендеров).
 - **`placeholderData`** — значение или `(prev) => …`, показываемое, пока нет реальных данных; `$isPlaceholderData` равно `true` до первого реального результата. В отличие от `initialData`, не считается закэшированным.
-- **`initialData`** задаёт стартовое значение `$data`. Тип стора совпадает с типом результата после `mapData`, даже при наличии `mapParams`. Если сам результат допускает `null`, это сохраняется. `getQueryData`, `setQueryData`, `update` и `optimisticUpdate` учитывают тип стора.
+- **`initialData`** задаёт стартовое значение `$data`. Тип стора совпадает с типом результата после `mapData`, даже при наличии `mapParams`. Если сам результат допускает `null`, это сохраняется. `setData`, `updateData`, `getQueryData`, `setQueryData`, `update` и `optimisticUpdate` учитывают тип стора.
 - **`mapData` / `mapError`** — нормализация результата / ошибки перед сторами.
 - **`source` / `mapParams`** — маппинг публичных params (+ значений сторов из `source`, читаются fork-корректно) в параметры эффекта перед каждым прогоном (см. [Маппинг параметров](#маппинг-параметров-source-mapparams)).
 - **`tags`** — теги инвалидации: совпавший [`invalidateTag(...)`](/ru/api/mutations#invalidatetag) чистит кэш-неймспейс запроса и перезапрашивает его с последними params.
@@ -141,6 +141,39 @@ if (state.status === 'fail') {
 `errorParams` равен `null`. При `suppressIntermediateErrors: false` он также указывает
 на запрос с видимой промежуточной ошибкой. Для запросов без аргументов все три
 поля равны `null`.
+
+## Изменение данных в скоупе {#scoped-writes}
+
+`query.setData` заменяет подтверждённое значение, а `query.updateData` принимает
+чистую функцию от предыдущего значения. Оба события используют тип `$data` после
+`mapData`. Если `initialData` исключает `null`, записать `null` нельзя.
+
+```ts
+import { allSettled, fork, scopeBind } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const counter = createQuery({ handler: async () => 0, initialData: 0 });
+const scope = fork();
+await allSettled(counter.setData, { scope, params: 10 });
+const edit = scopeBind(counter.updateData, { scope });
+edit((prev) => prev + 1);
+
+scope.getState(counter.$data); // 11
+counter.$data.getState(); // 0
+```
+
+Функция получает данные текущего скоупа до применения оптимистичных правок.
+После записи библиотека снова применяет активные правки. Если мутация завершится
+ошибкой, локальное изменение сохранится.
+
+Запись сохраняет `$dataParams` и `$status`, не запускает запрос и не обновляет
+ответ в кэше. Следующий `start` может вернуть данные из кэша. Для загрузки свежих
+данных вызовите `refresh`. Чтобы вернуть начальные данные и статус, используйте `reset`.
+
+Оба события можно указать как `target` в `sample`. В компонентах используйте
+[`useUnit(query)` или `useQuery(query)`](/ru/api/bindings). Если само значение
+является функцией, передавайте её в `setData`. Помощник `setQueryData` интерпретирует
+функцию как способ обновления данных.
 
 ## Императивный запуск: `startAsync`
 

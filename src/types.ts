@@ -438,7 +438,14 @@ export type QueryState<Params, Data, Error> = {
   | { status: 'fail'; data: Data | null; error: Error }
 );
 
-export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = {
+type QueryWrites<Data> = {
+  /** Replace the confirmed mapped value in the current scope without fetching. */
+  readonly setData: EventCallable<Data>;
+  /** Transform the scoped, confirmed value before pending optimistic edits are applied. */
+  readonly updateData: EventCallable<(prev: Data) => Data>;
+};
+
+export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = QueryWrites<Data> & {
   /** The whole state as one discriminated union — see {@link QueryState}. */
   state: Store<QueryState<Params, Mapped, Error>>;
   data: Store<Data>;
@@ -469,7 +476,14 @@ export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = {
  * With `mapParams`, the effect and cache key receive `EffectParams` while the
  * public triggers, lane key and lifecycle events keep `Params`.
  */
-export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | null, EffectParams = Params> {
+export interface Query<
+  Params,
+  Result,
+  Error,
+  Mapped = Result,
+  Data = Mapped | null,
+  EffectParams = Params,
+> extends QueryWrites<Data> {
   // triggers
   start: EventCallable<Params>;
   /**
@@ -559,9 +573,9 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
     >;
     /** @deprecated Use `inspect` directly on the operation. */
     inspect: QueryInspect<Params, Mapped, Error>;
-    /** Imperative write to `$data` (see `setQueryData`). */
+    /** @deprecated Use `query.setData` directly. */
     setData: EventCallable<Mapped | null>;
-    /** Imperative `prev -> next` update of `$data` — applied in the reducer (scope-correct, no getState). */
+    /** @deprecated Use `query.updateData` directly. */
     updateData: EventCallable<(prev: Mapped | null) => Mapped | null>;
   } & QueryEngine<Params, Error, EffectParams>;
 

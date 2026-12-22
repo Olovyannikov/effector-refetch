@@ -22,7 +22,7 @@ const { data, pending, refetch } = useUnit(userQuery);
 ```
 
 `useUnit(query)` yields `{ data, error, status, pending, inFlight, fetching, isInitialLoading, isRefetching,
-stale, enabled, params, dataParams, errorParams, start, refetch, refresh, reset, cancel }`. `isInitialLoading` is a
+stale, enabled, params, dataParams, errorParams, start, refetch, refresh, setData, updateData, reset, cancel }`. `isInitialLoading` is a
 run with no real data yet (skeleton); `isRefetching` — a run over existing data (spinner).
 
 Both `useUnit(query)` and `useQuery(query)` expose `dataParams` for the displayed result
@@ -31,6 +31,10 @@ and `errorParams` for the current error. Use `params` to repeat the latest reque
 In `useUnit` and `useQuery`, `inFlight` counts outstanding calls and `fetching` tracks
 effect execution. Read them as values in React, refs in Vue and accessors in Solid.
 While a barrier is locked, `pending` can be `true` with `fetching` still `false`.
+
+Both helpers bind [`setData` and `updateData`](/api/queries#scoped-writes)
+to the component's scope. For a query with `initialData: ''`, use
+`updateData((prev) => prev.trim())` to edit the string in that scope.
 
 ## useQuery helpers
 
