@@ -16,6 +16,9 @@ addTodo.mutate({ text: 'Buy milk' });
 Exposes `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $inFlight, $fetching, $params,
 $dataParams, $errorParams, started, settled, finished, aborted }` and works with `useUnit(mutation)`.
 
+Use `mutation.effect` for fork overrides. Observe attempts through
+[`mutation.inspect`](/api/introspection) or pass the mutation to `attachQueryLogger`.
+
 Use [`started` and `settled`](/api/queries#run-lifecycle) to match each write
 with its outcome by `runId`, even when two identical writes finish in reverse order.
 `mutate` and `mutateAsync` are aliases of `start` and `startAsync`. Choose one target

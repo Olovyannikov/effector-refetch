@@ -251,7 +251,7 @@ describe('useSuspenseQuery — parameter ownership', () => {
   it('only reuses JSON hydration for the matching params and fork', async () => {
     const { calls, query, row } = setup();
     async function hydrated(value: string) {
-      const scope = fork({ handlers: [[query.__.effect, () => value]] });
+      const scope = fork({ handlers: [[query.effect, () => value]] });
       await allSettled(query.start, { scope, params: 1 });
       return fork({ values: JSON.parse(JSON.stringify(serialize(scope))) });
     }

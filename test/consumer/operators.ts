@@ -1,9 +1,11 @@
 // The consumer project resolves the package's exports without the root tsconfig's source paths.
-import { createEffect, createStore, type Event, type Store } from 'effector';
+import { createEffect, createStore, type Effect, type Event, type Store } from 'effector';
 import {
+  type QueryInspect,
   type RunStarted,
   type RunSettled,
   applyBarrier,
+  attachQueryLogger,
   cache,
   combineQueries,
   concurrency,
@@ -202,3 +204,29 @@ name.settled.watch((outcome) => {
       expectAssignable<never>(outcome);
   }
 });
+
+// Raw effects and public events use different input and output types.
+expectAssignable<Effect<number, User, Failure>>(name.effect);
+expectAssignable<QueryInspect<string, string, Failure>>(name.inspect);
+expectAssignable<Promise<User>>(name.effect(1));
+// @ts-expect-error mapParams converts the public string before the raw effect runs
+name.effect('1');
+// @ts-expect-error mapData applies to the operation, not the underlying effect
+expectAssignable<Promise<string>>(name.effect(1));
+name.inspect.done.watch(({ params, result }) => {
+  expectAssignable<string>(params);
+  expectAssignable<string>(result);
+  // @ts-expect-error inspecting a success yields the mapped name
+  result.id;
+});
+name.inspect.fail.watch(({ error }) => expectAssignable<Failure>(error));
+expectAssignable<Effect<number, User, Failure>>(save.effect);
+expectAssignable<QueryInspect<number, User, Failure>>(save.inspect);
+expectAssignable<typeof save.inspect>(save.__.inspect);
+expectAssignable<typeof name.effect>(name.__.effect);
+attachQueryLogger(name);
+attachQueryLogger(save);
+// @ts-expect-error assigning a new effect cannot replace the original unit
+save.effect = fetchUserFx;
+// @ts-expect-error the inspection stream belongs to the operation
+name.inspect = name.__.inspect;

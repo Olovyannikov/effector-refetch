@@ -73,7 +73,7 @@ effect**, and inline options are available alongside operators.
 
 Notable differences:
 
-- The query wraps a **real effect** (`query.__.effect`), visible in devtools.
+- The query wraps a **real effect** (`query.effect`), visible in devtools.
 - Cancellation is real for `createRequestFx` effects (AbortSignal), not just discard.
 - Sourced config is available inline (a `Store` for `concurrency` / `retry.times` / `cache.staleAfter` / `enabled` / `timeout`), and `createJsonQuery`/`createJsonMutation` source `url` / `query` / `body` / `headers`.
 - `useUnit(query)` works directly in React and Vue via `@@unitShape`.
@@ -88,3 +88,5 @@ Pre-1.0 the API may still change between minor versions; breaking changes are ca
 in the changelog. Notable so far:
 
 - Web-storage cache adapters take an **options object** now: `localStorageCache({ version, maxAge })` (previously a prefix string).
+- On queries and mutations, replace `__.effect` with `effect` and `__.inspect` with `inspect`.
+  The deprecated aliases still reference the same objects.

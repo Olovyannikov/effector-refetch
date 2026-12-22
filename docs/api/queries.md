@@ -19,6 +19,9 @@ const query = createQuery({
 });
 ```
 
+Use `query.effect` for fork overrides and [`query.inspect`](/api/introspection)
+to observe attempts and cache reads.
+
 ## Options
 
 - **`effect`** — your `Effect<Params, Result, Error>`. `handler: async params => …` is sugar.

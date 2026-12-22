@@ -30,7 +30,7 @@ Be aware of these before switching:
 ## Where effector-refetch is different (and often nicer)
 
 - **Effect-first.** The unit of work is your real `Effect` (incl. `attach` factories) — visible in
-  devtools, composable, testable on its own. `query.__.effect` is exactly what you passed.
+  devtools, composable, testable on its own. `query.effect` is exactly what you passed.
 - **Friendly config.** `retry` / `cache` / `concurrency` / `timeout` are inline options on
   `createQuery` **and** standalone operators (`retry()`, `cache()`, `concurrency()`, `timeout()`,
   `keepFresh()`, `applyBarrier()`) — sugar over the same machinery.

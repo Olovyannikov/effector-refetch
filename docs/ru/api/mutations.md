@@ -16,6 +16,9 @@ addTodo.mutate({ text: 'Купить молоко' });
 Предоставляет `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $inFlight, $fetching, $params,
 $dataParams, $errorParams, started, settled, finished, aborted }` и работает с `useUnit(mutation)`.
 
+Для подмены эффекта в тесте используйте `mutation.effect`. События
+[`mutation.inspect`](/ru/api/introspection) поддерживает и `attachQueryLogger`.
+
 События [`started` и `settled`](/ru/api/queries#run-lifecycle) позволяют связать
 каждую запись с её результатом по `runId`, даже если две одинаковые записи
 завершились в обратном порядке. `mutate` и `mutateAsync` — алиасы `start` и

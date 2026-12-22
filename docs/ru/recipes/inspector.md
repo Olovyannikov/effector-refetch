@@ -37,10 +37,10 @@ attachQueryLogger(todos, {
 });
 ```
 
-`type` — одно из `start | run | done | fail | aborted | cache-hit | cache-miss | retry`.
+`type` — одно из `start | run | done | fail | aborted | cache-hit | cache-miss | cache-error | retry`.
 Форвардите в breadcrumbs Sentry, свой таймлайн или `console`.
 
 ## Низкоуровневый поток
 
 Если нужны сырые события effector (например, чтобы завести свой `sample`), используйте
-`query.__.inspect` — см. [Интроспекцию](/ru/api/introspection).
+`query.inspect` — см. [Интроспекцию](/ru/api/introspection).

@@ -19,6 +19,9 @@ const query = createQuery({
 });
 ```
 
+Для подмены эффекта в тесте используйте `query.effect`. За попытками выполнения
+и чтением кэша можно следить через [`query.inspect`](/ru/api/introspection).
+
 ## Опции
 
 - **`effect`** — ваш `Effect<Params, Result, Error>`. `handler: async params => …` — сахар.

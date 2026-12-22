@@ -528,13 +528,17 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
   /** Public input of the visible error, including a surfaced retry failure. */
   $errorParams: Store<Params | null>;
 
-  // lifecycle
+  /** Original or handler-backed effect. Calling it directly bypasses operation policies and state. */
+  readonly effect: QueryEffect<EffectParams, Result, Error>;
+  /** Execution events with public params and mapped results. */
+  readonly inspect: QueryInspect<Params, Mapped, Error>;
+
   started: Event<RunStarted<Params>>;
   settled: Event<RunSettled<Params, Mapped, Error>>;
   finished: QueryFinished<Params, Mapped, Error>;
   aborted: Event<{ params: Params; reason: AbortReason }>;
 
-  /** Escape hatch — "based on real effects" — plus engine seams used by operators. */
+  /** Compatibility aliases and engine internals used by operators. */
   __: {
     /** @internal Scoped inputs for parameter-specific Suspense reads. */
     suspense: {
@@ -546,12 +550,14 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
       registerCaller: EventCallable<Registration>;
     };
     runs: RunEvents<Params, Mapped, Error>;
+    /** @deprecated Use `effect` directly on the operation. */
     effect: QueryEffect<EffectParams, Result, Error>;
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
       any,
       Error
     >;
+    /** @deprecated Use `inspect` directly on the operation. */
     inspect: QueryInspect<Params, Mapped, Error>;
     /** Imperative write to `$data` (see `setQueryData`). */
     setData: EventCallable<Mapped | null>;
@@ -658,6 +664,11 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
   /** Public input of the visible error, including a surfaced retry failure. */
   $errorParams: Store<Params | null>;
 
+  /** Original or handler-backed effect. Calling it directly bypasses operation policies and state. */
+  readonly effect: QueryEffect<Params, Result, Error>;
+  /** Execution events with public params and mapped results. */
+  readonly inspect: QueryInspect<Params, Mapped, Error>;
+
   started: Event<RunStarted<Params>>;
   settled: Event<RunSettled<Params, Mapped, Error>>;
   finished: QueryFinished<Params, Mapped, Error>;
@@ -665,7 +676,10 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
 
   __: {
     runs: RunEvents<Params, Mapped, Error>;
+    /** @deprecated Use `effect` directly on the operation. */
     effect: QueryEffect<Params, Result, Error>;
+    /** @deprecated Use `inspect` directly on the operation. */
+    inspect: QueryInspect<Params, Mapped, Error>;
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
       any,

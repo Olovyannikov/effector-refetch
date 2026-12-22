@@ -1,60 +1,83 @@
 # Интроспекция
 
-## Метки для devtools
+## Эффект операции
 
-Передайте `name`, чтобы пометить юниты в инспекторе effector — **и публичные, и все внутренние
-швы**, чтобы был читаем весь пайплайн, а не только точки входа:
+`query.effect` и `mutation.effect` возвращают тот же эффект Effector, который вы
+передали при создании операции. Если вы указали `handler` или использовали
+`createJsonQuery` или `createJsonMutation`, поле содержит созданный библиотекой эффект.
+
+В тесте можно подменить обработчик в одном скоупе. Здесь `mapParams` преобразует
+строку `'007'` в число `7` для эффекта. В `inspect.done` попадут исходная строка
+и результат после `mapData`.
 
 ```ts
-const todos = createQuery({ effect: fetchTodosFx, name: 'todos' });
-// публичные:  todos.start, todos.$data, todos.$status, todos.runFx, todos.inspect.*
-// внутренние: todos.requested, todos.proceed, todos.toExec, todos.lookupFx, todos.toRun,
-//             todos.rawDone, todos.acceptedDone, todos.scheduleRetry, todos.failed,
-//             todos.finalFail, todos.$runId, todos.$attempts, …
+import { allSettled, createEffect, createWatch, fork } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const loadFx = createEffect(async (id: number) => ({ id, name: 'Ada' }));
+const user = createQuery({
+  effect: loadFx,
+  mapParams: (key: string) => Number(key),
+  mapData: ({ result }) => result.name,
+});
+
+const scope = fork({ handlers: [[user.effect, (id: number) => ({ id, name: 'user-' + id })]] });
+const stop = createWatch({ unit: user.inspect.done, scope, fn: console.log });
+await allSettled(user.start, { scope, params: '007' });
+// { params: '007', result: 'user-7' }
+stop();
 ```
 
-Нет `name`? Передайте `debug: true` — всё пометится под общим неймспейсом `query.*`. Без того и
-другого внутренние юниты остаются безымянными (ноль шума в инспекторе в проде).
+Прямой вызов `effect` обходит барьер, кэш, ретраи и обновление состояния операции.
+Для обычного запуска используйте `start` или `mutate`.
 
 ## Поток событий жизненного цикла
 
-Каждый query предоставляет `query.__.inspect` — события effector для подписки:
+`query.inspect` и `mutation.inspect` содержат события Effector. `run` срабатывает на
+каждой попытке, начиная с нулевой. `done`, `fail` и `aborted` ссылаются на те же
+события, что `finished.done`, `finished.fail` и `aborted` у операции.
+Чтобы связать вызов с его исходом по `runId`, используйте
+[`started` и `settled`](/ru/api/queries#run-lifecycle). Это особенно полезно,
+когда несколько вызовов делят один запрос.
 
-| событие                  | payload                      |
+| событие                  | данные                       |
 | ------------------------ | ---------------------------- |
 | `start`                  | `{ params }`                 |
 | `run`                    | `{ params, attempt }`        |
 | `done`                   | `{ params, result }`         |
 | `fail`                   | `{ params, error }`          |
-| `aborted`                | `{ params }`                 |
+| `aborted`                | `{ params, reason }`         |
 | `cacheHit` / `cacheMiss` | `{ params }`                 |
 | `cacheError`             | `{ params, error }`          |
 | `retry`                  | `{ params, attempt, error }` |
 
-`cacheError` срабатывает, когда падает **чтение** кэша — нестабильный адаптер (IndexedDB,
-удалённый кэш) или бросивший `cache.key`. Запуск при этом **не** теряется: упавшее чтение
-считается промахом и уходит в сеть, потому что кэш — оптимизация, а не источник истины.
-Из-за этого поток событий — единственное место, где такая ошибка вообще видна, так что со
-своим адаптером за ним стоит следить.
+События кэша относятся к запросам. Если чтение кэша завершилось ошибкой,
+`cacheError` передаёт ошибку адаптера. Запрос продолжает работу как при промахе кэша.
+
+## Метки для DevTools
+
+Передайте `name: 'todos'`, чтобы видеть в инспекторе `todos.start`, `todos.$data`
+и `todos.inspect.run`. Без `name` можно включить `debug: true` для меток `query.*`.
 
 ## attachQueryLogger
 
-Превращает поток в структурные записи с замером времени:
+Передайте запрос или мутацию, чтобы записывать события и время выполнения.
 
 ```ts
 import { attachQueryLogger } from 'effector-refetch';
 
-const stop = attachQueryLogger(todos, { name: 'todos' });
-// → { query: 'todos', type: 'run', params, attempt: 0 }
-//   { query: 'todos', type: 'done', params, durationMs: 42 }
-stop(); // отписаться
+const stopLogging = attachQueryLogger(user, { name: 'user', scope });
+await allSettled(user.start, { scope, params: '007' });
+// → { query: 'user', type: 'run', params, attempt: 0 }
+//   { query: 'user', type: 'done', params, durationMs: 42 }
+stopLogging(); // отписаться
 ```
 
-Передайте свой `handler`, чтобы форвардить записи в собственный логгер или инспектор
-effector. Типы записей: `start | run | done | fail | aborted | cache-hit | cache-miss | cache-error | retry`.
+Параметр `handler` позволяет отправлять записи в свой логгер. Укажите `scope`,
+чтобы получать события одного форка. По умолчанию логгер слушает все форки
+и вызовы вне скоупа. Через `now` можно подменить часы в тестах.
 
-Опции: `name`, `handler`, `now` (подменяемые часы для тестов) и `scope` — передайте форк,
-чтобы наблюдать **только его** события; без него логгер глобален (все scope плюс no-scope
-приложение в одном логе). `durationMs` меряется от последнего `run` с теми же params
-(конкурентные `TAKE_EVERY`-прогоны с разными params замеряются независимо, а retry
-перезапускает свой отсчёт).
+Логгер вычисляет `durationMs` по последней попытке с теми же параметрами.
+При одновременных вызовах с одинаковыми параметрами замеры могут пересекаться.
+Чтобы измерить каждый вызов отдельно, сопоставляйте `started` и `settled` по
+`runId` в одном скоупе.

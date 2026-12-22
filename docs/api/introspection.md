@@ -1,24 +1,43 @@
 # Introspection
 
-## Devtools labelling
+## The underlying effect
 
-Pass `name` to label the units in the effector inspector — **the public surface and every
-internal seam**, so the whole pipeline is readable, not just the entry points:
+`query.effect` and `mutation.effect` are the exact Effector units supplied to the
+operation. With `handler`, `createJsonQuery` or `createJsonMutation`, the property
+exposes the effect created by the library.
+
+Override the handler in a single fork to test the operation. Here `mapParams`
+converts `'007'` to `7` for the effect. The `inspect.done` event carries the original
+string and the result of `mapData`.
 
 ```ts
-const todos = createQuery({ effect: fetchTodosFx, name: 'todos' });
-// public:   todos.start, todos.$data, todos.$status, todos.runFx, todos.inspect.*
-// internal: todos.requested, todos.proceed, todos.toExec, todos.lookupFx, todos.toRun,
-//           todos.rawDone, todos.acceptedDone, todos.scheduleRetry, todos.failed,
-//           todos.finalFail, todos.$runId, todos.$attempts, …
+import { allSettled, createEffect, createWatch, fork } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const loadFx = createEffect(async (id: number) => ({ id, name: 'Ada' }));
+const user = createQuery({
+  effect: loadFx,
+  mapParams: (key: string) => Number(key),
+  mapData: ({ result }) => result.name,
+});
+
+const scope = fork({ handlers: [[user.effect, (id: number) => ({ id, name: 'user-' + id })]] });
+const stop = createWatch({ unit: user.inspect.done, scope, fn: console.log });
+await allSettled(user.start, { scope, params: '007' });
+// { params: '007', result: 'user-7' }
+stop();
 ```
 
-No `name`? Pass `debug: true` to label everything under a generic `query.*` namespace. Without
-either, internal units stay anonymous (zero inspector noise in production).
+Calling `effect` directly bypasses the operation's barrier, cache, retries and
+state updates. Use `start` or `mutate` for normal calls.
 
 ## Lifecycle event stream
 
-Every query exposes `query.__.inspect` — effector events you can subscribe to:
+`query.inspect` and `mutation.inspect` expose Effector events. `run` fires once
+per attempt, starting at zero. `done`, `fail` and `aborted` reference the operation's
+`finished.done`, `finished.fail` and `aborted` events. To match individual calls to
+their outcomes by `runId`, use [`started` and `settled`](/api/queries#run-lifecycle).
+This is useful when multiple callers share a request.
 
 | event                    | payload                      |
 | ------------------------ | ---------------------------- |
@@ -26,35 +45,37 @@ Every query exposes `query.__.inspect` — effector events you can subscribe to:
 | `run`                    | `{ params, attempt }`        |
 | `done`                   | `{ params, result }`         |
 | `fail`                   | `{ params, error }`          |
-| `aborted`                | `{ params }`                 |
+| `aborted`                | `{ params, reason }`         |
 | `cacheHit` / `cacheMiss` | `{ params }`                 |
 | `cacheError`             | `{ params, error }`          |
 | `retry`                  | `{ params, attempt, error }` |
 
-`cacheError` fires when a cache **read** rejects — a flaky adapter (IndexedDB, a remote
-cache), or a `cache.key` that threw. The run is **not** lost: a failed read is treated as a
-miss and falls through to the network, because a cache is an optimization and never the source
-of truth. That also makes this stream the only place such a failure shows up, so watch it if
-you run a custom adapter.
+Cache events apply to queries. When a cache read fails, `cacheError` carries
+the adapter error and the query proceeds as on a cache miss.
+
+## DevTools labelling
+
+Pass `name: 'todos'` to see `todos.start`, `todos.$data` and `todos.inspect.run`
+in the inspector. With no `name`, `debug: true` enables generic `query.*` labels.
 
 ## attachQueryLogger
 
-Turn the stream into structured, timed log entries:
+Pass a query or mutation to log events and durations.
 
 ```ts
 import { attachQueryLogger } from 'effector-refetch';
 
-const stop = attachQueryLogger(todos, { name: 'todos' });
-// → { query: 'todos', type: 'run', params, attempt: 0 }
-//   { query: 'todos', type: 'done', params, durationMs: 42 }
-stop(); // unsubscribe
+const stopLogging = attachQueryLogger(user, { name: 'user', scope });
+await allSettled(user.start, { scope, params: '007' });
+// → { query: 'user', type: 'run', params, attempt: 0 }
+//   { query: 'user', type: 'done', params, durationMs: 42 }
+stopLogging(); // unsubscribe
 ```
 
-Pass a custom `handler` to forward entries into your own logger or the effector
-inspector. Entry types: `start | run | done | fail | aborted | cache-hit | cache-miss | cache-error | retry`.
+Pass `handler` to forward entries to your logger. Set `scope` to observe one
+fork. By default the logger observes all forks and calls outside a scope.
+Use `now` to override the clock in tests.
 
-Options: `name`, `handler`, `now` (clock override for tests) and `scope` — pass a fork to
-observe **only that scope's** events; without it the logger is global (every scope plus the
-scope-less app in one log). `durationMs` is measured from the last `run` with the same params
-(so concurrent `TAKE_EVERY` runs with different params are timed independently, and a retry
-restarts its own clock).
+`durationMs` measures time since the last attempt with the same params.
+Overlapping calls with identical params can share a timestamp. To time each
+call separately, match `started` to `settled` by `runId` in a single scope.
