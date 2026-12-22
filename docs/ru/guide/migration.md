@@ -10,10 +10,35 @@ npx effector-refetch-codemod "src/**/*.{ts,tsx}"
 npx effector-refetch-codemod "src/**/*.ts" --dry   # только предпросмотр
 ```
 
-Он переписывает `@farfetched/core` → `effector-refetch`, превращает `retry(q, …)` / `cache(q, …)` /
-`concurrency(q, { strategy })` в `createQuery({ retry, cache, concurrency })` и убирает ставшие
-ненужными импорты операторов. Операторы на запросе, который нельзя разрешить статически, остаются
-как есть — просмотрите дифф и прогоните форматтер. Остальное покрывает ручная таблица ниже.
+Кодмод меняет импорты с `@farfetched/core` на `effector-refetch`. Для локального
+запроса он переносит `retry`, `cache`, `concurrency` и числовой `timeout` в конфигурацию
+фабрики. Алиас сохраняется, пока на него есть ссылки.
+
+### Барьеры и таймауты
+
+Эти исправления доступны в репозитории. До следующего выпуска кодмода запускайте
+`node codemod/bin.mjs "src/**/*.ts" --dry` из корня репозитория, указав путь к своим файлам.
+
+Если `query` импортирован из другого модуля, вызовы остаются на месте.
+Например, для `timeout as limit` и `applyBarrier` результат выглядит так.
+
+```ts
+import { createBarrier, applyBarrier, timeout as limit } from 'effector-refetch';
+import { query, $unauthorized } from './model';
+
+const auth = createBarrier({ active: $unauthorized });
+applyBarrier(query, auth);
+limit(query, 5000);
+```
+
+Стор `$unauthorized` блокирует запросы, пока в нём `true`. Заменять `active` на
+`perform` не нужно. Если длительность задана переменной, кодмод оставляет
+`limit(query, after)` на месте, чтобы сохранить порядок инициализации.
+
+Проверьте комментарии `TODO(effector-refetch-codemod)`. Дополнительные поля,
+распаковка объекта и передача всего объекта опций через переменную требуют
+ручной проверки. Строки времени вроде `'5min'` переведите в миллисекунды.
+После миграции запустите форматтер и проверку типов.
 
 ## С farfetched
 
@@ -28,7 +53,7 @@ npx effector-refetch-codemod "src/**/*.ts" --dry   # только предпро
 | `retry(query, { times, delay })`       | `retry(query, …)` **или** inline `createQuery({ retry })`                                         |
 | `cache(query, { ... })`                | `cache(query, …)` **или** inline `createQuery({ cache })`                                         |
 | `concurrency(query, { strategy })`     | `concurrency(query, …)` **или** inline `createQuery({ concurrency })`                             |
-| `timeout(query, ms)`                   | `timeout(query, ms)` **или** inline `createQuery({ timeout })`                                    |
+| `timeout(query, { after })`            | `timeout(query, ms)` **или** inline `createQuery({ timeout })`                                    |
 | `keepFresh(query, { triggers })`       | `keepFresh(query, { source, triggers })`                                                          |
 | `connectQuery({ source, fn, target })` | идентично                                                                                         |
 | `createMutation`                       | `createMutation` (+ алиас `mutate`)                                                               |

@@ -10,19 +10,41 @@ npx effector-refetch-codemod "src/**/*.{ts,tsx}"
 npx effector-refetch-codemod "src/**/*.ts" --dry   # preview only
 ```
 
-It rewrites `@farfetched/core` (and the `@farfetched/{zod,io-ts,runtypes}` adapters) →
-`effector-refetch`, turns `retry(q, …)` / `cache(q, …)` / `concurrency(q, { strategy, key })` /
-`timeout(q, { after })` into the inline config of `createQuery` / `createMutation` /
-`createJson*`, migrates the `createJsonQuery` shape (drops `params: declareParams<T>()`, hoists
-`response.mapData` / `response.validate` to the top level), rewrites unused
-`chainRoute({ route, ...startChain(q) })` wiring from `@farfetched/atomic-router` to
-`attachToRoute({ route, query })`, and drops the now-unused operator
-imports. Names with no equivalent
-(still-referenced `attachOperation`, …) and shapes that differ (`update(q, { by })`,
-`keepFresh({ automatically })`, `Time` strings like `'5min'`) are **kept and annotated** with
-`// TODO(effector-refetch-codemod)` comments rather than silently broken. Operators on a query it
-can't resolve statically are left as-is — review the diff and run your formatter after. The
-manual mapping below covers the rest.
+The codemod moves supported imports from `@farfetched/core` and its contract adapters
+to `effector-refetch`. It folds `retry`, `cache`, `concurrency` and numeric `timeout` calls
+into local `createQuery`, `createMutation`, `createJsonQuery` and `createJsonMutation`
+calls. Named import aliases survive while still in use.
+
+For JSON requests, it drops `params: declareParams<T>()` and moves `response.mapData`
+and `response.validate` to the top level. It also converts unused
+`chainRoute({ route, ...startChain(q) })` wiring to `attachToRoute({ route, query })`.
+
+### Barriers and timeouts
+
+These fixes are available in the repository. Until the next codemod release, run
+`node codemod/bin.mjs "src/**/*.ts" --dry` from the repository root with a glob
+pointing to your files.
+
+If `query` comes from another module, the operators stay at the call site.
+Here is the output for `timeout as limit` and `applyBarrier`.
+
+```ts
+import { createBarrier, applyBarrier, timeout as limit } from 'effector-refetch';
+import { query, $unauthorized } from './model';
+
+const auth = createBarrier({ active: $unauthorized });
+applyBarrier(query, auth);
+limit(query, 5000);
+```
+
+The store blocks requests while `$unauthorized` is true. Keep `active` as written.
+When the duration comes from a variable, the codemod keeps `limit(query, after)`
+at the call site to preserve initialization order.
+
+Check `TODO(effector-refetch-codemod)` comments for unsupported imports, extra
+fields, spreads, options passed through a variable, `update(q, { by })` and
+`keepFresh({ automatically })`. Convert time strings like `'5min'` to milliseconds.
+Review the diff, format and typecheck the result.
 
 ## From farfetched
 
