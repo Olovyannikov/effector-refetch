@@ -1,22 +1,18 @@
 import {
-  attach,
   combine,
   createEffect,
   createEvent,
   createStore,
-  is,
   sample,
-  scopeBind,
   type Effect,
   type EventCallable,
   type Event,
   type Store,
 } from 'effector';
 import { createLayers } from './engine/layers';
-import { createQuery } from './create-query';
-import { JsonResponseError } from './request';
+import { buildQuery } from './create-query';
 import { invalidateTag, matchesTag } from './invalidate';
-import type { ConcurrencyStrategy, DelayFn, Json, ParamsSerialize, QueryStatus, RetryConfig } from './types';
+import type { ConcurrencyStrategy, Json, ParamsSerialize, QueryStatus, RetryConfig } from './types';
 import type { Barrier } from './barrier';
 
 export interface GetNextPageParamCtx<PageParam, Page> {
@@ -49,6 +45,7 @@ interface BaseInfiniteConfig<Params, PageParam, Page, Error = unknown> {
    * `refetchAll` reloads just the current page.
    */
   accumulate?: boolean;
+  /** Controls overlapping foreground starts. Only the most recently accepted start owns the window. */
   concurrency?: ConcurrencyStrategy;
   /**
    * Retry a failed page fetch, same shape as `createQuery`'s. Applies to `start`,
@@ -93,7 +90,7 @@ export interface CreateInfiniteQueryHandlerConfig<
 }
 
 export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> {
-  /** Load the first page (resets accumulated pages). */
+  /** An accepted start clears the window and loads the first page. */
   start: EventCallable<Params>;
   /** Load and append the next page (no-op when there is none, or while loading). */
   fetchNext: EventCallable<void>;
@@ -225,27 +222,33 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
   const ign = (suffix: string) => ({ ...nm(suffix), serialize: 'ignore' as const });
   const evName = (suffix: string): string | undefined => (ns ? `${ns}.${suffix}` : undefined);
 
-  const call = (req: PageReq<Params, PageParam>): Promise<Page> =>
-    'effect' in config
-      ? (config.effect as (a: { params: Params; pageParam: PageParam }) => Promise<Page>)({
-          params: req.params,
-          pageParam: req.pageParam,
-        })
-      : Promise.resolve(config.handler({ params: req.params, pageParam: req.pageParam }));
-
-  const pageFx = createEffect<PageReq<Params, PageParam>, Page, Error>({
-    name: evName('pageFx'),
-    handler: (req) => call(req) as Promise<Page>,
-  });
-  const pageQuery = createQuery<PageReq<Params, PageParam>, Page, Error>({
-    effect: pageFx,
-    concurrency: config.concurrency ?? 'TAKE_LATEST',
-    name: config.name ? `${config.name}.page` : undefined,
-    debug: config.debug,
-    barrier: config.barrier,
-    retry: config.retry,
-    timeout: config.timeout,
-  });
+  type Request = PageReq<Params, PageParam>;
+  type Cursor = Pick<Request, 'params' | 'pageParam'>;
+  type Reload = Cursor & { pages: Page[]; pageParams: PageParam[] };
+  const call = ({ params, pageParam }: Cursor) =>
+    ('effect' in config ? config.effect : config.handler)({ params, pageParam });
+  // Independent admission lets a real start interrupt either background path,
+  // even when a foreground TAKE_FIRST or QUEUE strategy is configured.
+  const worker = <Req extends Cursor>(
+    suffix: string,
+    retry: typeof config.retry,
+    concurrency: ConcurrencyStrategy = 'TAKE_LATEST',
+  ) =>
+    buildQuery<Req, Page, Error>(
+      {
+        effect: createEffect<Req, Page, Error>({ name: evName(suffix + 'Fx'), handler: call }),
+        concurrency,
+        name: config.name ? `${config.name}.${suffix}` : undefined,
+        debug: config.debug,
+        barrier: config.barrier,
+        retry,
+        timeout: config.timeout,
+      },
+      { runtimeOnly: true },
+    );
+  const pageQuery = worker<Request>('page', config.retry, config.concurrency);
+  const reload = worker<Reload>('reload', config.retry ?? 0);
+  const warm = worker<Cursor>('warm', 0);
 
   const start = createEvent<Params>(evName('start'));
   const fetchNext = createEvent<void>(evName('fetchNext'));
@@ -253,6 +256,25 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
   const refetchAll = createEvent<void>(evName('refetchAll'));
   const prefetch = createEvent<Params>(evName('prefetch'));
   const reset = createEvent<void>(evName('reset'));
+  // The scheduler may reject a start (TAKE_FIRST) or accept it before
+  // dispatch (QUEUE). Only an accepted first page selects a new window.
+  const accepted = pageQuery.__.runs.accepted.map(({ params }) => params);
+  const selected = sample({ clock: accepted, filter: (req) => req.mode === 'reset' });
+  sample({ clock: reset, target: pageQuery.reset });
+  sample({ clock: [reset, selected], fn: () => undefined, target: [reload.reset, warm.reset] });
+
+  // Each request is a fresh object, even across A -> B -> A. Earlier
+  // TAKE_EVERY/QUEUE runs may finish, but no longer own the public feed.
+  const current = <T extends { params: Request }>(clock: Event<T>) =>
+    sample({
+      clock,
+      source: pageQuery.$params,
+      filter: (req, event) => req === event.params,
+      fn: (_, event) => event,
+    });
+  const pageDone = current(pageQuery.finished.done);
+  const pageFailed = current(pageQuery.finished.fail);
+
   // write seam for update()/optimisticUpdate(): patch the accumulated pages
   const setData = createEvent<Page[] | null>(evName('setData'));
 
@@ -311,7 +333,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
         : {}),
   })
     // `?? null`: void params arrive as undefined, which effector treats as "skip update"
-    .on(start, (_p, params) => params ?? null)
+    .on(selected, (_p, { params }) => params ?? null)
     .reset(reset);
 
   const initial: InfiniteState<PageParam, Page> = {
@@ -324,7 +346,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
   };
   const accumulate = config.accumulate ?? true;
   const $infinite = createStore<InfiniteState<PageParam, Page>>(initial, ser('$infinite'))
-    .on(pageQuery.finished.done, (state, { params: req, result: page }) => {
+    .on(pageDone, (state, { params: req, result: page }) => {
       // not accumulating: the window IS the last page — the consumer keeps the rest
       if (!accumulate) return deriveState([page], [req.pageParam]);
 
@@ -359,112 +381,48 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
       const next = pages ?? [];
       return deriveState(next, state.pageParams.slice(0, next.length));
     })
-    .reset([reset, start]);
+    .reset([reset, selected]);
 
-  // ---- refetchAll: reload every accumulated page, keep the window ----
-  // token invalidation (like polling's $pollId): a start/reset during the refetch
-  // makes the in-flight result stale, so it must not overwrite the new state
-  const $refetchToken = createStore(0, ign('$refetchToken')).on([start, reset], (n) => n + 1);
-  const replaceState = createEvent<InfiniteState<PageParam, Page>>(evName('replaceState'));
-  $infinite.on(replaceState, (_s, state) => state);
+  // Reload one page at a time through the ordinary retry/barrier machinery.
+  // A reset invalidates the active step, so it cannot enqueue the next cursor.
+  const step = reload.finished.done.map(({ params: req, result }) => ({
+    ...req,
+    pages: [...req.pages, result],
+  }));
+  sample({
+    clock: step,
+    filter: ({ pages, pageParams }) => pages.length < pageParams.length,
+    fn: (req) => ({ ...req, pageParam: req.pageParams[req.pages.length] }),
+    target: reload.start,
+  });
+  const reloaded = sample({
+    clock: step,
+    filter: ({ pages, pageParams }) => pages.length === pageParams.length,
+  });
+  $infinite
+    .on(reloaded, (_, { pages, pageParams }) => deriveState(pages, pageParams))
+    .on(warm.finished.done, (_, { result }) => deriveState([result], [initialPageParam]));
+  $params.on(warm.finished.done, (_, { params }) => params.params ?? null);
 
-  // retry knobs for the window reload. `times` may be a `Store<number>`, so it is read
-  // through the effect's `source` (fork-correct) rather than `getState()`.
-  const retryCfg = typeof config.retry === 'number' ? { times: config.retry } : config.retry;
-  const $refetchRetryTimes = is.store(retryCfg?.times)
-    ? retryCfg.times
-    : createStore(retryCfg?.times ?? 0, ign('$refetchRetryTimes'));
-  const retryDelay = retryCfg?.delay;
-  const delayOf: DelayFn = typeof retryDelay === 'number' ? () => retryDelay : (retryDelay ?? (() => 0));
-  const retryFilter = retryCfg?.filter ?? (() => true);
-  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-  const refetchAllFx = attach({
-    name: evName('refetchAllFx'),
-    source: $refetchRetryTimes,
-    effect: async (
-      times: number,
-      { params, pageParams, token }: { params: Params; pageParams: PageParam[]; token: number },
-    ) => {
-      // bind the wait to THIS scope while the handler is still synchronous — after the
-      // first `await` the scope context is gone, and later iterations would wait on the
-      // scope-less barrier instead of their own
-      const waitForBarrier = config.barrier ? scopeBind(config.barrier.__.waitFx, { safe: true }) : null;
-      // same reason: bind the page effect now, so every page after the first still runs
-      // in this scope (its own `source` stores, `$pending`, SSR isolation)
-      const fetchOne =
-        'effect' in config
-          ? (() => {
-              const bound = scopeBind(config.effect, { safe: true });
-              return (pageParam: PageParam) => bound({ params, pageParam }) as Promise<Page>;
-            })()
-          : (pageParam: PageParam) => call({ params, pageParam, mode: 'append' });
-      const pages: Page[] = [];
-      for (const pageParam of pageParams) {
-        // the page query's retry lives in the graph, which this loop bypasses — so the
-        // attempts are run here, with the same `retry` config the page fetches use
-        for (let attempt = 0; ; attempt++) {
-          // gate EVERY attempt, not just the first page: a barrier that closes
-          // mid-window (a 401 on page 3 kicking off a token refresh) must hold the rest
-          // of the reload until it reopens, and the replay must pick up the fresh token
-          if (waitForBarrier) await waitForBarrier();
-          try {
-            // sequential, straight through the effect (not pageQuery) — no intermediate
-            // window states, no TAKE_LATEST self-cancellation
-            pages.push(await fetchOne(pageParam));
-            break;
-          } catch (error) {
-            if (
-              error instanceof JsonResponseError ||
-              attempt >= times ||
-              !retryFilter({ error: error as Error, attempt: attempt + 1 })
-            ) {
-              throw error;
-            }
-            const ms = delayOf(attempt + 1);
-            if (ms > 0) await sleep(ms);
-          }
-        }
-      }
-      return { pages, pageParams, token };
-    },
-  }) as unknown as Effect<
-    { params: Params; pageParams: PageParam[]; token: number },
-    { pages: Page[]; pageParams: PageParam[]; token: number },
-    Error
-  >;
-
-  // a failed refetchAll must reach the exposed stores, not only finished.fail —
-  // pageQuery's own $error/$status never see the window reload
-  const $refetchAllError = createStore<Error | null>(null, ign('$refetchAllError'))
-    .on(refetchAllFx.failData, (_e, error) => error)
-    .reset([refetchAllFx, start, reset]);
-  // per-direction errors: which END of the feed failed. The page query is shared by
-  // start/fetchNext/fetchPrevious, so the direction comes from the failed request's mode.
-  const byMode = <T extends { params: PageReq<Params, PageParam> }>(
-    clock: Event<T>,
-    mode: PageReq<Params, PageParam>['mode'],
-  ) => sample({ clock, filter: ({ params: req }: T) => req.mode === mode });
-  const directionError = (mode: PageReq<Params, PageParam>['mode'], suffix: string) =>
+  // The public state belongs to the selected window only. Keep the existing
+  // window visible during reload and keep failed warm-ups entirely silent.
+  const $status = createStore<QueryStatus>('initial', ser('$status'))
+    .on(accepted, () => 'pending' as const)
+    .on([pageDone, warm.finished.done, reloaded], () => 'done' as const)
+    .on([pageFailed, reload.finished.fail], () => 'fail' as const)
+    .reset(reset);
+  const $error = createStore<Error | null>(null, ser('$error'))
+    .on([pageFailed, reload.finished.fail], (_, { error }) => error)
+    .on(current(pageQuery.__.runs.intermediateFail), (_, { error }) => error)
+    .reset([reset, accepted, pageDone, warm.finished.done, reload.start]);
+  const directionError = (mode: Request['mode'], suffix: string) =>
     createStore<Error | null>(null, ign(suffix))
-      .on(byMode(pageQuery.finished.fail, mode), (_e, { error }) => error)
-      // cleared by a retry in the SAME direction (the request, so the inline error goes
-      // away as the spinner appears), and by a restart of the whole feed
-      .reset([sample({ clock: pageQuery.start, filter: (req) => req.mode === mode }), start, reset]);
+      .on(pageFailed, (prev, { params, error }) => (params.mode === mode ? error : prev))
+      .on(accepted, (prev, req) => (req.mode === mode || req.mode === 'reset' ? null : prev))
+      .reset([reset, warm.finished.done]);
   const $initialError = directionError('reset', '$initialError');
   const $nextPageError = directionError('append', '$nextPageError');
   const $previousPageError = directionError('prepend', '$previousPageError');
-
-  const $error = combine($refetchAllError, pageQuery.$error, (all, page) => all ?? page);
-  // a background prefetch fills the window without going through the page query, so the
-  // page query still reads 'initial' — the feed is loaded, and the status must say so
-  const $prefetched = createStore(false, ign('$prefetched')).reset([start, reset]);
-  const $status = combine(
-    $refetchAllError,
-    pageQuery.$status,
-    $prefetched,
-    (all, page, prefetched): QueryStatus => (all ? 'fail' : page === 'initial' && prefetched ? 'done' : page),
-  );
 
   const layers = createLayers<Page[]>(
     $infinite.map((s) => s.pages),
@@ -476,84 +434,37 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
   const $pageParams = $infinite.map((s) => s.pageParams);
   const $hasNextPage = $infinite.map((s) => s.hasNextPage);
   const $hasPreviousPage = $infinite.map((s) => s.hasPreviousPage);
-  const $pending = combine(pageQuery.$pending, refetchAllFx.pending, (page, all) => page || all);
+  const $isPrefetching = warm.$pending;
+  const $isRefetching = createStore(false, ign('$isRefetching'))
+    .on(reload.start, () => true)
+    .reset([reloaded, reload.finished.fail, reload.reset]);
+  const $loading = createStore<Request['mode'] | null>(null, ign('$loading'))
+    .on(accepted, (_, req) => req.mode)
+    .reset([pageDone, pageFailed, reset]);
+  const $pending = combine($loading, $isRefetching, (mode, all) => !!mode || all);
+  const $isInitialLoading = $loading.map((mode) => mode === 'reset');
+  const $isFetchingNextPage = $loading.map((mode) => mode === 'append');
+  const $isFetchingPreviousPage = $loading.map((mode) => mode === 'prepend');
 
-  // loading flavors: first load (no pages on screen) vs an end of the list vs a window reload
-  const $isInitialLoading = combine($pending, $pages, (pending, pages) => pending && pages.length === 0);
-  const modeLoading = (mode: PageReq<Params, PageParam>['mode']) =>
-    combine(pageQuery.$pending, pageQuery.$params, (pending, req) => pending && req?.mode === mode);
-  const $isFetchingNextPage = modeLoading('append');
-  const $isFetchingPreviousPage = modeLoading('prepend');
-  const $isRefetching = refetchAllFx.pending;
-
-  // launch the refetch over the stored pageParams (no-op while busy or with no pages)
   sample({
     clock: refetchAll,
-    source: { params: $params, inf: $infinite, pending: $pending, token: $refetchToken },
-    filter: ({ inf, pending }) => !pending && inf.pageParams.length > 0,
-    fn: ({ params, inf, token }) => ({
+    source: { params: $params, pageParams: $pageParams, pending: $pending },
+    filter: ({ pageParams, pending }) => !pending && pageParams.length > 0,
+    fn: ({ params, pageParams }): Reload => ({
       params: params as Params,
-      pageParams: inf.pageParams,
-      token,
+      pageParams,
+      pageParam: pageParams[0],
+      pages: [],
     }),
-    target: refetchAllFx,
+    target: reload.start,
   });
-  // apply the fresh window only if no start/reset happened meanwhile
-  sample({
-    clock: refetchAllFx.doneData,
-    source: $refetchToken,
-    filter: (current, { token }) => current === token,
-    fn: (_current, { pages, pageParams }) => deriveState(pages, pageParams),
-    target: replaceState,
-  });
-
-  // ---- prefetch: warm the first page without touching the public status/error ----
-  // Straight through the effect (not pageQuery), so a failure stays invisible: a feed the
-  // user has not opened must not render as failed. Shares `$refetchToken`, so a start/reset
-  // during the warm-up discards the prefetched page instead of overwriting fresh state.
-  const prefetchFx = attach({
-    name: evName('prefetchFx'),
-    source: $refetchToken,
-    effect: async (token: number, params: Params) => {
-      // bind while still synchronous — after the first await this scope's context is gone
-      const waitForBarrier = config.barrier ? scopeBind(config.barrier.__.waitFx, { safe: true }) : null;
-      const fetchOne =
-        'effect' in config
-          ? (() => {
-              const bound = scopeBind(config.effect, { safe: true });
-              return (pageParam: PageParam) => bound({ params, pageParam }) as Promise<Page>;
-            })()
-          : (pageParam: PageParam) => call({ params, pageParam, mode: 'reset' });
-      if (waitForBarrier) await waitForBarrier();
-      return { params, page: await fetchOne(initialPageParam), token };
-    },
-  }) as unknown as Effect<Params, { params: Params; page: Page; token: number }, Error>;
-
   sample({
     clock: prefetch,
-    source: { inf: $infinite, pending: $pending, warming: prefetchFx.pending },
-    // nothing to warm up once the feed has pages, and never race a real run
-    filter: ({ inf, pending, warming }) => inf.pages.length === 0 && !pending && !warming,
-    fn: (_s, params: Params) => params,
-    target: prefetchFx,
+    source: { pages: $pages, pending: $pending, warming: $isPrefetching },
+    filter: ({ pages, pending, warming }) => pages.length === 0 && !pending && !warming,
+    fn: (_, params) => ({ params, pageParam: initialPageParam }),
+    target: warm.start,
   });
-
-  // apply only if no start/reset happened while the page was in the air
-  const prefetchApplied = sample({
-    clock: prefetchFx.doneData,
-    source: $refetchToken,
-    filter: (current, { token }) => current === token,
-    fn: (_current, data) => data,
-  });
-  sample({
-    clock: prefetchApplied,
-    fn: ({ page }) => deriveState([page], [initialPageParam]),
-    target: replaceState,
-  });
-  // the feed must be usable afterwards: fetchNext reads $params
-  $params.on(prefetchApplied, (_p, { params }) => params ?? null);
-  $prefetched.on(prefetchApplied, () => true);
-  const $isPrefetching = prefetchFx.pending;
 
   // load first page
   sample({
@@ -598,7 +509,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
     evName('finished.fail'),
   );
   sample({
-    clock: pageQuery.finished.done,
+    clock: pageDone,
     fn: ({ params: req, result: page }) => ({
       params: req.params,
       page,
@@ -608,7 +519,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
     target: finishedDone,
   });
   sample({
-    clock: pageQuery.finished.fail,
+    clock: pageFailed,
     fn: ({ params: req, error }) => ({
       params: req.params,
       error,
@@ -618,7 +529,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
   });
   // a failed refetchAll keeps the current window intact and surfaces the error
   sample({
-    clock: refetchAllFx.fail,
+    clock: reload.finished.fail,
     fn: ({ params, error }) => ({
       params: params.params,
       error,

@@ -93,6 +93,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     | CreateQueryConfig<Params, Result, Error, Mapped>
     | CreateQueryHandlerConfig<Params, Result, Error, Mapped>,
   sourced: SourcedConfig = {},
+  runtimeOnly = false,
 ): Query<Params, Result, Error, Mapped> {
   const effectFx =
     'effect' in config ? config.effect : (createEffect(config.handler) as Effect<Params, Result, Error>);
@@ -143,13 +144,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const ns = config.name ?? (config.debug ? 'query' : undefined);
   const nm = (suffix: string) => (ns ? { name: `${ns}.${suffix}` } : undefined);
   const evName = (suffix: string): string | undefined => (ns ? `${ns}.${suffix}` : undefined);
-  // SSR: explicit stable sids make the public stores travel through effector's
-  // `serialize(scope)` without the babel/SWC plugin (which never processes a
-  // prebuilt node_modules dist). Stability across separate server/client bundles
-  // requires a stable query name when module initialization order differs.
-  const ser = (suffix: string) => ({ ...nm(suffix), sid: `er/${storeId}/${suffix}` });
-  // runtime-only stores: never meaningful to transfer — silence serialize errors
+  // Inner page queries only serve the live feed. The feed owns the public
+  // SSR snapshot, so no page attempt should transfer separately.
   const ign = (suffix: string) => ({ ...nm(suffix), serialize: 'ignore' as const });
+  const ser = runtimeOnly ? ign : (suffix: string) => ({ ...nm(suffix), sid: `er/${storeId}/${suffix}` });
 
   // ---- config: reactive sourced stores (fork-correct) + constant closures ----
   const $strategySrc: Store<ConcurrencyStrategy | null> =
@@ -726,6 +724,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // replaying the stored params must send `params ?? undefined` (a plain `start()` passes
   // `undefined`, and `null` is a DIFFERENT cache key).
   $params.on(tagged, (_p, t) => t.params ?? null);
+  if (runtimeOnly) $params.reset(reset);
 
   // ---- result acceptance (concurrency) ----
   sample({
@@ -1205,7 +1204,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     aborted,
 
     __: {
-      runs: { accepted: tagged, succeeded, rejected, discarded },
+      runs: { accepted: tagged, succeeded, rejected, discarded, intermediateFail },
       effect: effectFx,
       runFx,
       purgeFx: purgeRequested,
