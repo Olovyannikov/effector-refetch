@@ -379,6 +379,19 @@ export interface QueryEngine<Params, Error, EffectParams = Params> {
   purgeFx: EventCallable<void>;
 }
 
+/** One public call, identified within this operation and Effector scope. */
+export type RunStarted<Params> = { runId: number; params: Params };
+
+export type RunOutcome<Result, Error> =
+  | { status: 'done'; result: Result }
+  | { status: 'recovered'; result: Result }
+  | { status: 'fail'; error: Error }
+  | { status: 'skipped'; reason: 'disabled' }
+  | { status: 'aborted'; reason: Exclude<AbortReason, 'disabled'> };
+
+/** The terminal outcome for a single call, including callers sharing an execution. */
+export type RunSettled<Params, Result, Error> = RunStarted<Params> & RunOutcome<Result, Error>;
+
 export interface QueryFinished<Params, Result, Error> {
   done: Event<{ params: Params; result: Result }>;
   fail: Event<{ params: Params; error: Error }>;
@@ -516,6 +529,8 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
   $errorParams: Store<Params | null>;
 
   // lifecycle
+  started: Event<RunStarted<Params>>;
+  settled: Event<RunSettled<Params, Mapped, Error>>;
   finished: QueryFinished<Params, Mapped, Error>;
   aborted: Event<{ params: Params; reason: AbortReason }>;
 
@@ -643,6 +658,8 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
   /** Public input of the visible error, including a surfaced retry failure. */
   $errorParams: Store<Params | null>;
 
+  started: Event<RunStarted<Params>>;
+  settled: Event<RunSettled<Params, Mapped, Error>>;
   finished: QueryFinished<Params, Mapped, Error>;
   aborted: Event<{ params: Params; reason: AbortReason }>;
 

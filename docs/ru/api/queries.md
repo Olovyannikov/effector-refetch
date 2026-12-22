@@ -161,6 +161,40 @@ const user = await userQuery.startAsync(1); // резолвится маппир
 
 ## События жизненного цикла
 
+### Отслеживание отдельных вызовов {#run-lifecycle}
+
+Событие `started` передаёт `{ runId, params }` до вызова `mapParams` и проверки
+`enabled`. Для каждого вызова `settled` срабатывает ровно один раз с тем же ID
+и исходными параметрами. Поле `status` определяет, какие ещё поля доступны.
+Типы событий можно импортировать из пакета как `RunStarted<Params>` и
+`RunSettled<Params, Mapped, Error>`.
+
+| `status`    | Дополнительное поле  | Когда срабатывает                                                 |
+| ----------- | -------------------- | ----------------------------------------------------------------- |
+| `done`      | `result`             | Эффект завершился успешно или в кэше нашлись свежие данные        |
+| `recovered` | `result`             | После ошибки результат вернул `fallback`                          |
+| `fail`      | `error`              | Вызов завершился ошибкой, в том числе в `mapParams` или `mapData` |
+| `skipped`   | `reason: 'disabled'` | Запуск заблокирован через `enabled`                               |
+| `aborted`   | `reason`             | Причина отмены — `cancelled`, `superseded` или `take-first-busy`  |
+
+```ts
+query.started.watch(({ runId, params }) => console.log('Запуск', runId, params));
+query.settled.watch((outcome) => {
+  if (outcome.status === 'fail') console.error(outcome.runId, outcome.error);
+});
+```
+
+У каждой операции в каждом скоупе Effector свой числовой счётчик. `reset` его
+сохраняет. Каждый вызов `start`, `startAsync`, `refresh` или `refetch` получает
+свой ID. При ретраях ID сохраняется. `prefetch` не вызывает этих событий.
+
+Например, если `cache.dedupe` объединил два вызова в один запрос, то `settled`
+сработает дважды. У каждого вызова будут свои исходные параметры и общий результат
+после `mapData`. События `finished.done` и `finished.finally` сработают по одному
+разу. Если результат вернул `fallback`, статус в `finished.finally` останется `done`.
+
+### События выполнения
+
 ```ts
 query.finished.done; //    { params, result } — запуск успешен
 query.finished.fail; //    { params, error }  — запуск упал

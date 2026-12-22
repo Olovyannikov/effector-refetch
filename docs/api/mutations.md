@@ -14,7 +14,13 @@ addTodo.mutate({ text: 'Buy milk' });
 ```
 
 Exposes `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $inFlight, $fetching, $params,
-$dataParams, $errorParams, finished, aborted }` and works with `useUnit(mutation)`.
+$dataParams, $errorParams, started, settled, finished, aborted }` and works with `useUnit(mutation)`.
+
+Use [`started` and `settled`](/api/queries#run-lifecycle) to match each write
+with its outcome by `runId`, even when two identical writes finish in reverse order.
+`mutate` and `mutateAsync` are aliases of `start` and `startAsync`. Choose one target
+per write. Listing both `start` and `mutate` in the same `sample` triggers two writes
+under the default `TAKE_EVERY` strategy.
 
 If two writes wait behind a locked barrier, `$inFlight` is `2`, `$pending` is `true`
 and `$fetching` is `false`. When the first write starts its effect, `$fetching` turns

@@ -74,8 +74,10 @@ characterQuery.start(1); // origin loads automatically when the character resolv
 | `$dataParams`                  | `Store<Params \| null>`                       | public input for the result in `$data`                                     |
 | `$errorParams`                 | `Store<Params \| null>`                       | public input for the error in `$error`                                     |
 | `$isPlaceholderData`           | `Store<boolean>`                              | `$data` is the placeholder, not a real result                              |
+| `started`                      | `Event<RunStarted<Params>>`                   | public params and a numeric ID per call in this scope                      |
+| `settled`                      | `Event<RunSettled<Params, Mapped, Error>>`    | one outcome per call, including skips, aborts and fallback recovery        |
 | `finished.{done,fail,finally}` | `Event<…>`                                    | lifecycle (+ farfetched-compatible `success` / `failure` / `skip` aliases) |
-| `aborted`                      | `Event<{ params }>`                           | result discarded (concurrency / cancel / skip)                             |
+| `aborted`                      | `Event<{ params, reason }>`                   | result discarded (concurrency / cancel / skip)                             |
 | `@@trigger`                    | protocol                                      | usable as a `@@trigger` (e.g. farfetched `keepFresh`)                      |
 | `__.effect` / `__.runFx`       | `Effect`                                      | escape hatch to the real effects                                           |
 

@@ -20,6 +20,9 @@ import type {
   Caller,
   ReadSnapshot,
   Registration,
+  RunOutcome,
+  RunStarted,
+  RunSettled,
   QueryState,
   CacheAdapter,
   ConcurrencyStrategy,
@@ -202,7 +205,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   };
   // Every accepted call counts, even without a promise callback. Suspense
   // listeners can also join callers[] without starting a separate request.
-  type Scheduled = Run<Params> & Slot & { callers: Caller[]; participants: number; fetching?: boolean };
+  type Scheduled = Run<Params> &
+    Slot & { callers: Caller[]; participants: RunStarted<Params>[]; fetching?: boolean };
   type Active = readonly Scheduled[];
   const currentIn = (s: { active: Active }, run: Run<Params>) =>
     s.active.some((item) => item.runId === run.runId);
@@ -230,7 +234,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const $latest = createStore<{ params: Params | null } | null>(null, ign('$latest')).reset(reset);
 
   const aborted = createEvent<{ params: Params; reason: AbortReason }>(evName('aborted'));
-  const discarded = createEvent<Invocation & { params: Params; reason: AbortReason }>(evName('discarded'));
+  type Discard = Invocation &
+    RunStarted<Params> & { reason: AbortReason; participants?: RunStarted<Params>[] };
+  const discarded = createEvent<Discard>(evName('discarded'));
   // farfetched-compatible `finished.skip`: the `enabled` gate prevented execution.
   const skipped = createEvent<{ params: Params }>(evName('finished.skip'));
   // ---- internal units ----
@@ -238,7 +244,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const $activeRuns = createStore<Active>([], ign('$activeRuns'));
   const updateRun = (active: Active, run: Run<Params>, patch: Partial<Scheduled>) =>
     active.map((item) => (item.runId === run.runId ? { ...item, ...patch } : item));
-  const $inFlight = $activeRuns.map((runs) => runs.reduce((total, run) => total + run.participants, 0));
+  const $inFlight = $activeRuns.map((runs) =>
+    runs.reduce((total, run) => total + run.participants.length, 0),
+  );
   const $pending = $inFlight.map((count) => count > 0);
   const $fetching = $activeRuns.map((runs) => runs.some((run) => run.fetching));
   const $cancelledThrough = createStore(0, ign('$cancelledThrough'));
@@ -248,8 +256,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // A run has only one active phase at a time.
   type RunRegistry = Map<number, { controller: AbortController; transport: boolean }>;
   const $runRegistry = createStore<RunRegistry | null>(null, ign('$runRegistry'));
-  const ensureRegistry = createEvent(evName('ensureRegistry'));
-  $runRegistry.on(ensureRegistry, (reg) => reg ?? new Map());
   const occupy = (reg: RunRegistry | null, runId: number, transport = false) => {
     const controller = new AbortController();
     reg?.set(runId, { controller, transport });
@@ -273,7 +279,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         if (reason === 'superseded' && !(handle?.transport && cacheRef?.fillOnAbort)) {
           handle?.controller.abort(abortError(reason));
         }
-        discarded({ runId: run.runId, params: run.params, callers: run.callers, reason });
+        discarded({ ...run, reason });
       }
     },
   });
@@ -299,7 +305,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     },
   });
 
-  // `reg` is non-null on every engine path (ensureRegistry fires on `requested`, and
+  // `reg` is non-null on every engine path (`requested` initializes it, and
   // effects read their attached source only after that pure update applies); the guards
   // only cover direct `__.runFx` escape-hatch calls, which skip run tracking.
   const runFx = attach({
@@ -368,40 +374,39 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
 
   const requested = createEvent<
-    Invocation & { params: Params; mapped: unknown; fresh: boolean; broken?: unknown; lane?: symbol }
+    Invocation & RunStarted<Params> & { mapped: unknown; fresh: boolean; broken?: unknown; lane?: symbol }
   >(evName('requested'));
   // lazily create this scope's run registry before anything can need it: effects read
   // their attached source at effect priority, after this pure update has applied
-  sample({ clock: requested, target: ensureRegistry });
+  $runRegistry.on(requested, (reg) => reg ?? new Map());
   // startAsync and Suspense bind exactly their next synchronous start in this
   // scope. Consume the binding before any mapping, cache read or user effect.
   const registerCaller = createEvent<Registration>(evName('registerCaller'));
   const $nextCaller = createStore<Registration | null>(null, ign('$nextCaller'))
     .on(registerCaller, (_, caller) => caller)
     .reset(requested);
-  // mapParams is applied HERE, with the source store sampled fork-correctly. A throwing
-  // mapParams must not kill the propagation: the run is converted into a final failure
-  // (routed below) instead of silently never starting.
-  const mapOfSafe = (params: Params, src: unknown, fresh: boolean) => {
-    try {
-      return { params, mapped: mapOf(params, src), fresh, broken: null as unknown };
-    } catch (error) {
-      return { params, mapped: null as unknown, fresh, broken: error ?? new Error('mapParams failed') };
-    }
-  };
+  // Allocate before mapping and admission, including starts that never reach
+  // the scheduler. Retries bypass this step and keep the original identity.
+  // One Effector clock can target the same operation more than once.
+  // Drain those inputs individually before the next batched sample.
+  type Input = { params: Params; fresh: boolean };
+  const $inputs = createStore<Input[]>([], ign('$inputs'))
+    .on(start, (list, params) => [...list, { params, fresh: false }])
+    .on(refresh, (list, params) => [...list, { params, fresh: true }])
+    .on(requested, (list) => list.slice(1));
+  const started = createEvent<RunStarted<Params>>(evName('started'));
+  $runId.on(started, (_, run) => run.runId);
   sample({
-    clock: start,
-    source: { src: $mapSrc, caller: $nextCaller },
-    fn: ({ src, caller }, params) => ({
-      ...mapOfSafe(params, src, false),
-      ...caller,
-    }),
-    target: requested,
-  });
-  sample({
-    clock: refresh,
-    source: $mapSrc,
-    fn: (src, params) => mapOfSafe(params, src, true),
+    clock: started,
+    source: { src: $mapSrc, caller: $nextCaller, inputs: $inputs },
+    fn: ({ src, caller, inputs: [{ fresh }] }, run) => {
+      const input = { ...run, fresh, ...(!fresh && caller) };
+      try {
+        return { ...input, mapped: mapOf(run.params, src) };
+      } catch (error) {
+        return { ...input, mapped: null, broken: error ?? new Error('mapParams failed') };
+      }
+    },
     target: requested,
   });
 
@@ -423,7 +428,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({ clock: disabledBlock, fn: ({ params }) => ({ params }), target: skipped });
   sample({
     clock: disabledBlock,
-    fn: ({ params, callers }) => ({ callers, params, reason: 'disabled' as const }),
+    fn: (run) => ({ ...run, reason: 'disabled' as const }),
     target: discarded,
   });
 
@@ -433,24 +438,23 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clock: allowed,
     source: {
       active: $activeRuns,
-      id: $runId,
       strat: $strategySrc,
       timeout: $timeoutSrc,
       defs: $queryDefaults,
     },
-    fn: ({ active, id, strat, timeout, defs }, r) => {
+    fn: ({ active, strat, timeout, defs }, r) => {
       const key = dedupeKey(r.mapped);
       return admit<Scheduled>(
         active,
         {
-          runId: id + 1,
+          runId: r.runId,
           // A Suspense sibling must not supersede another key or a manual run.
           lane: r.lane ?? laneOf(r.params),
           key,
           queued: false,
           skipLookup: r.fresh,
           callers: r.callers ?? [],
-          participants: 1,
+          participants: [{ params: r.params, runId: r.runId }],
           params: r.params,
           mapped: r.mapped,
           timeoutMs: timeoutOf(timeout, defs),
@@ -468,19 +472,18 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     },
   });
   sample({ clock: admission, filter: (a) => a.kind === 'join', target: joinFx });
-  $activeRuns.on(joinFx, (active, { owner }) =>
-    updateRun(active, owner, { participants: owner.participants + 1 }),
+  $activeRuns.on(joinFx, (active, { owner, run }) =>
+    updateRun(active, owner, { participants: [...owner.participants, ...run.participants] }),
   );
   sample({
     clock: admission,
     filter: ({ kind }) => kind === 'busy',
-    fn: ({ run }) => ({ params: run.params, callers: run.callers, reason: 'take-first-busy' as const }),
+    fn: ({ run }) => ({ ...run, reason: 'take-first-busy' as const }),
     target: discarded,
   });
   const accepted = sample({ clock: admission, filter: (a) => a.kind === 'accept', name: evName('toRun') });
   $activeRuns.on(accepted, (_, a) => a.active);
   const tagged = accepted.map(({ run }) => run);
-  $runId.on(tagged, (_, run) => run.runId);
   sample({
     clock: accepted,
     filter: ({ replaced }) => replaced.length > 0,
@@ -787,7 +790,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({
     clock: requested,
     filter: (r) => r.broken != null,
-    fn: (r) => ({ callers: r.callers, params: r.params, mapped: r.mapped, error: r.broken as Error }),
+    fn: (r) => ({ ...r, error: r.broken as Error }),
     target: finalFail,
   });
 
@@ -816,7 +819,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       if (fallbackRef) {
         try {
           const result = fallbackRef({ error: f.error, params });
-          return { recovered: { runId, callers, params, mapped, result } };
+          return { recovered: { runId, callers, params, mapped, result, recovered: true } };
         } catch {
           // A throwing fallback surfaces the original failure, even for silent SWR.
         }
@@ -1035,7 +1038,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clock: [succeeded, rejected],
     source: $activeRuns,
     filter: (_, result) => result.runId != null,
-    fn: (active, result) => complete(active, result.runId!),
+    fn: (active, result) => ({ ...complete(active, result.runId!), outcome: result }),
   });
   $activeRuns.on(released, (_, r) => r.active);
   sample({ clock: released, filter: (r) => !!r.next, fn: (r) => r.next!, target: proceed });
@@ -1093,32 +1096,55 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       }),
   });
 
-  const settleAsyncFx = createEffect({
-    name: evName('settleAsyncFx'),
+  // A shared execution has one legacy finished event, but every public
+  // caller gets its own params and id. Suspense listeners add no extra runs.
+  const settled = createEvent<RunSettled<Params, Mapped, Error>>(evName('settled'));
+  type Terminal = Invocation & { params: Params } & (
+      | { result: Mapped; recovered?: boolean }
+      | { error: Error }
+      | { reason: AbortReason }
+    );
+  const settleFx = createEffect({
+    name: evName('settleFx'),
     handler: ({
-      callers,
       outcome,
-      value,
-    }: Invocation & { outcome: Parameters<Caller>[0]; value: unknown }) => {
-      for (const settle of callers?.splice(0) ?? []) settle(outcome, value);
+      finished,
+    }: {
+      outcome: Terminal;
+      finished?: { participants?: RunStarted<Params>[] };
+    }) => {
+      const { runId, params, callers } = outcome;
+      if (runId == null) return;
+      const notify = (kind: Parameters<Caller>[0], value: unknown) => {
+        for (const callback of callers?.splice(0) ?? []) callback(kind, value);
+      };
+      let payload: RunOutcome<Mapped, Error>;
+      if ('reason' in outcome) {
+        const { reason } = outcome;
+        if (callers?.length) notify('discarded', new Error(`startAsync: run discarded (${reason})`));
+        payload = reason === 'disabled' ? { status: 'skipped', reason } : { status: 'aborted', reason };
+      } else if ('error' in outcome) {
+        notify('fail', outcome.error);
+        payload = { status: 'fail', error: outcome.error };
+      } else {
+        notify('done', outcome.result);
+        payload = { status: outcome.recovered ? 'recovered' : 'done', result: outcome.result };
+      }
+      for (const run of finished?.participants ?? [{ runId, params }]) settled({ ...run, ...payload });
     },
   });
-  const wireSettle = <P extends Invocation>(
-    clock: Event<P>,
-    outcome: Parameters<Caller>[0],
-    value: (p: P) => unknown,
-  ) => {
-    sample({
-      clock,
-      filter: (p) => !!p.callers?.length,
-      fn: (p) => ({ callers: p.callers, outcome, value: value(p) }),
-      target: settleAsyncFx,
-    });
-  };
-  wireSettle(succeeded, 'done', (p) => p.result);
-  wireSettle(rejected, 'fail', (p) => p.error);
-  wireSettle(discarded, 'discarded', (p) => new Error(`startAsync: run discarded (${p.reason})`));
+  sample({ clock: released, target: settleFx });
+  sample({ clock: discarded, fn: (outcome) => ({ outcome, finished: outcome }), target: settleFx });
 
+  // Wire after admission so the previous call reaches the scheduler
+  // before draining another start from the same clock.
+  sample({
+    clock: $inputs,
+    source: $runId,
+    filter: (_, list) => list.length > 0,
+    fn: (id, list) => ({ params: list[0].params, runId: id + 1 }),
+    target: started,
+  });
   const refetch = refresh;
 
   return {
@@ -1149,6 +1175,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     $dataParams,
     $errorParams,
 
+    started,
+    settled,
     finished: {
       done: finishedDone,
       fail: finishedFail,

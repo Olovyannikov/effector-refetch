@@ -31,8 +31,8 @@ export function complete<T extends Slot>(active: readonly T[], runId: number) {
   const remaining = active.filter((run) => run !== finished);
   const index = remaining.findIndex((run) => run.lane === finished.lane);
   if (index < 0 || remaining.some((run) => run.lane === finished.lane && !run.queued))
-    return { active: remaining };
+    return { active: remaining, finished };
   const next = { ...remaining[index], queued: false };
   remaining[index] = next;
-  return { active: remaining, next };
+  return { active: remaining, finished, next };
 }
