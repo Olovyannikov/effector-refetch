@@ -371,6 +371,45 @@ directly still clears the entire adapter. Custom persistent adapters should impl
 `purgePrefix(prefix)` or `dump()`. Without either, the library can remove only keys it has
 read, written or restored via `hydrate` on that adapter instance.
 
+### Accessing a single cache entry {#cache-entry}
+
+Use `query.cache` to inspect, seed or remove a record even when the screen shows another one.
+All three effects accept public query params. The query applies `mapParams` with the current
+scope's source and uses the same key, namespace and adapter as `start`.
+
+```ts
+import { fork, scopeBind } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const profile = createQuery({
+  handler: (id: number) => ({ id, name: 'Ada' }),
+  mapData: ({ result }) => result.name,
+  cache: { staleAfter: 30_000 },
+});
+
+const scope = fork();
+const write = scopeBind(profile.cache.write, { scope });
+const read = scopeBind(profile.cache.read, { scope });
+const remove = scopeBind(profile.cache.remove, { scope });
+
+await write({ params: 7, value: { id: 7, name: 'Grace' } });
+const entry = await read(7);
+if (entry?.fresh) console.log(entry.value.name); // Grace
+await remove(7);
+```
+
+- `read(params)` returns `null` on a miss, including invalid external data. A hit includes the raw
+  `value` before `mapData`, the original `storedAt` timestamp in milliseconds and `fresh` according to
+  `staleAfter`. A cached null returns an object with `value: null`. Reading stale data never starts a fetch.
+- `write({ params, value })` checks the raw response against `contract` and `validate` before replacing
+  the entry with a new timestamp. Invalid writes reject with `ValidationError` and preserve the old entry.
+- `remove(params)` evicts just that key. Earlier responses cannot undo a write or removal.
+
+These effects leave `$data` and the query lifecycle untouched. Adapter errors reject the calling effect.
+When caching is disabled or a barrier blocks cache access, `read` returns `null` and both changes reject
+immediately. A read interrupted by a purge or a barrier lock also returns `null`.
+The cache tracks edited keys until the namespace is purged.
+
 ### Clearing the cache on logout
 
 `cache.purge` clears entries and prevents earlier responses, including `prefetch` and

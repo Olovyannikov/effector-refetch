@@ -75,6 +75,22 @@ export interface CacheEntry {
   storedAt: number;
 }
 
+export interface QueryCacheEntry<Result> extends CacheEntry {
+  /** Raw result before mapData. */
+  value: Result;
+  /** Whether a normal start can use this entry without revalidation. */
+  fresh: boolean;
+}
+
+export interface QueryCache<Params, Result> {
+  /** Inspect a record without fetching or selecting it. Misses return null. */
+  readonly read: Effect<Params, QueryCacheEntry<Result> | null, unknown>;
+  /** Validate and replace a raw response, using the current time as storedAt. */
+  readonly write: Effect<{ params: Params; value: Result }, void, unknown>;
+  /** Evict one record without changing the displayed value. */
+  readonly remove: Effect<Params, void, unknown>;
+}
+
 export interface CacheAdapter {
   get(key: string): Promise<CacheEntry | null> | CacheEntry | null;
   set(key: string, value: unknown, storedAt: number): void | Promise<void>;
@@ -468,6 +484,8 @@ export interface Query<
   refetch: EventCallable<Params>;
   /** Warm the cache for `params` without touching `$data`/`$status` (no-op without cache). */
   prefetch: EventCallable<Params>;
+  /** Access cached raw results by public params in the calling scope. */
+  readonly cache: QueryCache<Params, Result>;
   reset: EventCallable<void>;
   cancel: EventCallable<void>;
 

@@ -113,6 +113,8 @@ export type {
   CacheAdapter,
   CacheConfig,
   CacheEntry,
+  QueryCache,
+  QueryCacheEntry,
   CreateQueryConfig,
   CreateQueryHandlerConfig,
   CreateQueryMappedConfig,
