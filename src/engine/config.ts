@@ -33,7 +33,7 @@ export interface EngineConfig<P, R, E, EP = P> {
     key: (params: EP) => string;
     swr: boolean;
     swrSilent: boolean;
-    dedupe: boolean;
+    dedupe?: boolean;
     fillOnAbort: boolean;
   } | null;
   timeout?: number;

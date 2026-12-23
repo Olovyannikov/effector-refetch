@@ -101,3 +101,7 @@ in the changelog. Notable so far:
   [`isAbortError(error)` and `error.reason`](/api/queries#async-abort).
   If you annotate these effects explicitly, use `Effect<Params, Data, E | AbortError>`
   with the operation's error type `E`, or infer the type from the operation.
+- Cached `start` and `startAsync` calls now [share overlapping reads](/api/queries#sharing-reads)
+  by default. To preserve the previous behavior, replace `cache: true` with
+  `cache: { dedupe: false }` or pass `{ dedupe: false }` to `cache(query, …)`.
+  Existing explicit `true` and `false` settings keep their meaning.

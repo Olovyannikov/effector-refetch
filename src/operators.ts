@@ -118,7 +118,7 @@ export function cache<Q extends AnyQuery>(
     key: cfg.key ?? ((p: unknown) => stableStringify(p)),
     swr: !!cfg.swr,
     swrSilent: typeof cfg.swr === 'object' && !!cfg.swr.silent,
-    dedupe: cfg.dedupe ?? false,
+    dedupe: cfg.dedupe,
     fillOnAbort: cfg.fillOnAbort ?? false,
   };
   if (typeof opts === 'object' && opts.purge && is.unit(opts.purge)) {

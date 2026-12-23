@@ -94,3 +94,7 @@ changelog. Из заметного:
   [`isAbortError(error)` и `error.reason`](/ru/api/queries#async-abort).
   Если вы указываете тип эффекта явно, используйте `Effect<Params, Data, E | AbortError>`,
   где `E` — тип ошибки операции. Также можно оставить вывод типа TypeScript.
+- При включённом кэше одновременные вызовы `start` и `startAsync` по умолчанию
+  [объединяются](/ru/api/queries#sharing-reads). Чтобы сохранить прежнее поведение,
+  замените `cache: true` на `cache: { dedupe: false }` или передайте
+  `{ dedupe: false }` в `cache(query, …)`. Явные настройки `true` и `false` работают как раньше.

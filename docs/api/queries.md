@@ -53,7 +53,7 @@ to observe attempts and cache reads.
 
 `$inFlight` counts outstanding accepted calls. `$pending` is `$inFlight > 0`.
 `$fetching` tells you whether at least one active run is executing its effect.
-For example, two calls with `cache.dedupe: true` can share a single response.
+For example, two overlapping reads of the same cache key can share a single response.
 
 | Activity in this scope                                | `$inFlight` | `$pending` | `$fetching` |
 | ----------------------------------------------------- | ----------: | ---------- | ----------- |
@@ -182,7 +182,7 @@ as an updater.
 
 The effect `query.startAsync(params)` resolves with the mapped result. Each call receives
 its own result or error, even when two writes have identical params and finish in reverse
-order. With `cache.dedupe: true`, callers that join the same execution share its outcome.
+order. Callers that [share a cached read](#sharing-reads) receive the same mapped outcome.
 
 Use `useUnit(query.startAsync)` in a component to bind the call to its scope. In tests and SSR,
 check the `status` returned by `allSettled(query.startAsync, { scope, params })` before using
@@ -346,7 +346,7 @@ timeout(search, 5000); // abort + fail a run that takes over 5s
 
 - **`serialize: true`** — include all automatic cache entries in the [SSR snapshot](/recipes/ssr-and-testing#cache-transfer). Off by default. Requires a unique, stable query `name`. Cannot be combined with `cache.adapter`.
 - **`swr: true`** — serve a stale entry immediately, revalidate in the background (`$stale` flips `true` → `false`).
-- **`dedupe: true`** — calls with the same cache key in one lane share a run, including retry delays. `QUEUE` keeps each call separate.
+- **`dedupe`** — [Overlapping cached reads](#sharing-reads) share one execution by default. Use `false` to opt out.
 - Adapters: `inMemoryCache({ maxAge?, maxEntries?, onHit?, onMiss?, onExpired?, onEvicted? })` (LRU GC + events), `localStorageCache({ version?, maxAge? })` / `sessionStorageCache(...)` (bump `version` to invalidate old data), `voidCache`.
 - **`$queryCache`** — scope-level adapter override: `fork({ values: [[$queryCache, inMemoryCache()]] })` gives every query in that scope an isolated cache (multi-tenant SSR). See the [SSR recipe](/recipes/ssr-and-testing#isolating-the-cache-per-request-querycache).
 
@@ -370,6 +370,38 @@ A query's `purge` event and tag invalidation clear its namespace. Calling `adapt
 directly still clears the entire adapter. Custom persistent adapters should implement
 `purgePrefix(prefix)` or `dump()`. Without either, the library can remove only keys it has
 read, written or restored via `hydrate` on that adapter instance.
+
+### Sharing in-flight reads {#sharing-reads}
+
+With caching enabled, overlapping `start` and `startAsync` calls on the same query share
+one cache lookup, effect execution and retry sequence when their mapped cache key, lane
+and scope match. This also applies while waiting at a barrier. A purge or an edit to
+that key prevents new callers from joining an older run.
+
+| `cache.dedupe` | Ordinary starts                  | Forced `refresh` or `refetch`                 |
+| -------------- | -------------------------------- | --------------------------------------------- |
+| Omitted        | Share with other ordinary starts | Follow the concurrency strategy independently |
+| `false`        | Independent                      | Independent                                   |
+| `true`         | Share with compatible runs       | Can join a run already committed to fetching  |
+
+A forced refresh always bypasses a pending cache lookup. With the default settings,
+a refetch after a mutation can supersede an earlier read under `TAKE_LATEST`.
+`QUEUE` always reserves a slot for each call. Prefetch, uncached queries and mutations
+stay separate.
+
+Each caller has its own `runId`, `started` and `settled` events and counts towards
+`$inFlight`. The first caller supplies the params for validation and mapping.
+All joined callers receive that mapped result or error. Cancelling the query cancels
+all joined callers. If `mapParams` drops a field that changes `mapData`, disable sharing
+to compute each caller's result independently.
+
+```ts
+const profile = createQuery({
+  effect: profileFx,
+  cache: { dedupe: false },
+  concurrency: 'TAKE_EVERY',
+});
+```
 
 ### Accessing a single cache entry {#cache-entry}
 

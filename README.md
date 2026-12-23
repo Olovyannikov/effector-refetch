@@ -91,8 +91,8 @@ characterQuery.start(1); // origin loads automatically when the character resolv
 - **`retry`** — `number` or `{ times, delay?, filter?, suppressIntermediateErrors? }`. Each retry is a real effect call (graph-level), visible in devtools. Helpers: `linearDelay`, `exponentialDelay`.
 - **`cache`** — `true` or `{ adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }`.
   - `swr: true` — serve a stale entry immediately and revalidate in the background (`$stale` flips `true` → `false` on fresh data).
-  - `dedupe: true` — coalesce identical in-flight requests (by key) into a single effect run.
-  - Adapters: `inMemoryCache({ maxAge?, maxEntries?, onHit?, onMiss?, onExpired?, onEvicted? })` (default, LRU GC + events), `localStorageCache({ version?, maxAge? })` / `sessionStorageCache({ version?, maxAge? })` (bump `version` to invalidate old data — migrations), `voidCache`.
+  - Overlapping cached `start` and `startAsync` calls share one execution per key, lane and scope by default. Set `dedupe: false` for independent calls or `dedupe: true` to include compatible forced refreshes. `QUEUE` keeps each call separate.
+  - Adapters: `inMemoryCache({ maxAge?, maxEntries?, onHit?, onMiss?, onExpired?, onEvicted? })` (LRU GC + events), `localStorageCache({ version?, maxAge? })` / `sessionStorageCache({ version?, maxAge? })` (bump `version` to invalidate old data — migrations), `voidCache`.
 - **`timeout`** — per-attempt deadline in ms (`number` or `Store<number>`): a slower run is aborted and fails (retryable). How _long_ one attempt may take, vs `refetchInterval`'s how _often_.
 - **`refetchInterval`** — poll every N ms after each settle (`number` or `Store<number>`), while enabled and started; `0` = off.
 - **`enabled`** — `Store<boolean>` gate.

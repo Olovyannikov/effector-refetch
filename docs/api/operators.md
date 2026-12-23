@@ -118,6 +118,9 @@ retry(userQuery, {
 `cache(query)` (in-memory) or a config (`adapter` / `namespace` / `staleAfter` / `key` / `swr` / `dedupe` /
 `purge` / `fillOnAbort`).
 
+By default, `cache(query)` also [shares overlapping reads](/api/queries#sharing-reads).
+Use `cache(query, { dedupe: false })` for independent starts.
+
 ```ts
 cache(productsQuery, { staleAfter: 30_000, swr: true, purge: loggedOut });
 cache(feedQuery, { swr: { silent: true }, fillOnAbort: true });

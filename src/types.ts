@@ -135,7 +135,11 @@ export interface CacheConfig<Params = unknown> {
    * abort for real. Off by default.
    */
   fillOnAbort?: boolean;
-  /** Coalesce identical in-flight requests (by key) into one effect run. */
+  /**
+   * By default, overlapping start/startAsync calls share a run for the same
+   * mapped cache key and lane. Set false to disable sharing, or true to include
+   * compatible refresh/refetch calls. QUEUE always keeps each call separate.
+   */
   dedupe?: boolean;
 }
 
@@ -473,9 +477,9 @@ export interface Query<
    * or an {@link AbortError} carrying the {@link AbortReason} on discard.
    * `useUnit(query.startAsync)` gives a scope-bound promise-returning function; in tests,
    * `(await allSettled(query.startAsync, { scope, params })).value` is the data.
-   * Each caller receives its own outcome, even with identical params. Explicit cache
-   * deduplication joins callers to one execution. Cancelling a barrier wait rejects
-   * that caller without opening the barrier.
+   * Overlapping cached reads share the first caller's mapped outcome by default.
+   * Set cache.dedupe to false for independent calls. Cancelling a barrier wait
+   * rejects its callers without opening the barrier.
    */
   startAsync: Effect<Params, Mapped, Error | AbortError>;
   /** Re-run, bypassing cache freshness. */
