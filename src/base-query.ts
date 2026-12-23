@@ -44,7 +44,15 @@ import { createLayers } from './engine/layers';
 import { replaceEqualDeep, stableStringify } from './utils';
 import { makeTrigger } from './trigger';
 import { withConfig, type EngineConfig } from './engine/config';
-import { enqueue, namespaceOf, purgeNamespace, rememberKey } from './engine/cache';
+import {
+  writeEntry,
+  namespaceOf,
+  purgeNamespace,
+  rememberKey,
+  removeEntry,
+  sameVersion,
+  type CacheVersion,
+} from './engine/cache';
 import { admit, complete, resume, type Slot } from './engine/scheduler';
 import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { setupPolling } from './engine/polling';
@@ -58,11 +66,11 @@ let queryCounter = 0;
 
 // A scheduled run owns one caller group, also used to join an active run
 // from Suspense. Direct __.runFx calls need no group.
-type Invocation = { callers?: Caller[]; runId?: number };
+type Invocation = { callers?: Caller[]; runId?: number; cacheVersion?: CacheVersion };
 
 interface Run<P> extends Invocation {
   runId: number;
-  cacheVersion?: symbol;
+  skipLookup?: boolean;
   params: P;
   /** Effect-level params: `mapParams(params, source)`, frozen after the initial barrier (=== params without mapping). */
   mapped: unknown;
@@ -148,7 +156,15 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const $staleAfterSrc: Store<number | null> = sourced.staleAfter ?? createStore<number | null>(null);
   const $timeoutSrc: Store<number | null> = sourced.timeout ?? createStore<number | null>(null);
   const $debounceSrc: Store<number | null> = sourced.debounce ?? createStore<number | null>(null);
-  const options: EngineConfig<Params, Result, Error> = { name: config.name, barrier: config.barrier };
+  const $record = createStore<{ mapped: unknown; key?: string; namespace?: symbol } | null>(
+    null,
+    ign('$record'),
+  );
+  const options: EngineConfig<Params, Result, Error> = {
+    name: config.name,
+    barrier: config.barrier,
+    $record,
+  };
   // The token follows a run through queueing, retries and supersession. Never
   // join or populate a different cache after purge or an adapter change.
   const storageOf = () => $queryCache.getState() ?? options.cache?.adapter;
@@ -158,11 +174,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     const storage = storageOf();
     return storage ? namespaceOf(storage, cfg.prefix).version : cfg.local?.$version.getState();
   };
-  const currentCache = (request: { cacheVersion?: symbol }) =>
-    !!options.cache && request.cacheVersion === cacheVersion();
+  const currentCache = (request: { cacheVersion?: CacheVersion }) =>
+    !!options.cache && sameVersion(request.cacheVersion, cacheVersion());
   const dedupeKey = (mapped: unknown): string | null => {
     try {
-      return options.cache?.dedupe ? options.cache.key(mapped as Params) : null;
+      return options.cache?.dedupe ? cacheKeyOf(options.cache, mapped) : null;
     } catch {
       return null; // Match lookup failure semantics: execute without sharing.
     }
@@ -309,8 +325,13 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     effect: async (reg, run: Run<Params>) => {
       const { mapped, timeoutMs } = run;
       const { controller, release } = occupy(reg, run.runId, true);
+      // A forced refetch can be admitted on the same mutation clock as an
+      // edit. Take the key version at dispatch, without crossing a full purge.
+      const version =
+        !run.attempts && run.skipLookup && currentCache(run) ? cacheVersion() : run.cacheVersion;
       const done = (result: Result) => ({
         ...run,
+        cacheVersion: version,
         result,
         confirmedWrite: confirmedWrites.has(controller.signal),
       });
@@ -581,14 +602,14 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     params: Params;
     mapped: unknown;
     staleAfter: number;
-    cacheVersion?: symbol;
+    cacheVersion?: CacheVersion;
   };
   const cacheInputs = { stale: $staleAfterSrc, defs: $queryDefaults };
   const lookup = async ({ params, mapped, staleAfter, cacheVersion: version }: Lookup) => {
-    const miss = { params, entry: null, fresh: false };
+    const miss = { params, entry: null, fresh: false, key: undefined };
     const cfg = options.cache;
     const storage = storageOf();
-    if (!cfg || version !== cacheVersion()) return miss;
+    if (!cfg || !sameVersion(version, cacheVersion())) return miss;
     const state = storage && namespaceOf(storage, cfg.prefix);
     if (state?.pending) {
       // Re-enter the scoped graph before accessing storage. A barrier may
@@ -598,15 +619,17 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     }
     if (state?.blocked) return miss;
     const key = cacheKeyOf(cfg, mapped);
+    if (state?.failedKeys?.has(key) || !sameVersion(version, cacheVersion(), key)) return miss;
     const local = storage ? null : cfg.local?.$entries.getState().get(key);
     // A purge can start during the very first get on an opaque adapter.
     if (storage) rememberKey(storage, key);
     const entry = storage ? await storage.get(key) : (local ?? null);
-    if (state && state.version !== version) return miss;
+    if (state && !sameVersion(version, state.version, key)) return miss;
     const trusted = local && !local.restored;
     const hit = entry && (trusted || validForCache(entry.value, params)) ? entry : null;
     return {
       params,
+      key,
       entry: hit,
       fresh: hit !== null && Date.now() - hit.storedAt < staleAfter,
     };
@@ -649,7 +672,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clock: lookupFinished,
     filter: (outcome) => !interrupted(outcome),
     fn: (outcome) => {
-      const result = outcome.status === 'done' && currentCache(outcome.params) ? outcome.result : null;
+      const result =
+        outcome.status === 'done' &&
+        sameVersion(outcome.params.cacheVersion, cacheVersion(), outcome.result?.key)
+          ? outcome.result
+          : null;
       return {
         run: outcome.params.run,
         entry: result?.entry,
@@ -684,19 +711,17 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   const setFx = createEffect({
     name: evName('setFx'),
-    handler: (p: { mapped: unknown; result: Result; cacheVersion?: symbol }) => {
-      if (!options.cache || p.cacheVersion !== cacheVersion()) return;
+    handler: (p: { mapped: unknown; result: Result; cacheVersion?: CacheVersion }) => {
+      if (!options.cache) return;
       const storage = storageOf();
       const key = cacheKeyOf(options.cache, p.mapped);
+      if (!sameVersion(p.cacheVersion, cacheVersion(), key)) return;
       const storedAt = Date.now();
       if (!storage) {
         options.cache.local?.put({ key, value: p.result, storedAt });
         return;
       }
-      return enqueue(namespaceOf(storage, options.cache.prefix), () => {
-        rememberKey(storage, key);
-        return storage.set(key, p.result, storedAt);
-      });
+      return writeEntry(storage, options.cache.prefix, key, { value: p.result, storedAt });
     },
   });
   sample({
@@ -706,7 +731,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
 
   // prefetch: warm the cache without touching $data/$status (cache-only; skips if fresh)
-  type Warm = { params: Params; cacheVersion?: symbol };
+  type Warm = { params: Params; cacheVersion?: CacheVersion };
   const warm = createEvent<Warm>();
   const prefetchWaitFx = createEffect<Warm, void>(async () => {
     await options.barrier?.__.waitFx();
@@ -1042,9 +1067,50 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     .reset(reset);
 
   // The result on screen can belong to a different run than the last start.
-  const $record = createStore<{ mapped: unknown } | null>(null, ign('$record'))
-    .on(snapshots, (_, { mapped }) => ({ mapped }))
+  $record
+    .on(snapshots, (_, { mapped, cacheVersion: version }: Invocation & { mapped: unknown }) => {
+      try {
+        return {
+          mapped,
+          namespace: (version ?? cacheVersion())?.namespace,
+          key: options.cache ? cacheKeyOf(options.cache, mapped) : undefined,
+        };
+      } catch {
+        return { mapped };
+      }
+    })
     .reset(reset);
+  // The mapped value cannot be written back as a raw response. Keep
+  // optimistic reconciliation separate from explicit writes, including rollback.
+  const commit = createEvent<Mapped | null>();
+  $base.on(commit, (_, value) => value);
+  const namespace = () =>
+    $record.getState()?.namespace ?? options.cache?.local?.$version.getState().namespace;
+  const evictFx = createEffect(({ key, namespace }: { key: unknown; namespace?: symbol }) => {
+    const cfg = options.cache;
+    if (
+      !cfg ||
+      namespace !== cacheVersion()?.namespace ||
+      typeof key !== 'string' ||
+      !key.startsWith(cfg.prefix)
+    )
+      return;
+    const storage = storageOf();
+    if (storage) return removeEntry(storage, cfg.prefix, key);
+    cfg.local?.remove(key);
+  });
+  const ownerKey = () => {
+    const record = $record.getState();
+    if (record) return record.key;
+    if (!storageOf()) return options.cache?.$selected?.getState();
+  };
+  sample({
+    clock: [setData, updateData],
+    filter: () => !!options.cache,
+    fn: () => ({ key: ownerKey(), namespace: namespace() }),
+    target: evictFx,
+    batch: false,
+  });
   const layers = createLayers<Mapped>(
     $base,
     combine($record, $dataParams, (record, params) => (record ? record.mapped : (params ?? undefined)), {
@@ -1052,8 +1118,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     }),
     setData,
     reset,
-    (mapped) => (options.cache ? options.cache.key(mapped as Params) : stableStringify(mapped)),
-    purgeRequested,
+    (mapped) => (options.cache ? ownerKey() : stableStringify(mapped)),
+    { commit, evict: evictFx, namespace },
   );
   const $data = layers.$data;
   if (ns) setStoreName($data, $base.shortName);

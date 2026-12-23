@@ -68,8 +68,8 @@ await allSettled(todosQuery.updateData, {
 const todos = scope.getState(todosQuery.$data);
 ```
 
-Эти [локальные изменения](/ru/api/queries#scoped-writes) не перезаписывают
-ответ в кэше. Для правок по результатам мутаций используйте
+Эти [локальные изменения](/ru/api/queries#scoped-writes) удаляют из кэша только
+ответ для отображаемой записи. Для правок по результатам мутаций используйте
 [`update`](/ru/api/mutations#update) или [`optimisticUpdate`](/ru/recipes/optimistic).
 
 ## gcTime?

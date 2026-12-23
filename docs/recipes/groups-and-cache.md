@@ -68,7 +68,7 @@ await allSettled(todosQuery.updateData, {
 const todos = scope.getState(todosQuery.$data);
 ```
 
-These [local edits](/api/queries#scoped-writes) leave cached responses untouched.
+These [local edits](/api/queries#scoped-writes) evict only the displayed record’s cached response.
 For mutation-driven edits use [`update`](/api/mutations#update) or
 [`optimisticUpdate`](/recipes/optimistic).
 

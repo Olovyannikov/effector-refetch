@@ -162,9 +162,16 @@ The updater reads the confirmed value in this scope before optimistic edits.
 Pending edits are applied again on top of the new value. If a mutation rolls
 back, your local edit survives.
 
-Writes preserve `$dataParams` and `$status`. They do not start a request or
-replace the response in the cache. A later `start` can serve that cached response.
-Use `refresh` to fetch fresh data or `reset` to restore the initial data and status.
+Writes preserve `$dataParams` and `$status` without starting a request. Both events,
+`setQueryData` and `update` evict **only the displayed record's raw response**. The value
+after `mapData` can have a different shape, so the library keeps it out of raw storage.
+The next `start` for that key fetches again unless another request has filled the cache.
+
+For example, if A stays visible after B fails to load, an edit evicts A. The key reflects
+the original `mapParams`, `source` and `cache.key`. A later source change does not relabel A.
+With `cache.serialize: true` the automatic cache transfers this key in the snapshot.
+If the key is unknown, edits stay local. This includes edits before the first result,
+after `reset` or after restoring only query data and a separate adapter snapshot.
 
 Use either event as a `sample` target. In components, use
 [`useUnit(query)` or `useQuery(query)`](/api/bindings). For function-valued data,

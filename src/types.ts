@@ -405,9 +405,9 @@ export type QueryState<Params, Data, Error> = {
 );
 
 type QueryWrites<Data> = {
-  /** Replace the confirmed mapped value in the current scope without fetching. */
+  /** Replace the confirmed value and evict its cached raw response without fetching. */
   readonly setData: EventCallable<Data>;
-  /** Transform the scoped, confirmed value before pending optimistic edits are applied. */
+  /** Edit the confirmed value before optimistic layers and evict its cached raw response. */
   readonly updateData: EventCallable<(prev: Data) => Data>;
 };
 
