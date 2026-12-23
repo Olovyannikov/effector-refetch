@@ -412,8 +412,12 @@ The cache tracks edited keys until the namespace is purged.
 
 ### Clearing the cache on logout
 
+To reset every query in a factory and purge its caches together, use
+[`factory.reset`](/recipes/groups-and-cache#group-reset).
+
 `cache.purge` clears entries and prevents earlier responses, including `prefetch` and
-`fillOnAbort`, from filling the cache again. Connect the same event to `reset` to cancel
+`fillOnAbort`, from filling the cache again. It also cancels that query’s prefetches waiting
+at a barrier, even if the barrier stays locked. Connect the same event to `reset` to cancel
 active runs and restore the initial on-screen data as well.
 
 ```ts

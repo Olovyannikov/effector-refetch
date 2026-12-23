@@ -21,7 +21,7 @@ invalidate({ predicate: (q) => q === todos });
 ```
 
 `invalidate` — обычное событие: scope-корректное и композируемое,
-`sample({ clock: loggedOut, target: invalidate })`. Перезапрашиваются только запросы, которые
+`sample({ clock: refreshClicked, target: invalidate })`. Перезапрашиваются только запросы, которые
 уже выполнялись, с их последними параметрами.
 
 В SSR и тестах у него необязательный payload, поэтому `allSettled` требует явный `params`:
@@ -51,6 +51,45 @@ await allSettled(cancel, { scope }); // SSR и тесты
 
 Его естественная пара — аборт фреймворка в SSR-лоадере, см.
 [Отмену запросов](/ru/recipes/cancellation#мост-для-внешнего-abortsignal-ssr-лоадеры).
+
+## Сброс группы при выходе из аккаунта {#group-reset}
+
+Соберите запросы с данными пользователя в одной фабрике. При выходе или смене аккаунта
+вызовите событие `reset` до загрузки данных следующего пользователя.
+
+```ts
+import { allSettled, createEvent, fork, sample } from 'effector';
+import { createQueryFactory } from 'effector-refetch';
+
+const loggedOut = createEvent();
+const session = createQueryFactory({ cache: true });
+const profile = session.createQuery({ handler: (id: number) => ({ id }) });
+const orders = session.createQuery({ handler: (id: number) => [id] });
+
+sample({ clock: loggedOut, target: session.reset });
+
+const scope = fork();
+await allSettled(profile.start, { scope, params: 7 });
+await allSettled(orders.prefetch, { scope, params: 7 });
+await allSettled(loggedOut, { scope });
+```
+
+В этом примере `profile.$data` снова станет `null`, а из кэша исчезнут обе записи,
+включая заранее загруженные заказы. Сброс отменяет активные запросы и те, что ждут
+в очереди или у барьера. Каждый запрос возвращается в исходное состояние с учётом
+`initialData`. Ошибки и параметры очищаются. Мутации сохраняют своё состояние.
+Сброс не запускает новые запросы. Запоздалые ответы, в том числе от `prefetch`,
+не заполнят кэш снова.
+
+Чтобы вызвать сброс напрямую и дождаться асинхронной очистки, используйте
+`await allSettled(session.reset, { scope })`. У каждого форка свой автоматический кэш.
+Если два запроса или форка используют общий адаптер и пространство имён,
+[очистка этого пространства](/ru/api/queries#очистка-при-выходе-из-аккаунта)
+затронет оба. Для общедоступных данных, которые нужно сохранить при выходе,
+выделите отдельную фабрику и пространство имён.
+
+`session.cancel()` сохраняет данные и кэш. Вызов `profile.reset()` возвращает
+один запрос в исходное состояние и сохраняет его кэш.
 
 ## Чтение и запись данных запроса
 

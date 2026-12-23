@@ -21,7 +21,7 @@ invalidate({ predicate: (q) => q === todos });
 ```
 
 `invalidate` is a plain event — scope-correct and composable:
-`sample({ clock: loggedOut, target: invalidate })`. Only queries that have already run are
+`sample({ clock: refreshClicked, target: invalidate })`. Only queries that have already run are
 refetched, with their last params.
 
 In SSR / tests it carries an optional payload, so `allSettled` needs `params` spelled out:
@@ -51,6 +51,42 @@ not registered by the factory and are unaffected.
 
 Its natural pair is a framework abort in an SSR loader — see
 [Cancelling requests](/recipes/cancellation#bridging-an-outside-abortsignal-ssr-loaders).
+
+## Reset a group on logout {#group-reset}
+
+Group account-specific queries in one factory. On logout or account change, send its
+`reset` event before loading the next user's data.
+
+```ts
+import { allSettled, createEvent, fork, sample } from 'effector';
+import { createQueryFactory } from 'effector-refetch';
+
+const loggedOut = createEvent();
+const session = createQueryFactory({ cache: true });
+const profile = session.createQuery({ handler: (id: number) => ({ id }) });
+const orders = session.createQuery({ handler: (id: number) => [id] });
+
+sample({ clock: loggedOut, target: session.reset });
+
+const scope = fork();
+await allSettled(profile.start, { scope, params: 7 });
+await allSettled(orders.prefetch, { scope, params: 7 });
+await allSettled(loggedOut, { scope });
+```
+
+Here `profile.$data` returns to `null` and both cache entries are gone, including the
+prefetched orders. The reset cancels active, queued and barrier-blocked calls, restores
+each query's initial state (including `initialData`) and clears errors and params.
+It leaves mutations alone and never refetches. Late responses and prefetches cannot
+refill the cleared entries.
+
+Use `await allSettled(session.reset, { scope })` to trigger the reset directly and wait
+for asynchronous cleanup. Automatic caches are isolated by fork. If two queries or forks
+share an adapter and namespace, [purging that namespace](/api/queries#clearing-the-cache-on-logout)
+affects both. Keep public data in a separate factory and namespace to retain it across logouts.
+
+`session.cancel()` preserves data and cache entries. An individual `profile.reset()`
+restores the query's initial state and keeps its cache.
 
 ## Reading and writing query data
 
