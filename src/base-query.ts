@@ -7,6 +7,7 @@ import {
   is,
   merge,
   sample,
+  scopeBind,
   setStoreName,
   type Effect,
   type Event,
@@ -27,6 +28,8 @@ import type {
   CreateQueryConfig,
   CreateQueryHandlerConfig,
   Query,
+  QueryCache,
+  QueryCacheEntry,
   SourcedConfig,
 } from './types';
 import { AbortError } from './abort';
@@ -584,13 +587,14 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const staleServe = createEvent<{ params: Params; mapped: unknown; result: Result }>(evName('staleServe'));
   // Invalid cache candidates are misses. Only a foreground request reports
   // validation failures through the public query lifecycle.
-  const validForCache = (result: unknown, params: Params) => {
+  const validationErrors = (result: unknown, params: Params) => {
     try {
-      return !options.validate || options.validate(result, params) === null;
-    } catch {
-      return false;
+      return options.validate?.(result, params) ?? null;
+    } catch (e) {
+      return [e instanceof globalThis.Error ? e.message : String(e)];
     }
   };
+  const validForCache = (result: unknown, params: Params) => validationErrors(result, params) === null;
 
   // The fork override and explicit adapters own their entries exclusively.
   // Read the automatic store inside the scoped effect before its first await.
@@ -709,19 +713,25 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     run.key == null || run.skipLookup ? active : updateRun(active, run, { skipLookup: true }),
   );
 
+  const writeKey = (key: string, value: Result, replace = false) => {
+    const cfg = options.cache!;
+    const storage = storageOf();
+    const storedAt = Date.now();
+    if (storage) return writeEntry(storage, cfg.prefix, key, { value, storedAt }, replace);
+    cfg.local?.put({ key, value, storedAt, replace });
+  };
+  const removeKey = (key: string) => {
+    const cfg = options.cache!;
+    const storage = storageOf();
+    if (storage) return removeEntry(storage, cfg.prefix, key);
+    cfg.local?.remove(key);
+  };
   const setFx = createEffect({
     name: evName('setFx'),
     handler: (p: { mapped: unknown; result: Result; cacheVersion?: CacheVersion }) => {
       if (!options.cache) return;
-      const storage = storageOf();
       const key = cacheKeyOf(options.cache, p.mapped);
-      if (!sameVersion(p.cacheVersion, cacheVersion(), key)) return;
-      const storedAt = Date.now();
-      if (!storage) {
-        options.cache.local?.put({ key, value: p.result, storedAt });
-        return;
-      }
-      return writeEntry(storage, options.cache.prefix, key, { value: p.result, storedAt });
+      if (sameVersion(p.cacheVersion, cacheVersion(), key)) return writeKey(key, p.result);
     },
   });
   sample({
@@ -729,6 +739,53 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     filter: () => !!options.cache,
     target: setFx,
   });
+
+  // These effects never enter request admission or the visible query lifecycle.
+  // Keep the units lazy for operations that never need explicit cache access.
+  function createCacheAccess(): QueryCache<Params, Result> {
+    type Hit = QueryCacheEntry<Result> | null;
+    type Read = { request: Lookup; result: Awaited<ReturnType<typeof lookup>>; source: unknown };
+    const finishReadFx = createEffect(({ request, result, source }: Read): Hit | Promise<Hit> => {
+      if (
+        cacheLocked() ||
+        request.epoch !== epoch() ||
+        !Object.is(source, $mapSrc.getState()) ||
+        !sameVersion(request.cacheVersion, cacheVersion(), result?.key)
+      )
+        return null;
+      // A pending adapter write completed. Retry inside the original scope.
+      if (!result) return read(request.params);
+      if (!result.entry) return null;
+      return { value: result.entry.value as Result, storedAt: result.entry.storedAt, fresh: result.fresh };
+    });
+    async function read(params: Params): Promise<Hit> {
+      if (!options.cache || cacheLocked()) return null;
+      const source = $mapSrc.getState();
+      const request: Lookup = {
+        params,
+        mapped: mapOf(params, source),
+        epoch: epoch(),
+        cacheVersion: cacheVersion(),
+        staleAfter: staleOf($staleAfterSrc.getState(), $queryDefaults.getState()),
+      };
+      const finish = scopeBind(finishReadFx, { safe: true });
+      return finish({ request, source, result: await lookup(request) });
+    }
+    const keyOf = (params: Params) => {
+      if (!options.cache || cacheLocked()) throw new Error('Query cache is disabled or locked');
+      return cacheKeyOf(options.cache, mapOf(params, $mapSrc.getState()));
+    };
+    const readFx = createEffect<Params, Hit, unknown>(read);
+    const writeFx = createEffect<{ params: Params; value: Result }, void, unknown>(({ params, value }) => {
+      const key = keyOf(params);
+      const errors = validationErrors(value, params);
+      if (errors) throw new ValidationError(errors, value);
+      return writeKey(key, value, true);
+    });
+    const removeFx = createEffect<Params, void, unknown>((params) => removeKey(keyOf(params)));
+    return { read: readFx, write: writeFx, remove: removeFx };
+  }
+  let cacheAccess: QueryCache<Params, Result> | undefined;
 
   // prefetch: warm the cache without touching $data/$status (cache-only; skips if fresh)
   type Warm = { params: Params; cacheVersion?: CacheVersion };
@@ -853,18 +910,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // re-evaluated across the two branches (and the error-message build).
   const checked = sample({
     clock: rawDone,
-    fn: (r) => {
-      // a throwing contract/validate is a validation failure, not a dead propagation
-      let errors: string[] | null = null;
-      if (options.validate) {
-        try {
-          errors = options.validate(r.result, r.params);
-        } catch (e) {
-          errors = [e instanceof globalThis.Error ? e.message : String(e)];
-        }
-      }
-      return { ...r, errors };
-    },
+    fn: (r) => ({ ...r, errors: validationErrors(r.result, r.params) }),
   });
   sample({
     clock: checked,
@@ -1095,9 +1141,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       !key.startsWith(cfg.prefix)
     )
       return;
-    const storage = storageOf();
-    if (storage) return removeEntry(storage, cfg.prefix, key);
-    cfg.local?.remove(key);
+    return removeKey(key);
   });
   const ownerKey = () => {
     const record = $record.getState();
@@ -1317,6 +1361,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   return {
     ...triggers,
+    get cache() {
+      return (cacheAccess ??= createCacheAccess());
+    },
     prefetch: prefetch as EventCallable<Params>,
     $state,
     $data,
