@@ -24,6 +24,7 @@ pnpm install
 | скрипт               | что делает                                                    |
 | -------------------- | ------------------------------------------------------------- |
 | `pnpm build`         | Сборка библиотеки (`dist/`) — все точки входа + `.d.ts`       |
+| `pnpm bench:cache`   | [Сравнение настроек кэша](/ru/guide/cache-benchmarks)         |
 | `pnpm typecheck`     | `tsc --noEmit`                                                |
 | `pnpm lint`          | ESLint (вкл. `eslint-plugin-effector`)                        |
 | `pnpm format`        | Prettier (запись; `format:check` — только проверка)           |
@@ -83,14 +84,14 @@ npx tsx examples/graphql.ts
 
 Воркфлоу в `.github/workflows/`:
 
-| Воркфлоу              | Триггер       | Что делает                                                                    |
-| --------------------- | ------------- | ----------------------------------------------------------------------------- |
-| `ci.yml`              | push / PR     | typecheck · lint · format:check · test (coverage) · build · attw · size-limit |
-| `release.yml`         | push в `main` | changesets: открывает PR «Version Packages»; при его мерже публикует в npm    |
-| `docs.yml`            | push в `main` | собирает доку и деплоит на GitHub Pages (через Actions-артефакт)              |
-| `pr-preview.yml`      | pull_request  | собирает доку PR и грузит её скачиваемым артефактом                           |
-| `pkg-pr-new.yml`      | push / PR     | публикует канарейку через pkg.pr.new                                          |
-| `release-codemod.yml` | ручной запуск | публикует пакет `effector-refetch-codemod` (из `codemod/`) в npm              |
+| Воркфлоу              | Триггер       | Что делает                                                                                    |
+| --------------------- | ------------- | --------------------------------------------------------------------------------------------- |
+| `ci.yml`              | push / PR     | typecheck · lint · format:check · test (coverage) · build · проверка кэша · attw · size-limit |
+| `release.yml`         | push в `main` | changesets: открывает PR «Version Packages»; при его мерже публикует в npm                    |
+| `docs.yml`            | push в `main` | собирает доку и деплоит на GitHub Pages (через Actions-артефакт)                              |
+| `pr-preview.yml`      | pull_request  | собирает доку PR и грузит её скачиваемым артефактом                                           |
+| `pkg-pr-new.yml`      | push / PR     | публикует канарейку через pkg.pr.new                                                          |
+| `release-codemod.yml` | ручной запуск | публикует пакет `effector-refetch-codemod` (из `codemod/`) в npm                              |
 
 ### Что нужно включить в репозитории один раз
 
