@@ -45,7 +45,7 @@ function restoreEntries(snapshot: Snapshot | Entries) {
 // Each query owns a store. Never mutate its initial value or a snapshot
 // held by an in-flight reader. Reads do not touch the store.
 export function createEntryStore(name?: string) {
-  const put = createEvent<CacheEntry & { key: string }>();
+  const put = createEvent<CacheEntry & { key: string; replace?: boolean }>();
   const clear = createEvent();
   const remove = createEvent<string>();
   const $entries = createStore<Entries, Snapshot>(new Entries(), {
@@ -62,7 +62,8 @@ export function createEntryStore(name?: string) {
     .reset(clear);
   const $version = createStore(initialVersion(), { serialize: 'ignore' })
     .on(clear, initialVersion)
-    .on(remove, edited);
+    .on(remove, edited)
+    .on(put, (version, { key, replace }) => (replace ? edited(version, key) : version));
   return { $entries, put, clear, remove, $version };
 }
 
@@ -126,8 +127,15 @@ async function enqueue(state: Namespace, task: () => void | Promise<void>) {
   }
 }
 
-export function writeEntry(adapter: CacheAdapter, prefix: string, key: string, entry: CacheEntry) {
+export function writeEntry(
+  adapter: CacheAdapter,
+  prefix: string,
+  key: string,
+  entry: CacheEntry,
+  replace = false,
+) {
   const state = namespaceOf(adapter, prefix);
+  if (replace) state.version = edited(state.version, key);
   return enqueue(state, async () => {
     rememberKey(adapter, key);
     await adapter.set(key, entry.value, entry.storedAt);

@@ -382,6 +382,46 @@ const preview = createQuery({ name: 'preview', effect: previewFx, cache });
 `purgePrefix(prefix)` или `dump()`. Без этих методов библиотека может удалить только те ключи,
 которые читала, записывала или восстанавливала через `hydrate` в этом экземпляре адаптера.
 
+### Работа с одной записью кэша {#cache-entry}
+
+Через `query.cache` можно прочитать, записать или удалить ответ, даже если на экране другая запись.
+Все три эффекта принимают публичные параметры запроса. Запрос вызывает `mapParams` с текущим
+значением `source` в этом скоупе и использует тот же ключ, пространство имён и адаптер, что и `start`.
+
+```ts
+import { fork, scopeBind } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const profile = createQuery({
+  handler: (id: number) => ({ id, name: 'Ada' }),
+  mapData: ({ result }) => result.name,
+  cache: { staleAfter: 30_000 },
+});
+
+const scope = fork();
+const write = scopeBind(profile.cache.write, { scope });
+const read = scopeBind(profile.cache.read, { scope });
+const remove = scopeBind(profile.cache.remove, { scope });
+
+await write({ params: 7, value: { id: 7, name: 'Grace' } });
+const entry = await read(7);
+if (entry?.fresh) console.log(entry.value.name); // Grace
+await remove(7);
+```
+
+- `read(params)` возвращает `null`, если записи нет или данные из внешнего кэша не прошли проверку.
+  При попадании в кэш вы получите исходный ответ `value` до `mapData`, время записи `storedAt`
+  в миллисекундах и признак свежести `fresh` по правилу `staleAfter`. Если в кэше сохранён `null`,
+  вернётся объект с `value: null`. Чтение устаревших данных не запускает запрос.
+- `write({ params, value })` проверяет исходный ответ через `contract` и `validate`, затем заменяет запись
+  и обновляет время. При ошибке проверки эффект завершается с `ValidationError`, старая запись сохраняется.
+- `remove(params)` удаляет только эту запись. Запоздалые ответы не отменят запись или удаление.
+
+Эффекты не меняют `$data` и не вызывают события жизненного цикла запроса. Ошибки адаптера попадают
+в `fail` вызванного эффекта. Если кэш отключён или барьер закрыл доступ, `read` возвращает `null`,
+а `write` и `remove` сразу завершаются с ошибкой. Если во время чтения кэш очистили или барьер
+закрылся, `read` тоже вернёт `null`. Кэш запоминает изменённые ключи до очистки пространства имён.
+
 ### Очистка при выходе из аккаунта
 
 `cache.purge` очищает записи и не даёт старым ответам, включая `prefetch` и `fillOnAbort`,

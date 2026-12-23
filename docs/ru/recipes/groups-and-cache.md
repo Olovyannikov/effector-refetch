@@ -72,6 +72,9 @@ const todos = scope.getState(todosQuery.$data);
 ответ для отображаемой записи. Для правок по результатам мутаций используйте
 [`update`](/ru/api/mutations#update) или [`optimisticUpdate`](/ru/recipes/optimistic).
 
+Чтобы изменить ответ в кэше по параметрам и сохранить данные на экране, используйте
+[`query.cache`](/ru/api/queries#cache-entry).
+
 ## gcTime?
 
 TanStack-овский `gcTime` выгружает записи кэша, когда у них не осталось наблюдателей.

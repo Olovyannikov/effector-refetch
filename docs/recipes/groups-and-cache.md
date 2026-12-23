@@ -72,6 +72,9 @@ These [local edits](/api/queries#scoped-writes) evict only the displayed recordâ
 For mutation-driven edits use [`update`](/api/mutations#update) or
 [`optimisticUpdate`](/recipes/optimistic).
 
+To change a cached response by params without changing the displayed data, use
+[`query.cache`](/api/queries#cache-entry).
+
 ## gcTime?
 
 TanStack's `gcTime` evicts cache entries once they have no observers. effector-refetch

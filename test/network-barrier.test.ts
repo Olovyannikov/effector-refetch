@@ -55,6 +55,8 @@ describe('createNetworkBarrier', () => {
       try {
         await allSettled(q.prefetch, { scope, params: 1 });
         goOffline();
+        const entry = await allSettled(q.cache.read, { scope, params: 1 });
+        expect(entry).toMatchObject({ status: 'done', value: allowOfflineCache ? { value: 1 } : null });
         const cached = allSettled(q.start, { scope, params: 1 });
         const miss = allSettled(q.start, { scope, params: 2 });
         await tick();
