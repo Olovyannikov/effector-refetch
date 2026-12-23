@@ -2,7 +2,7 @@ import { combine, sample } from 'effector';
 import type { ParamsOf, Query, ResultOf } from './types';
 
 // Connections use public params and results regardless of the underlying effect params.
-type PublicQuery<P, E = any, M = any> = Query<P, any, E, M, M | null, any>;
+type PublicQuery<P, E = any, M = any> = Query<P, any, E, M, any, any>;
 type SourceCtx<P, R> = { result: R; params: P | null };
 
 interface SingleNoParams<SP, SR, SE> {

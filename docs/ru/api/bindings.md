@@ -22,7 +22,7 @@ const { data, pending, refetch } = useUnit(userQuery);
 ```
 
 `useUnit(query)` отдаёт `{ data, error, status, pending, inFlight, fetching, isInitialLoading, isRefetching,
-stale, enabled, params, dataParams, errorParams, start, refetch, refresh, reset, cancel }`. `isInitialLoading` — прогон
+stale, enabled, params, dataParams, errorParams, start, refetch, refresh, setData, updateData, reset, cancel }`. `isInitialLoading` — прогон
 без реальных данных (скелетон); `isRefetching` — прогон поверх имеющихся данных (спиннер).
 
 В `useUnit(query)` и `useQuery(query)` поле `dataParams` относится к отображаемым данным,
@@ -32,6 +32,10 @@ stale, enabled, params, dataParams, errorParams, start, refetch, refresh, reset,
 а `fetching` — выполняется ли сейчас эффект. В React это значения, в Vue — refs,
 в Solid — функции доступа. Например, за закрытым барьером `pending` может быть
 `true`, а `fetching` — `false`.
+
+Оба хука привязывают [`setData` и `updateData`](/ru/api/queries#scoped-writes)
+к скоупу компонента. Например, `updateData((prev) => prev.trim())` изменяет
+строку в этом скоупе, если у запроса задано `initialData: ''`.
 
 ## Хелперы useQuery
 

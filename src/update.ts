@@ -8,7 +8,7 @@ export type Patchable<QM, Data extends QM | null = QM | null> = {
   __: { setData: EventCallable<QM | null> };
 };
 
-type DoneTrigger<P, R> = Query<P, any, any, R, R | null, any> | Mutation<P, any, any, R>;
+type DoneTrigger<P, R> = Query<P, any, any, R, any, any> | Mutation<P, any, any, R>;
 
 export interface UpdateFromOperation<QM, P, R, Data extends QM | null = QM | null> {
   /** Query (or infinite query) whose data is patched. */

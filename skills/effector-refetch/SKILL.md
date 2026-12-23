@@ -181,7 +181,9 @@ the cache by the mapped params — a hand-rolled `attach` leaves the cache on pu
 `cache: true` uses private memory per query and fork with `staleAfter: Infinity`. Adapters: `inMemoryCache`,
 `localStorageCache`, `sessionStorageCache`, `voidCache`. Options: `staleAfter`, `key`,
 `swr` (serve stale then revalidate), `dedupe` (coalesce in-flight by key).
-`getQueryData`/`setQueryData` read/write the cache imperatively.
+`getQueryData` and `setQueryData` access current query data. For an explicit fork use
+`scope.getState(query.$data)`, `allSettled(query.setData, { scope, params: value })` or
+`allSettled(query.updateData, { scope, params: updater })`. Edits leave cached responses untouched.
 
 ## Pagination
 
@@ -269,5 +271,4 @@ Barriers/browser helpers (`refetchOnWindowFocus`, `refetchOnReconnect`) use the 
 - Using module-level `$store.getState()` in app/SSR code — read via `scope.getState` instead.
 - `await allSettled(query.start, ...)` when the query polls / is barrier-gated → it hangs.
 - Forgetting bindings return refs (Vue) / accessors (Solid) — call them, don't read raw.
-- Reaching into `query.__` (e.g. `__.setData`) in app code — prefer public triggers; `__` is for
-  advanced/streaming seams only.
+- Use `query.setData` and `query.updateData` for scoped edits. Keep `query.__` out of application code.

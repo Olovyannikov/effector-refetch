@@ -111,6 +111,8 @@ describe('public API surface', () => {
       'refresh',
       'refetch',
       'prefetch',
+      'setData',
+      'updateData',
       'reset',
       'cancel',
     ] as const) {

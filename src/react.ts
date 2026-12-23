@@ -33,6 +33,8 @@ export interface UseQueryResult<Params, Mapped, Error, Data = Mapped | null> {
   refetch: (params: Params) => void;
   reset: () => void;
   cancel: () => void;
+  setData: (value: Data) => void;
+  updateData: (updater: (prev: Data) => Data) => void;
 }
 
 /**
@@ -68,6 +70,8 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     refetch: query.refetch,
     reset: query.reset,
     cancel: query.cancel,
+    setData: query.setData,
+    updateData: query.updateData,
   });
 
   // refetch-stale-on-mount (with the last params), opt-in.
@@ -96,7 +100,8 @@ interface Entry {
   promise?: Promise<void>;
   result?: { ok: boolean; value: unknown };
   users: number;
-  expiry?: ReturnType<typeof setTimeout>;
+  // Browser timers are numbers. Node timers can also release the event loop.
+  expiry?: ReturnType<typeof setTimeout> & { unref?: () => void };
 }
 
 // Reset replaces the query's generation. Forks and generations can both be collected.
@@ -117,7 +122,7 @@ const readKey = (params: unknown, mapped: unknown) => stableStringify({ params, 
 
 /** Client Suspense reads share pending work within a fork and parameter key. */
 export function useSuspenseQuery<Params, Result, Error, Mapped>(
-  query: Query<Params, Result, Error, Mapped, Mapped | null, any>,
+  query: Query<Params, Result, Error, Mapped, any, any>,
   ...args: [Params] extends [void] ? [] : [Params]
 ): Mapped {
   const scope = useProvidedScope();

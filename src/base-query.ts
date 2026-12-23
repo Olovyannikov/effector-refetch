@@ -1135,18 +1135,21 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     fn: (id, list) => ({ params: list[0].params, runId: id + 1 }),
     target: started,
   });
-  const refetch = refresh;
-
-  return {
+  const triggers = {
     start: start as EventCallable<Params>,
     startAsync,
-    $state,
     refresh: refresh as EventCallable<Params>,
-    refetch: refetch as EventCallable<Params>,
-    prefetch: prefetch as EventCallable<Params>,
+    refetch: refresh as EventCallable<Params>,
+    setData,
+    updateData,
     reset,
     cancel,
+  };
 
+  return {
+    ...triggers,
+    prefetch: prefetch as EventCallable<Params>,
+    $state,
     $data,
     $error,
     $status,
@@ -1204,12 +1207,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     '@@unitShape': () => ({
       state: $state,
       ...stateFields,
-      start: start as EventCallable<Params>,
-      startAsync,
-      refetch: refetch as EventCallable<Params>,
-      refresh: refresh as EventCallable<Params>,
-      reset,
-      cancel,
+      ...triggers,
     }),
 
     '@@trigger': makeTrigger(finishedDone, evName('asTrigger')),

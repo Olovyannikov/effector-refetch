@@ -82,8 +82,8 @@ const $localShift = createStore(0)
 Read it where the offset is built (a `source` store on the page effect, or in your own
 `fetchNext` wrapper) — `getNextPageParam` is a pure callback and must not read stores.
 
-**Patch the pages and keep the params honest.** `update` / `optimisticUpdate` write through
-`__.setData`, which re-derives the cursors from the patched pages:
+Use `update` or `optimisticUpdate` to edit existing pages. The infinite query
+recomputes cursors when the changes are confirmed.
 
 ```ts
 update({

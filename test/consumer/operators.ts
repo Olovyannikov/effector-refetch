@@ -1,5 +1,5 @@
 // The consumer project resolves the package's exports without the root tsconfig's source paths.
-import { createEffect, createStore, type Effect, type Event, type Store } from 'effector';
+import { createEffect, createStore, type Effect, type Event, type EventCallable, type Store } from 'effector';
 import {
   type QueryInspect,
   type RunStarted,
@@ -169,6 +169,7 @@ expectAssignable<string | null>(useVueQuery(name).errorParams.value);
 expectAssignable<string | null>(useSolidQuery(name).dataParams());
 expectAssignable<string>(useReactQuery(name).data);
 expectAssignable<string>(useSuspenseQuery(name, '1'));
+expectAssignable<string>(useSuspenseQuery<string, User, Failure, string>(name, '1'));
 // @ts-expect-error Suspense takes the public key, not the mapped effect params
 useSuspenseQuery(name, 1);
 expectAssignable<string>(useVueQuery(name).data.value);
@@ -230,3 +231,29 @@ attachQueryLogger(save);
 save.effect = fetchUserFx;
 // @ts-expect-error the inspection stream belongs to the operation
 name.inspect = name.__.inspect;
+
+// Public writes use the confirmed mapped data type, including initialData.
+expectAssignable<EventCallable<string>>(name.setData);
+expectAssignable<EventCallable<(prev: string) => string>>(name.updateData);
+name.updateData((prev) => prev.toUpperCase());
+unseeded.setData(null);
+unseeded.updateData((prev) => prev?.trim() ?? null);
+nullable.setData(null);
+names.updateData((prev) => [...prev, 'Grace']);
+// @ts-expect-error a seeded query cannot be cleared with null
+name.setData(null);
+// @ts-expect-error a seeded updater cannot return null
+name.updateData(() => null);
+// @ts-expect-error the public write expects the mapped name
+name.setData(guest);
+// @ts-expect-error an unseeded updater must handle null
+unseeded.updateData((prev) => prev.trim());
+// @ts-expect-error an updater must return the mapped array
+names.updateData(() => [1]);
+update({ query: name, on: byId, fn: ({ result }) => result.name });
+for (const bound of [useReactQuery(name), useVueQuery(name), useSolidQuery(name)]) {
+  bound.setData('Grace');
+  bound.updateData((prev) => prev.trim());
+  // @ts-expect-error bound writes preserve non-null data
+  bound.setData(null);
+}

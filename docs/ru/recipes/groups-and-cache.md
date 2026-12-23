@@ -52,28 +52,25 @@ await allSettled(cancel, { scope }); // SSR и тесты
 Его естественная пара — аборт фреймворка в SSR-лоадере, см.
 [Отмену запросов](/ru/recipes/cancellation#мост-для-внешнего-abortsignal-ssr-лоадеры).
 
-## Императивные чтение и запись кэша
+## Чтение и запись данных запроса
 
-```ts
-import { getQueryData, setQueryData } from 'effector-refetch';
-
-const todos = getQueryData(todosQuery); // текущее $data
-setQueryData(todosQuery, (prev) => [...(prev ?? []), newTodo]); // значение или (prev) => next
-```
-
-Они читают/пишут no-scope-стор — для одно-клиентского приложения. Апдейтер
-`(prev) => next` применяется внутри редьюсера стора (`__.updateData`), поэтому `prev`
-читается без `getState`. В scope-коде читайте `scope.getState(query.$data)`, а пишите в
-scope так:
+Вне скоупа `getQueryData` и `setQueryData` работают с глобальным состоянием
+запроса. Для записи в конкретный форк используйте публичные события запроса.
 
 ```ts
 import { allSettled } from 'effector';
 
-allSettled(todosQuery.__.updateData, { scope, params: (prev) => [...(prev ?? []), newTodo] });
+await allSettled(todosQuery.setData, { scope, params: [firstTodo] });
+await allSettled(todosQuery.updateData, {
+  scope,
+  params: (prev) => [...(prev ?? []), newTodo],
+});
+const todos = scope.getState(todosQuery.$data);
 ```
 
-Для правок от мутаций предпочитайте операторы [`update`](/ru/api/mutations#update) /
-[`optimisticUpdate`](/ru/recipes/optimistic) (они scope-корректны).
+Эти [локальные изменения](/ru/api/queries#scoped-writes) не перезаписывают
+ответ в кэше. Для правок по результатам мутаций используйте
+[`update`](/ru/api/mutations#update) или [`optimisticUpdate`](/ru/recipes/optimistic).
 
 ## gcTime?
 

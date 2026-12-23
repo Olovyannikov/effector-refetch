@@ -83,3 +83,7 @@ changelog. Из заметного:
 - Адаптеры web-storage теперь принимают **объект опций**: `localStorageCache({ version, maxAge })` (раньше — строку-префикс).
 - В запросах и мутациях замените `__.effect` на `effect`, а `__.inspect` на `inspect`.
   Старые пути помечены как устаревшие и пока ссылаются на те же объекты.
+- В обычных запросах замените `query.__.setData` и `query.__.updateData` на
+  [`query.setData` и `query.updateData`](/ru/api/queries#scoped-writes).
+  Если `initialData` исключает `null`, укажите `typeof query` или точный тип
+  данных в пятом параметре `Query`. Тип с `null` разрешил бы небезопасную запись.

@@ -31,6 +31,8 @@ export interface UseQuerySolidResult<Params, Mapped, Error, Data = Mapped | null
   refetch: (params: Params) => void;
   reset: () => void;
   cancel: () => void;
+  setData: (value: Data) => void;
+  updateData: (updater: (prev: Data) => Data) => void;
 }
 
 /**
@@ -68,6 +70,8 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     refetch: query.refetch,
     reset: query.reset,
     cancel: query.cancel,
+    setData: query.setData,
+    updateData: query.updateData,
   });
 
   // refetch-stale-on-mount (with the last params), opt-in
@@ -103,5 +107,7 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     refetch: triggers.refetch,
     reset: triggers.reset,
     cancel: triggers.cancel,
+    setData: triggers.setData,
+    updateData: triggers.updateData,
   };
 }

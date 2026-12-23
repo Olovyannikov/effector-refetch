@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, it, expect } from 'vitest';
-import { createRoot } from 'solid-js';
-import { createEffect } from 'effector';
+import { createComponent, createRoot } from 'solid-js';
+import { createEffect, fork } from 'effector';
+import { Provider } from 'effector-solid';
 import { createQuery } from '../src';
 import { useQuery } from '../src/solid';
 
@@ -13,6 +14,25 @@ async function until(predicate: () => boolean) {
 }
 
 describe('useQuery — Solid binding', () => {
+  it('binds both data writes to the provided scope', () => {
+    const query = createQuery({ handler: async () => 0, initialData: 0 });
+    const scope = fork();
+    createRoot((dispose) => {
+      createComponent(Provider, {
+        value: scope,
+        get children() {
+          const { setData, updateData } = useQuery(query);
+          setData(1);
+          updateData((prev) => prev + 1);
+          return null;
+        },
+      });
+      expect(scope.getState(query.$data)).toBe(2);
+      expect(query.$data.getState()).toBe(0);
+      dispose();
+    });
+  });
+
   it('exposes reactive accessors and a bound start trigger', async () => {
     const fx = createEffect(async (id: number) => `user-${id}`);
     const query = createQuery({ effect: fx });

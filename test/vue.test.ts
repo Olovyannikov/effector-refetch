@@ -56,6 +56,35 @@ describe('useUnit(query) — Vue binding', () => {
     expect(calls).toBe(2);
   });
 
+  it('binds both data writes to the provided scope', async () => {
+    const query = createQuery({ handler: async () => 0, initialData: 0 });
+    const scope = fork();
+    const wrapper = mountWithScope(
+      defineComponent({
+        setup() {
+          const { data, setData, updateData } = useQuery(query);
+          return () =>
+            h(
+              'button',
+              {
+                onClick: () => {
+                  setData(1);
+                  updateData((prev) => prev + 1);
+                },
+              },
+              String(data.value),
+            );
+        },
+      }),
+      scope,
+    );
+    await wrapper.trigger('click');
+    expect(wrapper.text()).toBe('2');
+    expect(scope.getState(query.$data)).toBe(2);
+    expect(query.$data.getState()).toBe(0);
+    wrapper.unmount();
+  });
+
   it('reflects fetching and inFlight through reactive refs', async () => {
     const calls = deferredEffect<number, string>();
     const query = createQuery({ effect: calls.fx });
