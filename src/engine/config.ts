@@ -1,4 +1,5 @@
 import type { EffectParams, EffectResult } from 'effector';
+import type { createEntryStore } from './cache';
 import type { Barrier } from '../barrier';
 import type {
   CacheAdapter,
@@ -24,6 +25,7 @@ export interface EngineConfig<P, R, E, EP = P> {
   };
   cache?: {
     adapter?: CacheAdapter;
+    local?: ReturnType<typeof createEntryStore>;
     prefix: string;
     staleAfter: number | null;
     key: (params: EP) => string;

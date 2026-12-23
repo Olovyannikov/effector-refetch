@@ -39,7 +39,7 @@ import {
   RequestError,
   takeAbortSignal,
 } from './request';
-import { $queryCache, inMemoryCache } from './cache';
+import { $queryCache } from './cache';
 import { $queryDefaults, type QueryDefaults } from './defaults';
 import { createLayers } from './engine/layers';
 import { replaceEqualDeep, stableStringify } from './utils';
@@ -561,15 +561,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     }
   };
 
-  // Allocate on first use, including prefetch and forced refresh. A mutable
-  // adapter in a store's initial state would be shared by all forks.
-  const $privateCache = createStore<CacheAdapter | null>(null, ign('$privateCache')).on(
-    [proceed, prefetch],
-    (local) => local ?? (options.cache && !options.cache.adapter ? inMemoryCache() : null),
-  );
-  const $cacheSource = combine({ override: $queryCache, local: $privateCache });
-  type CacheSource = { override: CacheAdapter | null; local: CacheAdapter | null };
-  const storageOf = (source: CacheSource) => source.override ?? options.cache?.adapter ?? source.local;
+  // The fork override and explicit adapters own their entries exclusively.
+  // Read the automatic store inside the scoped effect before its first await.
+  const storageOf = (override: CacheAdapter | null) => override ?? options.cache?.adapter;
   const cacheKeyOf = (cfg: NonNullable<typeof options.cache>, mapped: unknown) =>
     cfg.prefix + cfg.key(mapped as Params);
 
@@ -578,18 +572,18 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     params: Params;
     mapped: unknown;
     staleAfter: number;
-    cacheSource: CacheSource;
+    cacheSource: CacheAdapter | null;
   };
+  const cacheInputs = { stale: $staleAfterSrc, cacheSource: $queryCache, defs: $queryDefaults };
   const lookup = async ({ params, mapped, staleAfter, cacheSource }: Lookup) => {
     const cfg = options.cache;
     const storage = storageOf(cacheSource);
-    if (!cfg || !storage) return { params, entry: null, fresh: false };
+    if (!cfg) return { params, entry: null, fresh: false };
     const key = cacheKeyOf(cfg, mapped);
-    const entry = await storage.get(key);
-    if (entry) rememberKey(storage, key);
-    // A caller-supplied adapter (including a fork override) may contain
-    // restored data. Only the private adapter has exclusively validated writes.
-    const trusted = storage === cacheSource.local;
+    const local = storage ? null : cfg.local?.$entries.getState().get(key);
+    const entry = storage ? await storage.get(key) : (local ?? null);
+    if (storage && entry) rememberKey(storage, key);
+    const trusted = local && !local.restored;
     const hit = entry && (trusted || validForCache(entry.value, params)) ? entry : null;
     return {
       params,
@@ -604,7 +598,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({ clock: ready, filter: (r) => !options.cache || r.skipLookup, target: toExec });
   sample({
     clock: ready,
-    source: { stale: $staleAfterSrc, cacheSource: $cacheSource, defs: $queryDefaults },
+    source: cacheInputs,
     filter: (_s, r) => !!options.cache && !r.skipLookup,
     fn: ({ stale, cacheSource, defs }, run) => ({
       run,
@@ -669,17 +663,22 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   const setFx = createEffect({
     name: evName('setFx'),
-    handler: (p: { params: Params; mapped: unknown; result: Result; cacheSource: CacheSource }) => {
+    handler: (p: { params: Params; mapped: unknown; result: Result; cacheSource: CacheAdapter | null }) => {
       const storage = storageOf(p.cacheSource);
-      if (!options.cache || !storage) return;
+      if (!options.cache) return;
       const key = cacheKeyOf(options.cache, p.mapped);
+      const storedAt = Date.now();
+      if (!storage) {
+        options.cache.local?.put({ key, value: p.result, storedAt });
+        return;
+      }
       rememberKey(storage, key);
-      return storage.set(key, p.result, Date.now());
+      return storage.set(key, p.result, storedAt);
     },
   });
   sample({
     clock: acceptedDone,
-    source: $cacheSource,
+    source: $queryCache,
     filter: () => !!options.cache,
     fn: (cacheSource, p) => ({ ...p, cacheSource }),
     target: setFx,
@@ -705,7 +704,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
   sample({
     clock: warm,
-    source: { src: $mapSrc, stale: $staleAfterSrc, cacheSource: $cacheSource, defs: $queryDefaults },
+    source: { src: $mapSrc, ...cacheInputs },
     filter: () => !!options.cache && !cacheLocked(),
     fn: ({ src, stale, cacheSource, defs }, params) => ({
       params,
@@ -740,13 +739,14 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const purgeRequested = createEvent<void>(evName('purge'));
   const purgeFx = createEffect({
     name: evName('purgeFx'),
-    handler: (source: CacheSource) => {
-      const storage = storageOf(source);
-      if (!options.cache || !storage) return;
-      return storage === source.local ? storage.purge() : purgeNamespace(storage, options.cache.prefix);
+    handler: (override: CacheAdapter | null) => {
+      if (!options.cache) return;
+      const storage = storageOf(override);
+      if (storage) return purgeNamespace(storage, options.cache.prefix);
+      options.cache.local?.clear();
     },
   });
-  sample({ clock: purgeRequested, source: $cacheSource, target: purgeFx });
+  sample({ clock: purgeRequested, source: $queryCache, target: purgeFx });
 
   sample({
     clock: toExec,
@@ -782,7 +782,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // (validation permitting) — only its connection to $data/status was severed
   sample({
     clock: runFx.done,
-    source: { ...runState, cacheSource: $cacheSource },
+    source: { ...runState, cacheSource: $queryCache },
     filter: (s, { result }) => {
       if (!options.cache?.fillOnAbort || currentIn(s, result) || result.runId <= s.cancelledThrough)
         return false;

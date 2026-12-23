@@ -335,15 +335,18 @@ timeout(search, 5000); // abort + fail a run that takes over 5s
 
 ## Caching
 
-`cache: { adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }`
+`cache: { adapter?, namespace?, serialize?, staleAfter?, key?, purge?, swr?, dedupe? }`
 
+- **`serialize: true`** — include all automatic cache entries in the [SSR snapshot](/recipes/ssr-and-testing#cache-transfer). Off by default. Requires a unique, stable query `name`. Cannot be combined with `cache.adapter`.
 - **`swr: true`** — serve a stale entry immediately, revalidate in the background (`$stale` flips `true` → `false`).
 - **`dedupe: true`** — calls with the same cache key in one lane share a run, including retry delays. `QUEUE` keeps each call separate.
 - Adapters: `inMemoryCache({ maxAge?, maxEntries?, onHit?, onMiss?, onExpired?, onEvicted? })` (LRU GC + events), `localStorageCache({ version?, maxAge? })` / `sessionStorageCache(...)` (bump `version` to invalidate old data), `voidCache`.
 - **`$queryCache`** — scope-level adapter override: `fork({ values: [[$queryCache, inMemoryCache()]] })` gives every query in that scope an isolated cache (multi-tenant SSR). See the [SSR recipe](/recipes/ssr-and-testing#isolating-the-cache-per-request-querycache).
 
-`cache: true` and `cache(query)` allocate a private cache per query and fork. Passing the same
-adapter to multiple forks shares its storage. On the server, use a separate adapter per request.
+`cache: true` and `cache(query)` keep entries in a private Effector store per query and fork.
+Writes copy the entry map. For many distinct keys, consider `inMemoryCache({ maxEntries: 100 })`
+to bound memory and write costs. Passing the same adapter to multiple forks shares its storage.
+On the server, use a separate adapter per request.
 
 On a shared adapter each query uses its unique `name` and the mapped key. A query without a name
 gets a runtime-only identity. Set the same `cache.namespace` on two compatible queries to share

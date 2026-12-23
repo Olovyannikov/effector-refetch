@@ -50,11 +50,46 @@ const client = fork({ values: JSON.parse(payload) });
 - После обновления библиотеки отбросьте сохранённые снимки со старым форматом.
   Подключите клиентский форк через `<Provider value={client}>` в React или `EffectorScopePlugin` в Vue.
 
+### Передача кэша запроса {#cache-transfer}
+
+При `cache: true` каждый форк получает свой кэш. По умолчанию записи остаются в форке.
+Чтобы клиент мог использовать все ключи запроса, включая загруженные через `prefetch`,
+задайте одинаковое уникальное `name` на сервере и клиенте и включите `serialize`.
+
+```ts
+import { allSettled, fork, serialize } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const items = createQuery({
+  name: 'items',
+  handler: (id: number) => ({ id, label: 'item-' + id }),
+  cache: { serialize: true, staleAfter: 30_000 },
+});
+
+const server = fork();
+await allSettled(items.prefetch, { scope: server, params: 1 });
+await allSettled(items.prefetch, { scope: server, params: 2 });
+const payload = JSON.stringify(serialize(server));
+
+const client = fork({ values: JSON.parse(payload) });
+await allSettled(items.start, { scope: client, params: 2 });
+```
+
+Пока с момента записи не прошло 30 секунд, клиент получит второй результат без вызова
+`handler`. Возраст записи отсчитывается от исходного `storedAt`. При чтении восстановленной
+записи запрос заново применяет `contract` и `validate`, затем выполняет `mapData`.
+
+Вызов `cache(items, { serialize: true })` включает ту же опцию при настройке через оператор.
+В снимок попадут **все ключи после маппинга параметров и исходные ответы до `mapData`**.
+Проверьте, что они совместимы с JSON и их можно показывать клиенту. Например, токен из
+`source` может попасть в ключ по умолчанию. Настройка `paramsSerialize` на ключи кэша не влияет.
+
 ### Изоляция кэша на запрос (`$queryCache`)
 
-Для `cache: true` каждый форк получает собственный кэш. Чтобы передать записи с сервера
-на клиент или переопределить адаптеры запросов, создайте новый адаптер для каждого входящего
-запроса и передайте его через **`$queryCache`**.
+Явный `cache.adapter` нельзя совмещать с `cache.serialize: true`. Чтобы переопределить
+хранилище для всего форка, передайте новый адаптер через **`$queryCache`** для каждого
+входящего запроса. Его записи передаются отдельно через `dehydrate` и `hydrate`, даже если
+у запроса включён `cache.serialize`.
 
 ```ts
 import { $queryCache, $queryServer, inMemoryCache, dehydrate, hydrate } from 'effector-refetch';
@@ -79,7 +114,7 @@ await allSettled($queryCache, { scope: clientScope, params: clientCache }); // �
 ```
 
 Для `serialize(scope)` плагин Effector не требуется. Публичные сторы имеют явные sid
-(`er/<name>/$data`), а внутренние сторы и `$queryCache` исключены из сериализации.
+(`er/<name>/$data`), а `$queryCache` и служебные сторы выполнения исключены из сериализации.
 Дайте каждому запросу уникальное стабильное `name`, одинаковое на сервере и клиенте.
 Анонимные запросы получают временные идентификаторы кэша.
 
