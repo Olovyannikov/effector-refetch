@@ -173,22 +173,45 @@ as an updater.
 
 ## Imperative start: `startAsync`
 
-`query.startAsync` is a real `Effect<Params, Data>` — start a run and `await` its outcome:
+The effect `query.startAsync(params)` resolves with the mapped result. Each call receives
+its own result or error, even when two writes have identical params and finish in reverse
+order. With `cache.dedupe: true`, callers that join the same execution share its outcome.
+
+Use `useUnit(query.startAsync)` in a component to bind the call to its scope. In tests and SSR,
+check the `status` returned by `allSettled(query.startAsync, { scope, params })` before using
+`value`. A `fail` result carries the rejection.
+
+### Handling discarded calls {#async-abort}
+
+When a call is discarded, `startAsync` and `mutation.mutateAsync` reject with an
+`AbortError`. Use `isAbortError` to read the typed `reason` without parsing the message.
 
 ```ts
-const user = await userQuery.startAsync(1); // resolves with mapped data
-// rejects with the run error, or an Error mentioning the AbortReason on discard
+import { isAbortError } from 'effector-refetch';
+
+async function loadUser(id: number) {
+  try {
+    return await userQuery.startAsync(id);
+  } catch (error) {
+    if (isAbortError(error) && error.reason === 'superseded') return;
+    throw error;
+  }
+}
 ```
 
-- **React/Vue/Solid**: `useUnit(query.startAsync)` returns a scope-bound promise-returning
-  function — perfect for submit handlers.
-- **Tests/SSR**: `(await allSettled(query.startAsync, { scope, params })).value` is the data.
-- Mutations expose `mutateAsync` as the alias: `await createTodo.mutateAsync(text)`.
-- Each call receives its own result or error, even when two writes have identical params and
-  finish in reverse order. With `cache.dedupe: true`, callers that join the same execution
-  share its outcome.
-- `cancel` and `reset` reject calls waiting on a locked barrier without unlocking it.
-  Other queries and forks keep waiting. `allSettled` still waits for any other effects in the scope.
+| `error.reason`    | Cause                                           | `settled.status` |
+| ----------------- | ----------------------------------------------- | ---------------- |
+| `cancelled`       | `cancel` or `reset`                             | `aborted`        |
+| `superseded`      | A newer call replaced this one in the same lane | `aborted`        |
+| `take-first-busy` | `TAKE_FIRST` kept the active call               | `aborted`        |
+| `disabled`        | The enabled check blocked the call              | `skipped`        |
+
+For an operation with failure type `E`, the async effect's `failData` carries
+`E | AbortError`. The operation keeps discards out of `$error` and `finished.fail`.
+A timeout is an ordinary failure. Check it with `isTimeoutError`.
+
+`cancel` and `reset` reject calls waiting on a locked barrier without unlocking it.
+Other operations and forks keep waiting. `allSettled` still waits for any other effects in the scope.
 
 ## Lifecycle events
 
@@ -245,9 +268,9 @@ query.finished.skip; //    { params } — the `enabled` gate blocked a run
 `TAKE_LATEST` supersede — so it stays a superset of `skip`. (Unlike farfetched, `finished.finally`
 fires on `done`/`fail` only, not on skip — observe skips via `finished.skip` / `aborted`.)
 
-The same reason also rides on the run's `AbortSignal`: handlers (and the errors their
-`fetch` throws) see `signal.reason` as an `AbortError` whose message is the reason —
-`'cancelled'`, `'superseded'`, or `'timeout'` for the deadline race.
+At the transport level, the handler's `signal.reason` is a native `DOMException` named
+`AbortError`. Its message is `cancelled`, `superseded` or `timeout`. The `isAbortError` guard
+recognizes the library's [async discard error](#async-abort) only.
 
 `aborted` carries a typed `reason` telling **why** the run was discarded:
 `'cancelled'` (explicit `cancel`/`reset`), `'superseded'` (a newer run in the same lane
@@ -269,8 +292,8 @@ concurrency lanes — lanes partition supersede, not cancellation. For each disc
 
 - the handler's `signal` aborts for real, with an `AbortError` whose message is `'cancelled'`;
 - `aborted` fires with `{ params, reason: 'cancelled' }`;
-- `finished.done` / `finished.fail` / `finished.finally` stay silent — a cancelled run never
-  settles.
+- `settled` emits `{ status: 'aborted', reason: 'cancelled', runId, params }` for each caller.
+  `finished.done`, `finished.fail` and `finished.finally` stay silent.
 
 What it leaves behind:
 

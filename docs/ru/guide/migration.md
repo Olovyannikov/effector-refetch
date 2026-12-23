@@ -90,3 +90,7 @@ changelog. Из заметного:
 - Закрытый барьер теперь задерживает вызов `mapParams`, чтение кеша и `prefetch`.
   Для работы без сети разрешите чтение через `createNetworkBarrier({ allowOfflineCache: true })`.
   Для авторизованных запросов [включите аккаунт в ключ кеша](/ru/recipes/auth-barrier#кеш-для-разных-аккаунтов).
+- Для `startAsync` и `mutateAsync` замените разбор текста ошибки на
+  [`isAbortError(error)` и `error.reason`](/ru/api/queries#async-abort).
+  Если вы указываете тип эффекта явно, используйте `Effect<Params, Data, E | AbortError>`,
+  где `E` — тип ошибки операции. Также можно оставить вывод типа TypeScript.

@@ -25,6 +25,10 @@ $dataParams, $errorParams, started, settled, finished, aborted }` и работ�
 `startAsync`. Для одной записи достаточно одной цели. Если указать и `start`,
 и `mutate` в одном `sample`, при стандартной стратегии `TAKE_EVERY` произойдут две записи.
 
+Если запись отменена или пропущена, `mutateAsync` отклоняет промис с ошибкой
+[`AbortError`](/ru/api/queries#async-abort). После проверки `isAbortError(error)` причина доступна
+в `error.reason`. Событие `finished.fail` при этом не срабатывает.
+
 Если две записи ждут закрытый барьер, `$inFlight` равен `2`, `$pending` — `true`,
 а `$fetching` — `false`. Когда первая запись начнёт выполнять эффект, `$fetching`
 станет `true`. Каждая запись уменьшает счётчик при завершении или отмене.

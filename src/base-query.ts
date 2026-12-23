@@ -30,6 +30,7 @@ import type {
   Query,
   SourcedConfig,
 } from './types';
+import { AbortError } from './abort';
 import { ValidationError } from './validation';
 import {
   confirmedWrites,
@@ -245,7 +246,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     return { controller, release: () => reg?.delete(runId) };
   };
 
-  const abortError = (reason: AbortReason | 'timeout') => new DOMException(reason, 'AbortError');
+  const signalReason = (reason: AbortReason | 'timeout') => new DOMException(reason, 'AbortError');
   const discardFx = attach({
     name: evName('discardFx'),
     source: $runRegistry,
@@ -255,12 +256,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       if (reason === 'cancelled' && reg) {
         const handles = [...reg.values()];
         reg.clear();
-        for (const { controller } of handles) controller.abort(abortError(reason));
+        for (const { controller } of handles) controller.abort(signalReason(reason));
       }
       for (const run of runs) {
         const handle = reg?.get(run.runId);
         if (reason === 'superseded' && !(handle?.transport && options.cache?.fillOnAbort)) {
-          handle?.controller.abort(abortError(reason));
+          handle?.controller.abort(signalReason(reason));
         }
         discarded({ ...run, reason });
       }
@@ -312,7 +313,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         // effects actually stop) and reject — the normal fail/retry path handles it
         const timedOut = new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
-            controller.abort(abortError('timeout'));
+            controller.abort(signalReason('timeout'));
             reject(new RequestError(`Request timed out after ${timeoutMs}ms`, { reason: 'timeout' }));
           }, timeoutMs);
         });
@@ -1164,7 +1165,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // ---- imperative start (startAsync) ----
   // eslint-disable-next-line effector/enforce-effect-naming-convention -- public API name
-  const startAsync = createEffect<Params, Mapped>({
+  const startAsync = createEffect<Params, Mapped, Error | AbortError>({
     name: evName('startAsync'),
     handler: (params) =>
       new Promise<Mapped>((resolve, reject) => {
@@ -1200,7 +1201,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       let payload: RunOutcome<Mapped, Error>;
       if ('reason' in outcome) {
         const { reason } = outcome;
-        if (callers?.length) notify('discarded', new Error(`startAsync: run discarded (${reason})`));
+        if (callers?.length) notify('discarded', new AbortError(reason));
         payload = reason === 'disabled' ? { status: 'skipped', reason } : { status: 'aborted', reason };
       } else if ('error' in outcome) {
         notify('fail', outcome.error);

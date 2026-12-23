@@ -97,3 +97,7 @@ in the changelog. Notable so far:
 - Locked barriers now delay `mapParams`, cache reads and `prefetch`. For an offline-first
   view, opt in with `createNetworkBarrier({ allowOfflineCache: true })`. For authentication,
   [include the account in your cache key](/recipes/auth-barrier#cache-entries-for-different-accounts).
+- For `startAsync` and `mutateAsync`, replace message matching with
+  [`isAbortError(error)` and `error.reason`](/api/queries#async-abort).
+  If you annotate these effects explicitly, use `Effect<Params, Data, E | AbortError>`
+  with the operation's error type `E`, or infer the type from the operation.

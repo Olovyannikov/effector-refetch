@@ -59,6 +59,7 @@ const FUNCTIONS = [
   'superstructContract',
   'typedContract',
   'standardSchemaContract',
+  'isAbortError',
   'isRequestError',
   'isHttpError',
   'isTimeoutError',
@@ -73,7 +74,7 @@ const FUNCTIONS = [
 
 const STORES = ['$queryCache', '$queryDefaults', '$queryServer'] as const;
 const EVENTS = ['setQueryDefaults'] as const;
-const CLASSES = ['RequestError', 'ValidationError'] as const;
+const CLASSES = ['AbortError', 'RequestError', 'ValidationError'] as const;
 
 describe('public API surface', () => {
   it('every documented export exists with the right kind', () => {

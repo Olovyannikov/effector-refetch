@@ -1,5 +1,6 @@
 import type { Effect, Event, EventCallable, Store } from 'effector';
 import type { Contract } from './validation';
+import type { AbortError } from './abort';
 import type { Barrier } from './barrier';
 
 export type QueryStatus = 'initial' | 'pending' | 'done' | 'fail';
@@ -422,7 +423,7 @@ export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = QueryW
   errorParams: Store<Params | null>;
   isPlaceholderData: Store<boolean>;
   start: EventCallable<Params>;
-  startAsync: Effect<Params, Mapped>;
+  startAsync: Effect<Params, Mapped, Error | AbortError>;
   refetch: EventCallable<Params>;
   refresh: EventCallable<Params>;
   reset: EventCallable<void>;
@@ -446,15 +447,15 @@ export interface Query<
   // triggers
   start: EventCallable<Params>;
   /**
-   * Imperative start: a real `Effect<Params, Mapped>` that resolves with this run's
-   * mapped data and rejects on failure or discard ({@link AbortReason} in the message).
+   * Resolve with the mapped result. Reject with the operation error on failure
+   * or an {@link AbortError} carrying the {@link AbortReason} on discard.
    * `useUnit(query.startAsync)` gives a scope-bound promise-returning function; in tests,
    * `(await allSettled(query.startAsync, { scope, params })).value` is the data.
    * Each caller receives its own outcome, even with identical params. Explicit cache
    * deduplication joins callers to one execution. Cancelling a barrier wait rejects
    * that caller without opening the barrier.
    */
-  startAsync: Effect<Params, Mapped>;
+  startAsync: Effect<Params, Mapped, Error | AbortError>;
   /** Re-run, bypassing cache freshness. */
   refresh: EventCallable<Params>;
   /** Alias of `refresh`, for the familiar `refetch` name. */
@@ -600,9 +601,9 @@ export type MutationUnitShape<Params, Mapped, Error> = {
   dataParams: Store<Params | null>;
   errorParams: Store<Params | null>;
   start: EventCallable<Params>;
-  startAsync: Effect<Params, Mapped>;
+  startAsync: Effect<Params, Mapped, Error | AbortError>;
   mutate: EventCallable<Params>;
-  mutateAsync: Effect<Params, Mapped>;
+  mutateAsync: Effect<Params, Mapped, Error | AbortError>;
   reset: EventCallable<void>;
   cancel: EventCallable<void>;
 };
@@ -612,9 +613,9 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
   /** Alias of `start`, reads better for writes: `userMutation.mutate(payload)`. */
   mutate: EventCallable<Params>;
   /** Imperative start: resolves with this run's data, rejects on failure/discard. See {@link Query.startAsync}. */
-  startAsync: Effect<Params, Mapped>;
+  startAsync: Effect<Params, Mapped, Error | AbortError>;
   /** Alias of `startAsync`: `await userMutation.mutateAsync(payload)`. */
-  mutateAsync: Effect<Params, Mapped>;
+  mutateAsync: Effect<Params, Mapped, Error | AbortError>;
   reset: EventCallable<void>;
   cancel: EventCallable<void>;
 
