@@ -91,7 +91,9 @@ export interface CacheAdapter {
 }
 
 export interface CacheConfig<Params = unknown> {
-  /** Defaults to a private in-memory adapter per query and fork. */
+  /** Opt a named query's automatic cache into serialize(scope). Use JSON-safe keys and raw results. */
+  serialize?: boolean;
+  /** Overrides the private entries store. Use dehydrate/hydrate for adapter snapshots. */
   adapter?: CacheAdapter;
   /** Share keys and invalidation across compatible queries on the same adapter. */
   namespace?: string;

@@ -50,10 +50,45 @@ never reaches the transport. Configure `timeout` separately for network attempts
 - Discard persisted snapshots from older versions when upgrading. Provide the client fork
   through React's `<Provider value={client}>` or Vue's `EffectorScopePlugin`.
 
+### Transferring a query cache {#cache-transfer}
+
+With `cache: true` each fork has a private cache. Its entries stay out of the snapshot by default.
+To reuse all keys on the client, including those loaded by `prefetch`, give the query the same
+unique `name` on both sides and opt into serialization.
+
+```ts
+import { allSettled, fork, serialize } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const items = createQuery({
+  name: 'items',
+  handler: (id: number) => ({ id, label: 'item-' + id }),
+  cache: { serialize: true, staleAfter: 30_000 },
+});
+
+const server = fork();
+await allSettled(items.prefetch, { scope: server, params: 1 });
+await allSettled(items.prefetch, { scope: server, params: 2 });
+const payload = JSON.stringify(serialize(server));
+
+const client = fork({ values: JSON.parse(payload) });
+await allSettled(items.start, { scope: client, params: 2 });
+```
+
+Within 30 seconds of the original write, the client can use the second result without
+calling the handler. Freshness uses the original `storedAt`. On read, the query checks restored
+results against `contract` and `validate` before applying `mapData`.
+
+The standalone operator supports the same option via `cache(items, { serialize: true })`.
+The snapshot includes **all keys derived from mapped inputs and raw results before `mapData`**.
+Use JSON-safe values that the client may see. For example, a token from `source` can end up
+in the default key. `paramsSerialize` does not filter cache keys.
+
 ### Isolating the cache per request (`$queryCache`)
 
-With `cache: true` each fork gets a private cache. To transfer entries to the client or override
-configured adapters, create a fresh adapter per request and supply it via **`$queryCache`**.
+An explicit `cache.adapter` cannot be combined with `cache.serialize: true`. To override storage
+across a fork, supply a fresh adapter per request via **`$queryCache`**. Transfer adapter entries
+separately with `dehydrate` and `hydrate`, even when the query opts into `cache.serialize`.
 
 ```ts
 import { $queryCache, $queryServer, inMemoryCache, dehydrate, hydrate } from 'effector-refetch';
@@ -78,7 +113,7 @@ await allSettled($queryCache, { scope: clientScope, params: clientCache }); // s
 ```
 
 `serialize(scope)` works without an Effector plugin. Public stores have explicit sids
-(`er/<name>/$data`). Internal stores and `$queryCache` are excluded from serialization.
+(`er/<name>/$data`). Internal execution state and `$queryCache` are excluded from serialization.
 Give each query a unique, stable `name` on both server and client. Anonymous queries
 have runtime-only cache identities.
 

@@ -8,7 +8,7 @@ import {
   type Unit,
   type Store,
 } from 'effector';
-import { cachePrefix } from './engine/cache';
+import { cachePrefix, createEntryStore } from './engine/cache';
 import { configOf } from './engine/config';
 import { stableStringify } from './utils';
 import { isTrigger, type Trigger } from './trigger';
@@ -72,7 +72,7 @@ export function retry<Q extends Operation>(query: Q, opts: number | RetryConfig<
 }
 
 /**
- * Add caching. `cache(query)` (in-memory) or `cache(query, { adapter, namespace, staleAfter, key, purge })`.
+ * Add caching. `cache(query)` (in-memory) or `cache(query, { serialize: true, staleAfter, key, purge })`.
  *
  * A `Store<number>` for `staleAfter` is accepted but **snapshotted** at setup (reads the
  * store's *default-scope* value via `getState`); it is not reactive and not fork/SSR-correct.
@@ -92,8 +92,12 @@ export function cache<Q extends AnyQuery>(
   // null = not explicitly configured -> $queryDefaults.staleAfter (then Infinity) applies
   const staleAfter =
     cfg.staleAfter == null ? null : is.store(cfg.staleAfter) ? cfg.staleAfter.getState() : cfg.staleAfter;
+  const serialize = cfg.serialize === true;
+  if (serialize && (!config.name || cfg.adapter))
+    throw new Error('cache.serialize requires a query name and no explicit adapter');
   config.cache = {
     adapter: cfg.adapter,
+    local: cfg.adapter ? undefined : createEntryStore(serialize ? config.name : undefined),
     prefix: cachePrefix(config.name, cfg.namespace),
     staleAfter,
     key: cfg.key ?? ((p: unknown) => stableStringify(p)),
