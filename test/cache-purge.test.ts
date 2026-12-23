@@ -240,8 +240,9 @@ describe('purge during cache activity', () => {
     const scope = fork();
     const pending = allSettled(q.prefetch, { scope, params: 1 });
     const clear = allSettled(logout, { scope });
-    await allSettled(barrier.unlock, { scope });
     await Promise.all([pending, clear]);
+    expect(scope.getState(barrier.$locked)).toBe(true);
+    await allSettled(barrier.unlock, { scope });
     expect(dehydrate(adapter)).toEqual([]);
   });
 

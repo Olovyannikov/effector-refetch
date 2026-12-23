@@ -48,6 +48,8 @@ export interface QueryFactory {
    * `attachToAbortSignal` accept it. Mutations are not registered and are unaffected.
    */
   cancel: EventCallable<void>;
+  /** Reset this factory's queries in the calling scope and purge their cache namespaces. Mutations are unaffected. */
+  reset: EventCallable<void>;
   /** Queries created by this factory. */
   queries: ReadonlyArray<Query<any, any, any, any>>;
   defaults: QueryFactoryDefaults;
@@ -72,6 +74,7 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
 
   const invalidate = createEvent<InvalidatePayload | void>();
   const cancel = createEvent<void>();
+  const reset = createEvent<void>();
   const registry: Array<Query<any, any, any, any>> = [];
 
   function factoryQuery<Params, Result, Error = unknown, Mapped = Result>(
@@ -107,6 +110,8 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
     // group cancellation: unlike invalidate this needs neither state nor a predicate —
     // a cancel on an idle query is already a no-op
     sample({ clock: cancel, target: query.cancel });
+    // Idle queries can still own prefetched or seeded cache entries.
+    sample({ clock: reset, target: [query.reset, query.__.purgeFx] });
     return query;
   }
 
@@ -125,6 +130,7 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
     createMutation: factoryMutation as typeof createMutation,
     invalidate,
     cancel,
+    reset,
     queries: registry,
     defaults,
   };

@@ -790,9 +790,20 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // prefetch: warm the cache without touching $data/$status (cache-only; skips if fresh)
   type Warm = { params: Params; cacheVersion?: CacheVersion };
   const warm = createEvent<Warm>();
+  // A purge invalidates waiting prefetches. Release their barrier waits in
+  // this fork immediately, even when logout keeps the barrier locked.
+  const $prefetchWaiters = createStore<Set<AbortController> | null>(null, ign('$prefetchWaiters'));
   const prefetchWaitFx = createEffect<Warm, void>(async () => {
-    await options.barrier?.__.waitFx();
+    const waiters = $prefetchWaiters.getState();
+    const controller = new AbortController();
+    waiters?.add(controller);
+    try {
+      await options.barrier?.__.waitFx(controller.signal);
+    } finally {
+      waiters?.delete(controller);
+    }
   });
+  $prefetchWaiters.on(prefetchWaitFx, (waiters) => waiters ?? new Set());
   sample({ clock: prefetch, fn: (params) => ({ params, cacheVersion: cacheVersion() }), target: warm });
   sample({ clock: prefetchWaitFx.done, fn: ({ params }) => params, target: warm });
   const currentWarm = warm.filter({ fn: currentCache });
@@ -847,6 +858,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     handler: () => {
       if (!options.cache) return;
       const storage = storageOf();
+      $prefetchWaiters.getState()?.forEach((controller) => controller.abort());
       if (storage) return purgeNamespace(storage, options.cache.prefix);
       options.cache.local?.clear();
     },
