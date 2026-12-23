@@ -101,7 +101,11 @@ export interface CacheConfig<Params = unknown> {
   staleAfter?: number | Store<number>;
   /** Cache key from params. Default: stable JSON of params. */
   key?: (params: Params) => string;
-  /** Event that clears this cache namespace when fired. */
+  /**
+   * Clear this cache namespace and prevent earlier runs from refilling it.
+   * Pending adapter writes finish before removal. Pair with query.reset on
+   * logout to cancel active runs and clear visible data as well.
+   */
   purge?: Event<unknown>;
   /**
    * Stale-while-revalidate: serve a stale entry immediately, then refetch in the

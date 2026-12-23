@@ -37,7 +37,8 @@ export function createEntryStore(name?: string) {
   })
     .on(put, (entries, { key, value, storedAt }) => new Entries(entries).set(key, { value, storedAt }))
     .reset(clear);
-  return { $entries, put, clear };
+  const $version = createStore(Symbol(), { serialize: 'ignore' }).on(clear, () => Symbol());
+  return { $entries, put, clear, $version };
 }
 
 // Distinguish shared namespaces from query names. Encoding the complete tuple
@@ -63,16 +64,65 @@ export function rememberKey(adapter: CacheAdapter, key: string) {
   keys.add(key);
 }
 
-export async function purgeNamespace(adapter: CacheAdapter, prefix: string) {
+// The storage instance and exact prefix determine which queries share writes.
+// Keep unrelated namespaces independent, including on frozen adapters.
+interface Namespace {
+  version: symbol;
+  pending?: Promise<void>;
+  blocked?: boolean;
+}
+const namespaces = new WeakMap<CacheAdapter, Map<string, Namespace>>();
+
+export function namespaceOf(adapter: CacheAdapter, prefix: string) {
+  let index = namespaces.get(adapter);
+  if (!index) namespaces.set(adapter, (index = new Map()));
+  let state = index.get(prefix);
+  if (!state) index.set(prefix, (state = { version: Symbol() }));
+  return state;
+}
+
+// Reserve the slot before calling the adapter. Its own callbacks can trigger
+// another purge synchronously. A failure must still release the next slot.
+export async function enqueue(state: Namespace, task: () => void | Promise<void>) {
+  const previous = state.pending;
+  let release!: () => void;
+  const done = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  state.pending = done;
+  try {
+    if (previous) await previous;
+    const result = task();
+    if (result) await result;
+  } finally {
+    if (state.pending === done) state.pending = undefined;
+    release();
+  }
+}
+
+export function purgeNamespace(adapter: CacheAdapter, prefix: string) {
+  const state = namespaceOf(adapter, prefix);
+  state.version = Symbol();
+  return enqueue(state, async () => {
+    // A failed cleanup may leave old records behind. Bypass reads until a
+    // successful purge, and retain failed keys for adapters without dump().
+    state.blocked = true;
+    await removeEntries(adapter, prefix);
+    state.blocked = false;
+  });
+}
+
+async function removeEntries(adapter: CacheAdapter, prefix: string) {
   if (adapter.purgePrefix) return adapter.purgePrefix(prefix);
   const keys = observed.get(adapter);
   const entries = adapter.dump?.().map(({ key }) => key) ?? Array.from(keys ?? []);
-  await Promise.all(
+  const results = await Promise.allSettled(
     entries
       .filter((key) => key.startsWith(prefix))
-      .map((key) => {
+      .map(async (key) => {
+        await adapter.remove(key);
         keys?.delete(key);
-        return adapter.remove(key);
       }),
   );
+  for (const result of results) if (result.status === 'rejected') throw result.reason;
 }

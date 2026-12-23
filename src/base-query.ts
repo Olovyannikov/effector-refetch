@@ -23,7 +23,6 @@ import type {
   RunStarted,
   RunSettled,
   QueryState,
-  CacheAdapter,
   ConcurrencyStrategy,
   CreateQueryConfig,
   CreateQueryHandlerConfig,
@@ -45,7 +44,7 @@ import { createLayers } from './engine/layers';
 import { replaceEqualDeep, stableStringify } from './utils';
 import { makeTrigger } from './trigger';
 import { withConfig, type EngineConfig } from './engine/config';
-import { purgeNamespace, rememberKey } from './engine/cache';
+import { enqueue, namespaceOf, purgeNamespace, rememberKey } from './engine/cache';
 import { admit, complete, resume, type Slot } from './engine/scheduler';
 import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { setupPolling } from './engine/polling';
@@ -63,6 +62,7 @@ type Invocation = { callers?: Caller[]; runId?: number };
 
 interface Run<P> extends Invocation {
   runId: number;
+  cacheVersion?: symbol;
   params: P;
   /** Effect-level params: `mapParams(params, source)`, frozen after the initial barrier (=== params without mapping). */
   mapped: unknown;
@@ -149,6 +149,17 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const $timeoutSrc: Store<number | null> = sourced.timeout ?? createStore<number | null>(null);
   const $debounceSrc: Store<number | null> = sourced.debounce ?? createStore<number | null>(null);
   const options: EngineConfig<Params, Result, Error> = { name: config.name, barrier: config.barrier };
+  // The token follows a run through queueing, retries and supersession. Never
+  // join or populate a different cache after purge or an adapter change.
+  const storageOf = () => $queryCache.getState() ?? options.cache?.adapter;
+  const cacheVersion = () => {
+    const cfg = options.cache;
+    if (!cfg) return;
+    const storage = storageOf();
+    return storage ? namespaceOf(storage, cfg.prefix).version : cfg.local?.$version.getState();
+  };
+  const currentCache = (request: { cacheVersion?: symbol }) =>
+    !!options.cache && request.cacheVersion === cacheVersion();
   const dedupeKey = (mapped: unknown): string | null => {
     try {
       return options.cache?.dedupe ? options.cache.key(mapped as Params) : null;
@@ -467,6 +478,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           // A Suspense sibling must not supersede another key or a manual run.
           lane: r.lane ?? laneOf(r.params),
           key,
+          cacheVersion: cacheVersion(),
           deferred,
           queued: false,
           skipLookup: r.fresh,
@@ -546,9 +558,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // current-run success, before validation (carries runId for the retry path)
   const rawDone = createEvent<ExecDone<Params, Result>>(evName('rawDone'));
   // validated success — drives $data, cache write, finished.done
-  const acceptedDone = createEvent<Invocation & { params: Params; mapped: unknown; result: Result }>(
-    evName('acceptedDone'),
-  );
+  const acceptedDone = createEvent<ExecDone<Params, Result>>(evName('acceptedDone'));
   // SWR: a stale cache entry served immediately while a background refetch runs
   const staleServe = createEvent<{ params: Params; mapped: unknown; result: Result }>(evName('staleServe'));
   // Invalid cache candidates are misses. Only a foreground request reports
@@ -563,7 +573,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // The fork override and explicit adapters own their entries exclusively.
   // Read the automatic store inside the scoped effect before its first await.
-  const storageOf = (override: CacheAdapter | null) => override ?? options.cache?.adapter;
   const cacheKeyOf = (cfg: NonNullable<typeof options.cache>, mapped: unknown) =>
     cfg.prefix + cfg.key(mapped as Params);
 
@@ -572,17 +581,28 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     params: Params;
     mapped: unknown;
     staleAfter: number;
-    cacheSource: CacheAdapter | null;
+    cacheVersion?: symbol;
   };
-  const cacheInputs = { stale: $staleAfterSrc, cacheSource: $queryCache, defs: $queryDefaults };
-  const lookup = async ({ params, mapped, staleAfter, cacheSource }: Lookup) => {
+  const cacheInputs = { stale: $staleAfterSrc, defs: $queryDefaults };
+  const lookup = async ({ params, mapped, staleAfter, cacheVersion: version }: Lookup) => {
+    const miss = { params, entry: null, fresh: false };
     const cfg = options.cache;
-    const storage = storageOf(cacheSource);
-    if (!cfg) return { params, entry: null, fresh: false };
+    const storage = storageOf();
+    if (!cfg || version !== cacheVersion()) return miss;
+    const state = storage && namespaceOf(storage, cfg.prefix);
+    if (state?.pending) {
+      // Re-enter the scoped graph before accessing storage. A barrier may
+      // have locked, the source changed or the run been cancelled meanwhile.
+      await state.pending;
+      return null;
+    }
+    if (state?.blocked) return miss;
     const key = cacheKeyOf(cfg, mapped);
     const local = storage ? null : cfg.local?.$entries.getState().get(key);
+    // A purge can start during the very first get on an opaque adapter.
+    if (storage) rememberKey(storage, key);
     const entry = storage ? await storage.get(key) : (local ?? null);
-    if (storage && entry) rememberKey(storage, key);
+    if (state && state.version !== version) return miss;
     const trusted = local && !local.restored;
     const hit = entry && (trusted || validForCache(entry.value, params)) ? entry : null;
     return {
@@ -600,13 +620,13 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clock: ready,
     source: cacheInputs,
     filter: (_s, r) => !!options.cache && !r.skipLookup,
-    fn: ({ stale, cacheSource, defs }, run) => ({
+    fn: ({ stale, defs }, run) => ({
       run,
       epoch: epoch(),
       params: run.params,
       mapped: run.mapped,
       staleAfter: staleOf(stale, defs),
-      cacheSource,
+      cacheVersion: run.cacheVersion,
     }),
     target: lookupFx,
   });
@@ -617,18 +637,19 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     filter: (s, outcome) => currentIn(s, outcome.params.run),
     fn: (_, outcome) => outcome,
   });
-  const interrupted = (req: Lookup) => cacheLocked() || req.epoch !== epoch();
+  const interrupted = (outcome: { params: Lookup; result?: unknown }) =>
+    outcome.result === null || cacheLocked() || outcome.params.epoch !== epoch();
   sample({
     clock: lookupFinished,
-    filter: ({ params }) => interrupted(params),
+    filter: interrupted,
     fn: ({ params: { run } }) => ({ ...run, mapped: unmapped }),
     target: proceed,
   });
   const lookedUp = sample({
     clock: lookupFinished,
-    filter: ({ params }) => !interrupted(params),
+    filter: (outcome) => !interrupted(outcome),
     fn: (outcome) => {
-      const result = outcome.status === 'done' ? outcome.result : null;
+      const result = outcome.status === 'done' && currentCache(outcome.params) ? outcome.result : null;
       return {
         run: outcome.params.run,
         entry: result?.entry,
@@ -663,72 +684,74 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   const setFx = createEffect({
     name: evName('setFx'),
-    handler: (p: { params: Params; mapped: unknown; result: Result; cacheSource: CacheAdapter | null }) => {
-      const storage = storageOf(p.cacheSource);
-      if (!options.cache) return;
+    handler: (p: { mapped: unknown; result: Result; cacheVersion?: symbol }) => {
+      if (!options.cache || p.cacheVersion !== cacheVersion()) return;
+      const storage = storageOf();
       const key = cacheKeyOf(options.cache, p.mapped);
       const storedAt = Date.now();
       if (!storage) {
         options.cache.local?.put({ key, value: p.result, storedAt });
         return;
       }
-      rememberKey(storage, key);
-      return storage.set(key, p.result, storedAt);
+      return enqueue(namespaceOf(storage, options.cache.prefix), () => {
+        rememberKey(storage, key);
+        return storage.set(key, p.result, storedAt);
+      });
     },
   });
   sample({
     clock: acceptedDone,
-    source: $queryCache,
     filter: () => !!options.cache,
-    fn: (cacheSource, p) => ({ ...p, cacheSource }),
     target: setFx,
   });
 
   // prefetch: warm the cache without touching $data/$status (cache-only; skips if fresh)
-  const warm = createEvent<Params>();
-  const prefetchWaitFx = createEffect<Params, void>(async () => {
+  type Warm = { params: Params; cacheVersion?: symbol };
+  const warm = createEvent<Warm>();
+  const prefetchWaitFx = createEffect<Warm, void>(async () => {
     await options.barrier?.__.waitFx();
   });
-  sample({ clock: prefetch, target: warm });
+  sample({ clock: prefetch, fn: (params) => ({ params, cacheVersion: cacheVersion() }), target: warm });
   sample({ clock: prefetchWaitFx.done, fn: ({ params }) => params, target: warm });
-  sample({ clock: warm, filter: () => !!options.cache && cacheLocked(), target: prefetchWaitFx });
+  const currentWarm = warm.filter({ fn: currentCache });
+  sample({ clock: currentWarm, filter: cacheLocked, target: prefetchWaitFx });
   const prefetchLookupFx = createEffect({ name: evName('prefetchLookupFx'), handler: lookup });
   const prefetchRunFx = createEffect({
     name: evName('prefetchRunFx'),
-    handler: async ({ params, mapped, cacheSource }: Lookup) => ({
-      params,
-      mapped,
-      cacheSource,
-      result: await callEffect(mapped, NEVER_ABORTED),
+    handler: async (req: Lookup) => ({
+      ...req,
+      result: await callEffect(req.mapped, NEVER_ABORTED),
     }),
   });
   sample({
-    clock: warm,
+    clock: currentWarm,
     source: { src: $mapSrc, ...cacheInputs },
-    filter: () => !!options.cache && !cacheLocked(),
-    fn: ({ src, stale, cacheSource, defs }, params) => ({
-      params,
-      mapped: mapOf(params, src),
+    filter: () => !cacheLocked(),
+    fn: ({ src, stale, defs }, req) => ({
+      ...req,
+      mapped: mapOf(req.params, src),
       epoch: epoch(),
       staleAfter: staleOf(stale, defs),
-      cacheSource,
     }),
     target: prefetchLookupFx,
   });
   sample({
     clock: prefetchLookupFx.finally,
-    filter: ({ params }) => interrupted(params),
-    fn: ({ params }) => params.params,
+    filter: interrupted,
+    fn: ({ params }) => params,
     target: warm,
   });
   // An offline cache miss still waits for the network. After reconnect
   // check again with the current source, in case another caller filled it.
   const cold = sample({
     clock: prefetchLookupFx.finally,
-    filter: (outcome) => !interrupted(outcome.params) && (outcome.status === 'fail' || !outcome.result.fresh),
+    filter: (outcome) =>
+      !interrupted(outcome) &&
+      currentCache(outcome.params) &&
+      (outcome.status === 'fail' || !outcome.result?.fresh),
     fn: ({ params }) => params,
   });
-  sample({ clock: cold, filter: locked, fn: ({ params }) => params, target: prefetchWaitFx });
+  sample({ clock: cold, filter: locked, target: prefetchWaitFx });
   sample({ clock: cold, filter: () => !locked(), target: prefetchRunFx });
   sample({
     clock: prefetchRunFx.doneData,
@@ -739,14 +762,14 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const purgeRequested = createEvent<void>(evName('purge'));
   const purgeFx = createEffect({
     name: evName('purgeFx'),
-    handler: (override: CacheAdapter | null) => {
+    handler: () => {
       if (!options.cache) return;
-      const storage = storageOf(override);
+      const storage = storageOf();
       if (storage) return purgeNamespace(storage, options.cache.prefix);
       options.cache.local?.clear();
     },
   });
-  sample({ clock: purgeRequested, source: $queryCache, target: purgeFx });
+  sample({ clock: purgeRequested, target: purgeFx });
 
   sample({
     clock: toExec,
@@ -782,22 +805,13 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // (validation permitting) — only its connection to $data/status was severed
   sample({
     clock: runFx.done,
-    source: { ...runState, cacheSource: $queryCache },
-    filter: (s, { result }) => {
-      if (!options.cache?.fillOnAbort || currentIn(s, result) || result.runId <= s.cancelledThrough)
-        return false;
-      try {
-        return options.validate ? options.validate(result.result, result.params) === null : true;
-      } catch {
-        return false;
-      }
-    },
-    fn: ({ cacheSource }, { result }) => ({
-      params: result.params,
-      mapped: result.mapped,
-      result: result.result,
-      cacheSource,
-    }),
+    source: runState,
+    filter: (s, { result }) =>
+      !!options.cache?.fillOnAbort &&
+      !currentIn(s, result) &&
+      result.runId > s.cancelledThrough &&
+      validForCache(result.result, result.params),
+    fn: (_, { result }) => result,
     target: setFx,
   });
 
@@ -830,7 +844,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({
     clock: checked,
     filter: ({ errors }) => errors === null,
-    fn: ({ params, mapped, result, callers, runId }) => ({ runId, callers, params, mapped, result }),
     target: acceptedDone,
   });
   sample({
@@ -1153,7 +1166,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       requested,
       runFx,
       cacheHit,
-      lookupDone: lookupFx.doneData,
+      lookupDone: lookupFx.doneData.filterMap((value) => value ?? undefined),
       lookupFail: lookupFx.fail,
       scheduleRetry,
       evName,
