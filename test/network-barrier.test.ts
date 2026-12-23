@@ -37,6 +37,38 @@ describe('createNetworkBarrier', () => {
     net.stop();
   });
 
+  it.each([false, true])(
+    'allows offline cache hits only with allowOfflineCache set to true (%s)',
+    async (allowOfflineCache) => {
+      const scope = fork();
+      const net = createNetworkBarrier({ scope, allowOfflineCache });
+      const calls: number[] = [];
+      const q = createQuery({
+        handler: (id: number) => {
+          calls.push(id);
+          return id;
+        },
+        barrier: net,
+        cache: true,
+        concurrency: 'TAKE_EVERY',
+      });
+      try {
+        await allSettled(q.prefetch, { scope, params: 1 });
+        goOffline();
+        const cached = allSettled(q.start, { scope, params: 1 });
+        const miss = allSettled(q.start, { scope, params: 2 });
+        await tick();
+        expect(scope.getState(q.$data)).toBe(allowOfflineCache ? 1 : null);
+        expect(calls).toEqual([1]);
+        goOnline();
+        await Promise.all([cached, miss]);
+        expect(calls).toEqual([1, 2]);
+      } finally {
+        net.stop();
+      }
+    },
+  );
+
   it('starts locked when navigator is already offline', () => {
     Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
     try {

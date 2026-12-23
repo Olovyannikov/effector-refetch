@@ -37,7 +37,7 @@ to observe attempts and cache reads.
 - **`retry`** — `number` or `{ times, delay?, filter?, suppressIntermediateErrors? }`. Each retry is a real effect call. Helpers: `linearDelay`, `exponentialDelay`.
 - **`cache`** — `true` or a config (see [caching](#caching)).
 - **`enabled`** — `Store<boolean>` gate; while `false`, `start`/`refresh` are skipped.
-- **`barrier`** — a [barrier](/recipes/auth-barrier) pauses the run before the effect executes. When it unlocks, any run still current resumes automatically. For an existing query, use [`applyBarrier(query, barrier)`](/api/operators#applybarrier).
+- **`barrier`** — a [barrier](/recipes/auth-barrier) pauses the run before parameter mapping, cache lookup and effect execution. When it unlocks, any run still current resumes automatically. For an existing query, use [`applyBarrier(query, barrier)`](/api/operators#applybarrier).
 - **`refetchInterval`** — poll every N ms (`number` or `Store<number>`, 0 = off). See [Auto-refetch & polling](/recipes/auto-refetch).
 - **`timeout`** — per-attempt deadline in ms (`number` or `Store<number>`, 0 = off): if a run exceeds it, the in-flight request is aborted and the run **fails** (retryable, so it composes with `retry`). Distinct from `refetchInterval` (how _often_ to poll) — `timeout` is how _long_ one attempt may take.
 - **`debounce`** — wait N ms before a run executes (`number` or `Store<number>`, 0 = off); a newer run in the same lane started during the wait supersedes it before the network — true search-as-you-type debounce under TAKE_LATEST.
@@ -371,8 +371,8 @@ postsQuery.start('effector'); // the effect receives { search, userId, limit }
   public params (`'effector'`); the effect sees the mapped ones.
 - The **cache key** (and `cache.key`) is computed from the **mapped** params — a `source`
   change is a different key, so another user can never be served the previous user's entry.
-- `refetch` / polling / `keepFresh` re-read the `source` at run time; `retry` re-runs with the
-  mapping frozen at start time (a retry is the same request).
+- Each new run, including `refetch`, polling and `keepFresh`, reads `source` after the barrier
+  opens. Retries reuse the mapped input from the first attempt.
 - `mapParams` must be **pure** — it runs inside a sample `fn`.
 
 ## Params across SSR: `paramsSerialize`

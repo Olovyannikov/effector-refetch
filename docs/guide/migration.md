@@ -94,3 +94,6 @@ in the changelog. Notable so far:
   [`query.setData` and `query.updateData`](/api/queries#scoped-writes).
   When `initialData` rules out `null`, use `typeof query` or the exact data type as
   the fifth `Query` parameter. A nullable annotation would allow unsafe writes.
+- Locked barriers now delay `mapParams`, cache reads and `prefetch`. For an offline-first
+  view, opt in with `createNetworkBarrier({ allowOfflineCache: true })`. For authentication,
+  [include the account in your cache key](/recipes/auth-barrier#cache-entries-for-different-accounts).

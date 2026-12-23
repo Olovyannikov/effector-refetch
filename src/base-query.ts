@@ -7,7 +7,6 @@ import {
   is,
   merge,
   sample,
-  scopeBind,
   setStoreName,
   type Effect,
   type Event,
@@ -46,7 +45,7 @@ import { replaceEqualDeep, stableStringify } from './utils';
 import { makeTrigger } from './trigger';
 import { withConfig, type EngineConfig } from './engine/config';
 import { purgeNamespace, rememberKey } from './engine/cache';
-import { admit, complete, type Slot } from './engine/scheduler';
+import { admit, complete, resume, type Slot } from './engine/scheduler';
 import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { setupPolling } from './engine/polling';
 import { setupIntrospection } from './engine/introspection';
@@ -64,7 +63,7 @@ type Invocation = { callers?: Caller[]; runId?: number };
 interface Run<P> extends Invocation {
   runId: number;
   params: P;
-  /** Effect-level params: `mapParams(params, source)`, frozen at tag time (=== params without mapping). */
+  /** Effect-level params: `mapParams(params, source)`, frozen after the initial barrier (=== params without mapping). */
   mapped: unknown;
   /** Per-run deadline in ms (0 = off); resolved fork-correctly at tag time. */
   timeoutMs: number;
@@ -103,14 +102,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // consumed by the createRequestFx handler on its first line — so it survives any
   // composition (attach, wrappers); plain effects simply never read it. The finally
   // clears an unconsumed slot so it can't leak into an unrelated later call.
-  const callEffect = (
-    params: unknown,
-    signal: AbortSignal,
-    invoke: (params: Params) => Promise<Result> = effectFx,
-  ): Promise<Result> => {
+  const callEffect = (params: unknown, signal: AbortSignal): Promise<Result> => {
     provideAbortSignal(signal);
     try {
-      return invoke(params as Params);
+      return effectFx(params as Params);
     } finally {
       takeAbortSignal();
     }
@@ -189,7 +184,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // Every accepted call counts, even without a promise callback. Suspense
   // listeners can also join callers[] without starting a separate request.
   type Scheduled = Run<Params> &
-    Slot & { callers: Caller[]; participants: RunStarted<Params>[]; fetching?: boolean };
+    Slot & {
+      callers: Caller[];
+      participants: RunStarted<Params>[];
+      fetching?: boolean;
+      deferred?: ConcurrencyStrategy;
+    };
   type Active = readonly Scheduled[];
   const currentIn = (s: { active: Active }, run: Run<Params>) =>
     s.active.some((item) => item.runId === run.runId);
@@ -325,36 +325,67 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     },
   }) as unknown as Effect<Run<Params>, ExecDone<Params, Result>, Error>;
 
-  // ---- barrier gate ----
-  // A run waits on the barrier (e.g. a token refresh) BEFORE hitting the effect. The
-  // wait lives in its own effect — not inside runFx — so that when the barrier opens we
-  // re-check currency in the graph (fork-correct $runId) and drop a superseded/cancelled
-  // run WITHOUT performing its request. Runs with no barrier attached skip this hop.
+  // Standalone applyBarrier can attach after the graph is built. Read the
+  // selected stores synchronously inside the calling scope's graph.
+  const locked = () => !!options.barrier?.$locked.getState();
+  const cacheBarrier = () => (options.barrier?.__.allowOfflineCache ? null : options.barrier);
+  const cacheLocked = () => !!cacheBarrier()?.$locked.getState();
+  const epoch = () => cacheBarrier()?.__.$epoch?.getState();
+  const unmapped = Symbol();
+
+  // A run can wait before lookup or again before transport (e.g. on retry).
+  // Recheck both ownership and the lock after each asynchronous wake-up.
   const dispatch = createEvent<Run<Params>>(evName('dispatch'));
+  const proceed = createEvent<Scheduled>(evName('proceed'));
+  type Wait = { run: Scheduled; phase: 'lookup' } | { run: Run<Params>; phase: 'dispatch' };
   const barrierWaitFx = attach({
     name: evName('barrierWaitFx'),
     source: $runRegistry,
-    effect: async (reg, run: Run<Params>) => {
-      const { controller, release } = occupy(reg, run.runId);
+    effect: async (reg, wait: Wait) => {
+      const { controller, release } = occupy(reg, wait.run.runId);
       try {
-        // called synchronously, still inside this effect's scope context, so the
-        // wait (and its release) belong to the scope that started the run
-        if (options.barrier) await options.barrier.__.waitFx(controller.signal);
+        await options.barrier?.__.waitFx(controller.signal);
       } finally {
         release();
       }
-      return run;
+      return wait;
     },
   });
-  sample({ clock: dispatch, filter: () => !options.barrier, target: runFx });
-  sample({ clock: dispatch, filter: () => !!options.barrier, target: barrierWaitFx });
-  sample({
+  const awake = sample({
     clock: barrierWaitFx.doneData,
     source: runState,
-    filter: currentIn,
-    fn: (_s, run) => run,
-    target: runFx,
+    filter: (s, wait) => currentIn(s, wait.run),
+    fn: (_s, wait) => wait,
   });
+  sample({ clock: dispatch, filter: () => !locked(), target: runFx });
+  sample({
+    clock: dispatch,
+    filter: locked,
+    fn: (run): Wait => ({ run, phase: 'dispatch' }),
+    target: barrierWaitFx,
+  });
+  sample({
+    clock: proceed,
+    filter: cacheLocked,
+    fn: (run): Wait => ({ run: mapFn ? { ...run, mapped: unmapped } : run, phase: 'lookup' }),
+    target: barrierWaitFx,
+  });
+  sample({
+    clock: awake.filterMap((wait) => (wait.phase === 'dispatch' ? wait.run : undefined)),
+    target: dispatch,
+  });
+  sample({
+    clock: awake.filterMap((wait) => (wait.phase === 'lookup' ? wait.run : undefined)),
+    target: proceed,
+  });
+
+  const mapInput = (params: Params, src: unknown) => {
+    try {
+      return { mapped: mapOf(params, src) };
+    } catch (error) {
+      return { mapped: null, broken: error ?? new Error('mapParams failed') };
+    }
+  };
 
   const requested = createEvent<
     Invocation & RunStarted<Params> & { mapped: unknown; fresh: boolean; broken?: unknown; lane?: symbol }
@@ -383,12 +414,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clock: started,
     source: { src: $mapSrc, caller: $nextCaller, inputs: $inputs },
     fn: ({ src, caller, inputs: [{ fresh }] }, run) => {
-      const input = { ...run, fresh, ...(!fresh && caller) };
-      try {
-        return { ...input, mapped: mapOf(run.params, src) };
-      } catch (error) {
-        return { ...input, mapped: null, broken: error ?? new Error('mapParams failed') };
-      }
+      const mapping = mapFn && cacheLocked() ? { mapped: unmapped } : mapInput(run.params, src);
+      return { ...run, fresh, ...(!fresh && caller), ...mapping };
     },
     target: requested,
   });
@@ -426,7 +453,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       defs: $queryDefaults,
     },
     fn: ({ active, strat, timeout, defs }, r) => {
-      const key = dedupeKey(r.mapped);
+      const strategy = stratOf(strat, defs);
+      // A mapped dedupe key cannot be compared until login. Reserve all
+      // candidates in start order and resolve their lane policy on wake.
+      const deferred =
+        r.mapped === unmapped && options.cache?.dedupe && strategy !== 'QUEUE' ? strategy : undefined;
+      const key = r.mapped === unmapped ? null : dedupeKey(r.mapped);
       return admit<Scheduled>(
         active,
         {
@@ -434,6 +466,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           // A Suspense sibling must not supersede another key or a manual run.
           lane: r.lane ?? laneOf(r.params),
           key,
+          deferred,
           queued: false,
           skipLookup: r.fresh,
           callers: r.callers ?? [],
@@ -444,37 +477,67 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           attempts: 0,
           swr: false,
         },
-        stratOf(strat, defs),
+        deferred ? 'TAKE_EVERY' : strategy,
       );
     },
   });
+  const accepted = sample({ clock: admission, filter: (a) => a.kind === 'accept', name: evName('toRun') });
+  $activeRuns.on(accepted, (_, a) => a.active);
+  const tagged = accepted.map(({ run }) => run);
+  sample({ clock: tagged, filter: (run) => !run.queued, target: proceed });
+  const prepared = sample({
+    clock: proceed,
+    source: { active: $activeRuns, src: $mapSrc },
+    filter: (s, run) => !cacheLocked() && currentIn(s, run),
+    fn: ({ active, src }, run) => {
+      if (run.mapped !== unmapped) return { kind: 'ready' as const, run, active };
+      const mapping = mapInput(run.params, src);
+      if (mapping.broken != null)
+        return {
+          kind: 'error' as const,
+          active,
+          run: { ...run, ...mapping, error: mapping.broken as Error },
+        };
+      // More callers may have joined during an interrupted cache read.
+      const current = active.find((item) => item.runId === run.runId)!;
+      const mapped = { ...current, ...mapping, key: dedupeKey(mapping.mapped), deferred: undefined };
+      return resume(active, mapped, run.deferred);
+    },
+  });
+  $activeRuns.on(prepared, (_, decision) => decision.active);
+  // Reuse the async gate to check ownership after competing waiters
+  // have resolved their keys. The mapping is already frozen.
+  sample({
+    clock: prepared,
+    filter: (a) => a.kind === 'recheck',
+    fn: ({ run }): Wait => ({ run, phase: 'lookup' }),
+    target: barrierWaitFx,
+  });
+  const ready = prepared.filterMap((a) => (a.kind === 'ready' ? a.run : undefined));
+
+  // The key may be known on admission or only after a barrier wait.
+  const decisions = merge([admission, prepared]);
   const joinFx = createEffect({
     name: evName('joinFx'),
     handler: ({ owner, run }: { owner: Scheduled; run: Scheduled }) => {
       owner.callers.push(...run.callers);
     },
   });
-  sample({ clock: admission, filter: (a) => a.kind === 'join', target: joinFx });
+  sample({ clock: decisions, filter: (a) => a.kind === 'join', target: joinFx });
   $activeRuns.on(joinFx, (active, { owner, run }) =>
     updateRun(active, owner, { participants: [...owner.participants, ...run.participants] }),
   );
   sample({
-    clock: admission,
+    clock: decisions,
     filter: ({ kind }) => kind === 'busy',
     fn: ({ run }) => ({ ...run, reason: 'take-first-busy' as const }),
     target: discarded,
   });
-  const accepted = sample({ clock: admission, filter: (a) => a.kind === 'accept', name: evName('toRun') });
-  $activeRuns.on(accepted, (_, a) => a.active);
-  const tagged = accepted.map(({ run }) => run);
   sample({
-    clock: accepted,
-    filter: ({ replaced }) => replaced.length > 0,
-    fn: ({ replaced }) => ({ runs: replaced, reason: 'superseded' as const }),
+    clock: decisions.filterMap((d) => ('replaced' in d && d.replaced?.length ? d.replaced : undefined)),
+    fn: (runs) => ({ runs, reason: 'superseded' as const }),
     target: discardFx,
   });
-  const proceed = createEvent<Scheduled>(evName('proceed'));
-  sample({ clock: tagged, filter: (run) => !run.queued, target: proceed });
   const toExec = createEvent<Scheduled>(evName('toExec'));
   const cacheHit = createEvent<
     Invocation & { params: Params; mapped: unknown; result: Result; storedAt: number }
@@ -509,11 +572,17 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const cacheKeyOf = (cfg: NonNullable<typeof options.cache>, mapped: unknown) =>
     cfg.prefix + cfg.key(mapped as Params);
 
-  type Lookup = { params: Params; mapped: unknown; staleAfter: number; cacheSource: CacheSource };
+  type Lookup = {
+    epoch?: number;
+    params: Params;
+    mapped: unknown;
+    staleAfter: number;
+    cacheSource: CacheSource;
+  };
   const lookup = async ({ params, mapped, staleAfter, cacheSource }: Lookup) => {
     const cfg = options.cache;
     const storage = storageOf(cacheSource);
-    if (!cfg || !storage) return { params, mapped, cacheSource, entry: null, fresh: false };
+    if (!cfg || !storage) return { params, entry: null, fresh: false };
     const key = cacheKeyOf(cfg, mapped);
     const entry = await storage.get(key);
     if (entry) rememberKey(storage, key);
@@ -523,8 +592,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     const hit = entry && (trusted || validForCache(entry.value, params)) ? entry : null;
     return {
       params,
-      mapped,
-      cacheSource,
       entry: hit,
       fresh: hit !== null && Date.now() - hit.storedAt < staleAfter,
     };
@@ -533,13 +600,14 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     name: evName('lookupFx'),
     handler: (request: Lookup & { run: Scheduled }) => lookup(request),
   });
-  sample({ clock: proceed, filter: (r) => !options.cache || r.skipLookup, target: toExec });
+  sample({ clock: ready, filter: (r) => !options.cache || r.skipLookup, target: toExec });
   sample({
-    clock: proceed,
+    clock: ready,
     source: { stale: $staleAfterSrc, cacheSource: $cacheSource, defs: $queryDefaults },
     filter: (_s, r) => !!options.cache && !r.skipLookup,
     fn: ({ stale, cacheSource, defs }, run) => ({
       run,
+      epoch: epoch(),
       params: run.params,
       mapped: run.mapped,
       staleAfter: staleOf(stale, defs),
@@ -548,11 +616,23 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     target: lookupFx,
   });
   // An unreadable cache entry is a miss only while its run still owns the lane.
-  const lookedUp = sample({
+  const lookupFinished = sample({
     clock: lookupFx.finally,
     source: runState,
     filter: (s, outcome) => currentIn(s, outcome.params.run),
-    fn: (_, outcome) => {
+    fn: (_, outcome) => outcome,
+  });
+  const interrupted = (req: Lookup) => cacheLocked() || req.epoch !== epoch();
+  sample({
+    clock: lookupFinished,
+    filter: ({ params }) => interrupted(params),
+    fn: ({ params: { run } }) => ({ ...run, mapped: unmapped }),
+    target: proceed,
+  });
+  const lookedUp = sample({
+    clock: lookupFinished,
+    filter: ({ params }) => !interrupted(params),
+    fn: (outcome) => {
       const result = outcome.status === 'done' ? outcome.result : null;
       return {
         run: outcome.params.run,
@@ -605,44 +685,51 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
 
   // prefetch: warm the cache without touching $data/$status (cache-only; skips if fresh)
+  const warm = createEvent<Params>();
+  const prefetchWaitFx = createEffect<Params, void>(async () => {
+    await options.barrier?.__.waitFx();
+  });
+  sample({ clock: prefetch, target: warm });
+  sample({ clock: prefetchWaitFx.done, fn: ({ params }) => params, target: warm });
+  sample({ clock: warm, filter: () => !!options.cache && cacheLocked(), target: prefetchWaitFx });
   const prefetchLookupFx = createEffect({ name: evName('prefetchLookupFx'), handler: lookup });
-  const prefetchRunFx = createEffect<
-    { params: Params; mapped: unknown; cacheSource: CacheSource },
-    { params: Params; mapped: unknown; result: Result; cacheSource: CacheSource },
-    Error
-  >({
+  const prefetchRunFx = createEffect({
     name: evName('prefetchRunFx'),
-    handler: async ({ params, mapped, cacheSource }) => {
-      // Prefetch bypasses dispatch. Bind the effect before waiting to retain this fork.
-      const invoke = options.barrier ? scopeBind(effectFx, { safe: true }) : effectFx;
-      if (options.barrier) await options.barrier.__.waitFx();
-      return { params, mapped, cacheSource, result: await callEffect(mapped, NEVER_ABORTED, invoke) };
-    },
+    handler: async ({ params, mapped, cacheSource }: Lookup) => ({
+      params,
+      mapped,
+      cacheSource,
+      result: await callEffect(mapped, NEVER_ABORTED),
+    }),
   });
   sample({
-    clock: prefetch,
+    clock: warm,
     source: { src: $mapSrc, stale: $staleAfterSrc, cacheSource: $cacheSource, defs: $queryDefaults },
-    filter: () => !!options.cache,
+    filter: () => !!options.cache && !cacheLocked(),
     fn: ({ src, stale, cacheSource, defs }, params) => ({
       params,
       mapped: mapOf(params, src),
+      epoch: epoch(),
       staleAfter: staleOf(stale, defs),
       cacheSource,
     }),
     target: prefetchLookupFx,
   });
   sample({
-    clock: prefetchLookupFx.doneData,
-    filter: ({ fresh }) => !fresh,
-    fn: ({ params, mapped, cacheSource }) => ({ params, mapped, cacheSource }),
-    target: prefetchRunFx,
+    clock: prefetchLookupFx.finally,
+    filter: ({ params }) => interrupted(params),
+    fn: ({ params }) => params.params,
+    target: warm,
   });
-  // same as the main path: an unreadable entry is unknown, not fresh
-  sample({
-    clock: prefetchLookupFx.fail,
-    fn: ({ params: req }) => ({ params: req.params, mapped: req.mapped, cacheSource: req.cacheSource }),
-    target: prefetchRunFx,
+  // An offline cache miss still waits for the network. After reconnect
+  // check again with the current source, in case another caller filled it.
+  const cold = sample({
+    clock: prefetchLookupFx.finally,
+    filter: (outcome) => !interrupted(outcome.params) && (outcome.status === 'fail' || !outcome.result.fresh),
+    fn: ({ params }) => params,
   });
+  sample({ clock: cold, filter: locked, fn: ({ params }) => params, target: prefetchWaitFx });
+  sample({ clock: cold, filter: () => !locked(), target: prefetchRunFx });
   sample({
     clock: prefetchRunFx.doneData,
     filter: ({ result, params }) => validForCache(result, params),
@@ -765,10 +852,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({
     clock: barrierWaitFx.fail,
     source: runState,
-    filter: (s, { params }) => currentIn(s, params),
-    fn: (_, { params: run, error }) => ({ ...run, error: mapErrorSafe(error as Error, run.params) }),
+    filter: (s, { params }) => currentIn(s, params.run),
+    fn: (_, { params: { run }, error }) => ({ ...run, error: mapErrorSafe(error as Error, run.params) }),
     target: finalFail,
   });
+
+  sample({ clock: prepared.filterMap((a) => (a.kind === 'error' ? a.run : undefined)), target: finalFail });
 
   // a run whose mapParams threw fails immediately (it never started executing)
   sample({
@@ -1188,6 +1277,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           $snapshot,
           $activeRuns,
           $mapSrc,
+          get $locked() {
+            return cacheBarrier()?.$locked;
+          },
           mapOf,
           registerCaller,
           // Snapshots omit mapped params. A dynamic source could now be different.

@@ -26,6 +26,9 @@ export interface Barrier {
      * An aborted signal ends only this wait. The query checks run currency on wake.
      */
     waitFx: Effect<void | AbortSignal, void>;
+    /** Identifies reads interrupted by a lock, even if it has already reopened. */
+    readonly $epoch?: Store<number>;
+    readonly allowOfflineCache?: boolean;
     /** @deprecated call `waitFx` (kept so older callers keep compiling). */
     wait: () => Promise<void>;
   };
@@ -142,5 +145,9 @@ export function createBarrier(config: CreateBarrierConfig = {}): Barrier {
     sample({ clock: settledOurs, target: unlock });
   }
 
-  return { $locked, lock, unlock, __: { waitFx, wait: () => waitFx() } };
+  const $epoch = createStore(0, { serialize: 'ignore' }).on(
+    $locked.updates,
+    (n, locked) => n + Number(locked),
+  );
+  return { $locked, lock, unlock, __: { waitFx, $epoch, wait: () => waitFx() } };
 }

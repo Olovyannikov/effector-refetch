@@ -157,7 +157,7 @@ export interface CreateQueryConfig<Params, Result, Error, Mapped = Result> {
   fallback?: Result | ((ctx: { error: Error; params: Params }) => Result);
   /** Preserve referential identity of unchanged parts of the result (fewer re-renders). */
   structuralSharing?: boolean;
-  /** Gate execution on a barrier — the effect waits while the barrier is locked (e.g. token refresh). */
+  /** Wait for the barrier before mapping params, reading the cache and calling the effect. */
   barrier?: Barrier;
 
   /**
@@ -278,7 +278,7 @@ export interface CreateQueryMappedConfig<
   effect: QueryEffect<EffectParams, Result, Error>;
   /** Cache key is computed from the *mapped* (effect-level) params. */
   cache?: boolean | CacheConfig<EffectParams>;
-  /** Stores injected into `mapParams` at call time — read fork-correctly per scope. */
+  /** Read these stores in the calling scope after the barrier opens. Retries reuse the mapping. */
   source?: Src;
   /** Pure mapping of public params (+ `source` values) into the effect's params. */
   mapParams: (params: Params, source: QuerySourceValue<Src>) => EffectParams;
@@ -518,6 +518,7 @@ export interface Query<
       $snapshot: Store<ReadSnapshot<Params>>;
       $activeRuns: Store<readonly { params: Params; mapped: unknown; callers: Caller[] }[]>;
       $mapSrc: Store<unknown>;
+      readonly $locked?: Store<boolean>;
       mapOf: (params: Params, source: unknown) => unknown;
       canHydrate: boolean;
       registerCaller: EventCallable<Registration>;

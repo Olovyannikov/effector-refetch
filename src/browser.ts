@@ -78,6 +78,8 @@ export interface NetworkBarrier extends Barrier {
 }
 
 export interface CreateNetworkBarrierConfig {
+  /** Allow cache reads while offline. Network requests still wait for reconnect. */
+  allowOfflineCache?: boolean;
   /**
    * Lock/unlock inside this scope. The `online`/`offline` listeners fire outside
    * effector's call stack, so without it they target the scope-less app and queries
@@ -115,6 +117,7 @@ export function createNetworkBarrier(config: CreateNetworkBarrierConfig = {}): N
 
   return {
     ...barrier,
+    __: { ...barrier.__, allowOfflineCache: config.allowOfflineCache },
     $online: barrier.$locked.map((locked) => !locked),
     stop: () => {
       offOffline();

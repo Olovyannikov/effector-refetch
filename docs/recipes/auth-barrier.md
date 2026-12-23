@@ -1,7 +1,8 @@
 # Authentication and barriers
 
-A locked barrier makes a query wait before calling its effect. When the barrier opens,
-runs that are still current resume automatically. Requests already in flight continue.
+A locked barrier pauses a query before it maps parameters, reads the cache or calls the effect.
+This includes `prefetch`. A fresh cache hit waits for sign-in too. Requests already sent to
+the server continue.
 
 ## Wait for sign-in
 
@@ -36,6 +37,33 @@ const auth = createBarrier({ active: true });
 sample({ clock: authorized, target: auth.unlock });
 sample({ clock: loggedOut, target: auth.lock });
 ```
+
+### Cache entries for different accounts
+
+Keep the public input separate from the account ID. For example, a click on post 7 can
+arrive before the app knows which account is active.
+
+```ts
+const session = createBarrier({ active: $accountId.map((id) => id === null) });
+const post = createQuery({
+  effect: loadPostFx,
+  barrier: session,
+  source: $accountId,
+  mapParams: (postId: number, accountId) => ({ accountId, postId }),
+  cache: true,
+});
+
+post.start(7);
+```
+
+On sign-in the query reads `$accountId` in the same fork. The mapped pair becomes both
+the default cache key and the effect input. A retry waits for the barrier again and
+reuses that pair. If you supply `cache.key`, include the account ID in the key.
+
+If the barrier locks during an asynchronous cache read, the query discards that read
+and checks the cache again after it opens. Locking alone leaves existing `$data` visible.
+On logout, call `post.reset` to clear the view and cancel pending runs. Purge any stored
+entries that should be removed from the device.
 
 ## Refresh the token on 401
 
