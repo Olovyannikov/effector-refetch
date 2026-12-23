@@ -86,6 +86,9 @@ import { update } from 'effector-refetch';
 update({ query: todosQuery, on: addTodo, fn: ({ data, result }) => [...(data ?? []), result] });
 ```
 
+For a regular query, `update` evicts the raw response for the
+[displayed record](/api/queries#scoped-writes). Other keys stay cached.
+
 ## optimisticUpdate
 
 An accepted mutation immediately adds an edit to the current record’s `$data`.
@@ -110,6 +113,7 @@ addTodo.mutate({ clientId: crypto.randomUUID(), text: 'Buy milk' });
 - Optional `isApplied` checks the data before applying the edit. Returning `true` skips both `update` and `commit` for that snapshot.
 - `commit` receives the mutation result after `mapData`. Without it, the edit keeps the result of `update`. Keep all three callbacks pure because they may run again.
 - Failure or cancellation removes that run’s edit. Set `rollbackOnFailure: false` to retain it. Resetting the target query detaches all its edits.
-- Success clears the query’s cache namespace, including other filters. Add `invalidate({ on: addTodo, refetch: todosQuery })` for an immediate refetch.
+- Pending edits and rollbacks leave cached responses intact. Success evicts only the key captured when the mutation was accepted, even after the user switches filters.
+- Add `invalidate({ on: addTodo, refetch: todosQuery })` for an immediate refetch. If the change affects several filters, use [tag invalidation](#invalidatetag) or `cache.purge`.
 
 See [parallel optimistic edits](/recipes/optimistic).

@@ -74,6 +74,8 @@ export function invalidate(config: InvalidateConfig): void {
   const { filter } = config;
 
   for (const query of queries) {
+    // Dispatch after synchronous edits from this clock have entered the effect queue.
+    const refetchFx = createEffect((params: unknown) => query.refetch(params));
     sample({
       clock,
       source: { params: query.$params, status: query.$status },
@@ -89,7 +91,7 @@ export function invalidate(config: InvalidateConfig): void {
       // `?? undefined`: see the note in invalidateTag — a void query's `null` is a
       // different cache key from the `undefined` a plain start passes
       fn: ({ params }: { params: unknown; status: string }) => params ?? undefined,
-      target: query.refetch,
+      target: refetchFx,
     });
   }
 }

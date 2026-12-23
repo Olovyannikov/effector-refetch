@@ -3,6 +3,7 @@ import {
   createEvent,
   createStore,
   sample,
+  type Effect,
   type Event,
   type EventCallable,
   type Store,
@@ -14,6 +15,7 @@ interface Layer<T> {
   owner: symbol;
   runId: number;
   key: unknown;
+  namespace?: symbol;
   apply: Apply<T>;
   settled?: boolean;
 }
@@ -34,8 +36,12 @@ export function createLayers<T>(
   $record: Store<unknown>,
   setData: EventCallable<T | null>,
   reset: Event<void>,
-  keyOf: (value: unknown) => string = stableStringify,
-  purge?: EventCallable<void>,
+  keyOf: (value: unknown) => unknown = stableStringify,
+  cache?: {
+    commit: EventCallable<T | null>;
+    evict: Effect<{ key: unknown; namespace?: symbol }, void, Error>;
+    namespace: () => symbol | undefined;
+  },
 ) {
   const key = (record: unknown) => {
     try {
@@ -50,7 +56,7 @@ export function createLayers<T>(
   const added = sample({
     clock: add,
     source: $record,
-    fn: (record, layer) => ({ ...layer, key: key(record) }),
+    fn: (record, layer) => ({ ...layer, key: key(record), namespace: cache?.namespace() }),
   });
   $layers.on(added, (layers, layer) => [...layers, layer]);
 
@@ -63,7 +69,7 @@ export function createLayers<T>(
     fn: ({ layers, base, record }, { owner, runId, apply, success }) => {
       const match = layers.find((l) => l.owner === owner && l.runId === runId);
       if (!match) return null;
-      const visible = match.key === key(record);
+      const visible = match.key === key(record) && match.namespace === cache?.namespace();
       let blocked = false;
       const remaining: Layer<T>[] = [];
       for (let layer of layers) {
@@ -71,7 +77,7 @@ export function createLayers<T>(
           if (apply === null) continue;
           layer = { ...layer, settled: true, apply: apply ?? layer.apply };
         }
-        if (layer.key === match.key) {
+        if (layer.key === match.key && layer.namespace === match.namespace) {
           if (!layer.settled) blocked = true;
           if (!blocked) {
             if (visible) base = layer.apply(base);
@@ -80,19 +86,36 @@ export function createLayers<T>(
         }
         remaining.push(layer);
       }
-      return { layers: remaining, base, success, visible };
+      return { layers: remaining, base, success, visible, key: match.key, namespace: match.namespace };
     },
   });
   const applied = sample({ clock: changed, filter: (v) => v !== null });
   $layers.on(applied, (_, next) => next.layers);
   // Publish the confirmed prefix in the same tick as its removal from the stack.
-  sample({ clock: applied, filter: (v) => v.visible, fn: (v) => v.base, target: setData, batch: false });
-  if (purge) sample({ clock: applied, filter: (v) => v.success, fn: () => undefined, target: purge });
+  sample({
+    clock: applied,
+    filter: (v) => v.visible,
+    fn: (v) => v.base,
+    target: cache?.commit ?? setData,
+    batch: false,
+  });
+  if (cache)
+    sample({
+      clock: applied,
+      filter: (v) => v.success,
+      fn: ({ key, namespace }) => ({ key, namespace }),
+      target: cache.evict,
+      batch: false,
+    });
 
   const $data = combine($base, $record, $layers, (base, record, layers) => {
     if (!layers.length) return base;
     const current = key(record);
-    return layers.reduce((data, layer) => (layer.key === current ? layer.apply(data) : data), base);
+    const namespace = cache?.namespace();
+    return layers.reduce(
+      (data, layer) => (layer.key === current && layer.namespace === namespace ? layer.apply(data) : data),
+      base,
+    );
   });
   const target = { $base, $data, add, finish };
   targets.set(setData, target);

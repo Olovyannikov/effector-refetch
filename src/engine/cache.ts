@@ -2,6 +2,22 @@ import { createEvent, createStore } from 'effector';
 import { storeOptions } from './snapshot';
 import type { CacheAdapter, CacheEntry, Json } from '../types';
 
+// A full purge rotates the namespace. A local edit invalidates only runs
+// holding the previous version of that key, including queued and joined calls.
+export interface CacheVersion {
+  namespace: symbol;
+  edits?: ReadonlyMap<string, symbol>;
+}
+const initialVersion = (): CacheVersion => ({ namespace: Symbol() });
+function edited(version: CacheVersion, key: string): CacheVersion {
+  return { namespace: version.namespace, edits: new Map(version.edits).set(key, Symbol()) };
+}
+export function sameVersion(a?: CacheVersion, b?: CacheVersion, key?: string | null) {
+  return (
+    a === b || (a?.namespace === b?.namespace && (key == null || a?.edits?.get(key) === b?.edits?.get(key)))
+  );
+}
+
 type LiveEntry = CacheEntry & { restored?: boolean };
 type Snapshot = { key: string; value: Json; storedAt: number }[];
 
@@ -31,14 +47,23 @@ function restoreEntries(snapshot: Snapshot | Entries) {
 export function createEntryStore(name?: string) {
   const put = createEvent<CacheEntry & { key: string }>();
   const clear = createEvent();
+  const remove = createEvent<string>();
   const $entries = createStore<Entries, Snapshot>(new Entries(), {
     ...storeOptions(name, name).ser('$cache'),
     serialize: name ? { write: (entries) => entries.toJSON(), read: restoreEntries } : 'ignore',
   })
     .on(put, (entries, { key, value, storedAt }) => new Entries(entries).set(key, { value, storedAt }))
+    .on(remove, (entries, key) => {
+      if (!entries.has(key)) return entries;
+      const next = new Entries(entries);
+      next.delete(key);
+      return next;
+    })
     .reset(clear);
-  const $version = createStore(Symbol(), { serialize: 'ignore' }).on(clear, () => Symbol());
-  return { $entries, put, clear, $version };
+  const $version = createStore(initialVersion(), { serialize: 'ignore' })
+    .on(clear, initialVersion)
+    .on(remove, edited);
+  return { $entries, put, clear, remove, $version };
 }
 
 // Distinguish shared namespaces from query names. Encoding the complete tuple
@@ -67,9 +92,10 @@ export function rememberKey(adapter: CacheAdapter, key: string) {
 // The storage instance and exact prefix determine which queries share writes.
 // Keep unrelated namespaces independent, including on frozen adapters.
 interface Namespace {
-  version: symbol;
+  version: CacheVersion;
   pending?: Promise<void>;
   blocked?: boolean;
+  failedKeys?: Set<string>;
 }
 const namespaces = new WeakMap<CacheAdapter, Map<string, Namespace>>();
 
@@ -77,13 +103,13 @@ export function namespaceOf(adapter: CacheAdapter, prefix: string) {
   let index = namespaces.get(adapter);
   if (!index) namespaces.set(adapter, (index = new Map()));
   let state = index.get(prefix);
-  if (!state) index.set(prefix, (state = { version: Symbol() }));
+  if (!state) index.set(prefix, (state = { version: initialVersion() }));
   return state;
 }
 
 // Reserve the slot before calling the adapter. Its own callbacks can trigger
 // another purge synchronously. A failure must still release the next slot.
-export async function enqueue(state: Namespace, task: () => void | Promise<void>) {
+async function enqueue(state: Namespace, task: () => void | Promise<void>) {
   const previous = state.pending;
   let release!: () => void;
   const done = new Promise<void>((resolve) => {
@@ -100,14 +126,41 @@ export async function enqueue(state: Namespace, task: () => void | Promise<void>
   }
 }
 
+export function writeEntry(adapter: CacheAdapter, prefix: string, key: string, entry: CacheEntry) {
+  const state = namespaceOf(adapter, prefix);
+  return enqueue(state, async () => {
+    rememberKey(adapter, key);
+    await adapter.set(key, entry.value, entry.storedAt);
+    state.failedKeys?.delete(key);
+  });
+}
+
+export function removeEntry(adapter: CacheAdapter, prefix: string, key: string) {
+  const state = namespaceOf(adapter, prefix);
+  state.version = edited(state.version, key);
+  return enqueue(state, async () => {
+    try {
+      await adapter.remove(key);
+      observed.get(adapter)?.delete(key);
+      state.failedKeys?.delete(key);
+    } catch (error) {
+      // A stale record may still be readable. Ignore only this key until
+      // storage confirms its replacement, removal or a full purge.
+      (state.failedKeys ??= new Set()).add(key);
+      throw error;
+    }
+  });
+}
+
 export function purgeNamespace(adapter: CacheAdapter, prefix: string) {
   const state = namespaceOf(adapter, prefix);
-  state.version = Symbol();
+  state.version = initialVersion();
   return enqueue(state, async () => {
     // A failed cleanup may leave old records behind. Bypass reads until a
     // successful purge, and retain failed keys for adapters without dump().
     state.blocked = true;
     await removeEntries(adapter, prefix);
+    state.failedKeys = undefined;
     state.blocked = false;
   });
 }

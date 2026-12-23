@@ -12,7 +12,7 @@ export function getQueryData<Params, Result, Error, Mapped, Data = Mapped | null
 
 /**
  * Write a query's `$data` imperatively — a value, or an updater `(prev) => next`.
- * Useful for optimistic edits outside the `update` / `optimisticUpdate` operators.
+ * Evicts the displayed record's cached raw response without triggering a request.
  *
  *   setQueryData(todosQuery, (todos) => [...(todos ?? []), newTodo]);
  *

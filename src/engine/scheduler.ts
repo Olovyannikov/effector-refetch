@@ -1,10 +1,11 @@
+import { sameVersion, type CacheVersion } from './cache';
 import type { ConcurrencyStrategy } from '../types';
 
 export interface Slot {
   runId: number;
   lane: string | symbol;
   key: string | null;
-  cacheVersion?: symbol;
+  cacheVersion?: CacheVersion;
   queued: boolean;
   skipLookup: boolean;
 }
@@ -19,8 +20,8 @@ export function admit<T extends Slot>(active: readonly T[], run: T, strategy: Co
       ? undefined
       : lane.find(
           (item) =>
-            item.cacheVersion === run.cacheVersion &&
             item.key === run.key &&
+            sameVersion(item.cacheVersion, run.cacheVersion, run.key) &&
             (!run.skipLookup || item.skipLookup),
         );
   if (owner) return { kind: 'join' as const, owner, run };

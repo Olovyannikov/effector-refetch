@@ -1,4 +1,5 @@
 import {
+  createStore,
   is,
   merge,
   sample,
@@ -8,6 +9,8 @@ import {
   type Unit,
   type Store,
 } from 'effector';
+import { $queryCache } from './cache';
+import { storeOptions } from './engine/snapshot';
 import { cachePrefix, createEntryStore } from './engine/cache';
 import { configOf } from './engine/config';
 import { stableStringify } from './utils';
@@ -95,9 +98,21 @@ export function cache<Q extends AnyQuery>(
   const serialize = cfg.serialize === true;
   if (serialize && (!config.name || cfg.adapter))
     throw new Error('cache.serialize requires a query name and no explicit adapter');
+  const name = serialize ? config.name : undefined;
+  const local = cfg.adapter ? undefined : createEntryStore(name);
+  // Only an opted-in automatic cache transfers the displayed key. Replaying
+  // mapParams on the client could select a different account.
+  const $selected =
+    name && local
+      ? createStore<string | null>(null, storeOptions(name, name).ser('$cacheKey'))
+          .on(config.$record, (_, record) => ($queryCache.getState() ? null : (record?.key ?? null)))
+          .on(local.remove, (key, removed) => (key === removed ? null : key))
+          .reset([query.reset, local.clear])
+      : undefined;
   config.cache = {
     adapter: cfg.adapter,
-    local: cfg.adapter ? undefined : createEntryStore(serialize ? config.name : undefined),
+    local,
+    $selected,
     prefix: cachePrefix(config.name, cfg.namespace),
     staleAfter,
     key: cfg.key ?? ((p: unknown) => stableStringify(p)),

@@ -1,4 +1,4 @@
-import type { EffectParams, EffectResult } from 'effector';
+import type { EffectParams, EffectResult, Store } from 'effector';
 import type { createEntryStore } from './cache';
 import type { Barrier } from '../barrier';
 import type {
@@ -15,6 +15,7 @@ import type {
 // constants. Reactive and scope-specific values must come from sourced stores.
 export interface EngineConfig<P, R, E, EP = P> {
   readonly name?: string;
+  readonly $record: Store<{ mapped: unknown; key?: string } | null>;
   strategy?: ConcurrencyStrategy;
   laneKey?: ((params: P) => string) | null;
   retry?: {
@@ -25,6 +26,7 @@ export interface EngineConfig<P, R, E, EP = P> {
   };
   cache?: {
     adapter?: CacheAdapter;
+    $selected?: Store<string | null>;
     local?: ReturnType<typeof createEntryStore>;
     prefix: string;
     staleAfter: number | null;
