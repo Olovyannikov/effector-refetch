@@ -1,0 +1,60 @@
+import type { EffectParams, EffectResult } from 'effector';
+import type { Barrier } from '../barrier';
+import type {
+  CacheAdapter,
+  ConcurrencyStrategy,
+  DelayFn,
+  ErrorOf,
+  Mutation,
+  ParamsOf,
+  Query,
+} from '../types';
+
+// Operators configure each operation once at setup. All forks share these
+// constants. Reactive and scope-specific values must come from sourced stores.
+export interface EngineConfig<P, R, E, EP = P> {
+  readonly name?: string;
+  strategy?: ConcurrencyStrategy;
+  laneKey?: ((params: P) => string) | null;
+  retry?: {
+    times: number;
+    delay: DelayFn;
+    filter: (ctx: { error: E; attempt: number }) => boolean;
+    suppress: boolean;
+  };
+  cache?: {
+    adapter?: CacheAdapter;
+    prefix: string;
+    staleAfter: number | null;
+    key: (params: EP) => string;
+    swr: boolean;
+    swrSilent: boolean;
+    dedupe: boolean;
+    fillOnAbort: boolean;
+  } | null;
+  timeout?: number;
+  debounce?: number;
+  validate?: (result: unknown, params: P) => string[] | null;
+  fallback?: ((ctx: { error: E; params: P }) => R) | null;
+  barrier?: Barrier | null;
+}
+
+// Queries and their mutation wrappers share __. A non-enumerable symbol
+// lets ESM and CJS operators find the same config without a global registry of queries.
+const configKey = Symbol.for('effector-refetch/config/1');
+
+export function withConfig<T extends object>(internals: T, config: object): T {
+  return Object.defineProperty(internals, configKey, { value: config });
+}
+
+type Operation = Query<any, any, any, any> | Mutation<any, any, any, any>;
+type ConfigOf<Q extends Operation> = EngineConfig<
+  ParamsOf<Q>,
+  EffectResult<Q['effect']>,
+  ErrorOf<Q>,
+  EffectParams<Q['effect']>
+>;
+
+export function configOf<Q extends Operation>(operation: Q): ConfigOf<Q> {
+  return (operation.__ as unknown as { [configKey]: ConfigOf<Q> })[configKey];
+}
