@@ -364,6 +364,38 @@ directly still clears the entire adapter. Custom persistent adapters should impl
 `purgePrefix(prefix)` or `dump()`. Without either, the library can remove only keys it has
 read, written or restored via `hydrate` on that adapter instance.
 
+### Clearing the cache on logout
+
+`cache.purge` clears entries and prevents earlier responses, including `prefetch` and
+`fillOnAbort`, from filling the cache again. Connect the same event to `reset` to cancel
+active runs and restore the initial on-screen data as well.
+
+```ts
+import { allSettled, createEvent, fork, sample } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const loggedOut = createEvent();
+const profile = createQuery({
+  name: 'profile',
+  handler: (id: number) => ({ id }),
+  cache: { purge: loggedOut },
+});
+sample({ clock: loggedOut, target: profile.reset });
+
+const scope = fork();
+await allSettled(profile.start, { scope, params: 1 });
+await allSettled(loggedOut, { scope });
+```
+
+With an async adapter, cleanup waits for writes already in progress. Later reads and writes in the
+same namespace on that adapter wait for cleanup. `allSettled` waits for every removal, even if
+one fails. In that case, reads bypass the namespace until the next successful purge. Return a
+promise from each async adapter method that settles when the operation completes and rejects
+on failure.
+
+This ordering covers query-managed operations in one library instance. Coordinate direct adapter
+calls, `hydrate` and writers in other tabs separately.
+
 ### Cache key migration
 
 When upgrading from 0.27.x, give persisted queries unique, stable names on both server and client.

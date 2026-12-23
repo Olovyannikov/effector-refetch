@@ -4,6 +4,7 @@ export interface Slot {
   runId: number;
   lane: string | symbol;
   key: string | null;
+  cacheVersion?: symbol;
   queued: boolean;
   skipLookup: boolean;
 }
@@ -16,7 +17,12 @@ export function admit<T extends Slot>(active: readonly T[], run: T, strategy: Co
   const owner =
     run.key == null || strategy === 'QUEUE'
       ? undefined
-      : lane.find((item) => item.key === run.key && (!run.skipLookup || item.skipLookup));
+      : lane.find(
+          (item) =>
+            item.cacheVersion === run.cacheVersion &&
+            item.key === run.key &&
+            (!run.skipLookup || item.skipLookup),
+        );
   if (owner) return { kind: 'join' as const, owner, run };
   if (lane.length && strategy === 'TAKE_FIRST') return { kind: 'busy' as const, run };
   const replaced = strategy === 'TAKE_LATEST' ? lane : [];

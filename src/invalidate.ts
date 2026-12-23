@@ -1,5 +1,5 @@
-import { createEvent, is, merge, sample, type Effect, type Event } from 'effector';
-import type { Mutation, Query } from './types';
+import { createEffect, createEvent, is, merge, sample, type Effect, type Event } from 'effector';
+import type { Mutation, Query, QueryStatus } from './types';
 
 type AnyQuery = Query<any, any, any, any>;
 
@@ -23,24 +23,18 @@ export function matchesTag(payload: string | string[], tags: readonly string[]):
 
 /** @internal Wire a query's `tags` config to {@link invalidateTag} (called by `createQuery`). */
 export function wireTagInvalidation(query: AnyQuery, tags: readonly string[]): void {
-  // refetch with the last params — only if the query has ever run
+  // Start cleanup before admitting the refetch so it owns the new cache
+  // generation. A prefetch-only query still needs to clear its entries.
+  const invalidateFx = createEffect(({ params, status }: { params: unknown; status: QueryStatus }) => {
+    query.__.purgeFx();
+    // A void start uses undefined, while its stored params are null.
+    if (status !== 'initial') query.refetch(params ?? undefined);
+  });
   sample({
     clock: invalidateTag,
     source: { params: query.$params, status: query.$status },
-    filter: ({ status }, payload) => status !== 'initial' && matchesTag(payload, tags),
-    // `?? undefined`: a void query stores `$params === null`, but a plain `start()` passes
-    // `undefined` — and those are different cache keys ("null" vs ""), so replaying the raw
-    // value would refetch into a second entry and the next start would serve the stale one
-    fn: ({ params }) => params ?? undefined,
-    target: query.refetch,
-  });
-  // purge the cache namespace unconditionally: prefetch-warmed entries and entries
-  // under OTHER params must not survive the invalidation (scope-aware seam)
-  sample({
-    clock: invalidateTag,
-    filter: (payload) => matchesTag(payload, tags),
-    fn: () => undefined,
-    target: query.__.purgeFx,
+    filter: (_, payload) => matchesTag(payload, tags),
+    target: invalidateFx,
   });
 }
 type Trigger = AnyQuery | Mutation<any, any, any, any> | Event<any> | Effect<any, any, any>;
