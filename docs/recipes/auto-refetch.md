@@ -58,6 +58,10 @@ offline.stop(); // detach the online/offline listeners on teardown
 A run started while offline sits in `pending` (the effect body isn't entered) until the network
 returns. Browser-only — on the server the barrier stays open (online).
 
+By default, the network barrier also pauses cache reads. To show cached data offline,
+use `createNetworkBarrier({ allowOfflineCache: true })`. Cache misses and background
+revalidation still wait for reconnect. Only use this option for data available offline.
+
 In a scoped app (`@effector/next`, any `fork()` setup) pass the scope — the `online`/`offline`
 listeners fire outside effector's call stack, so otherwise the lock lands on the scope-less app
 and the forked queries keep running:

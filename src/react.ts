@@ -127,7 +127,9 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
 ): Mapped {
   const scope = useProvidedScope();
   const engine = query.__.suspense;
-  const { state, active, snapshot, src, register, start } = useUnit({
+  const gate = engine.$locked;
+  const { state, active, snapshot, src, register, start, locked } = useUnit({
+    ...(gate && { locked: gate }),
     state: query.$state,
     active: engine.$activeRuns,
     snapshot: engine.$snapshot,
@@ -137,7 +139,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   });
   const entries = resources(scope ?? root, snapshot.generation);
   const params = args[0] as Params;
-  const key = readKey(params, engine.mapOf(params, src));
+  const key = locked ? '' : readKey(params, engine.mapOf(params, src));
   const entry: Entry = entries.get(key) ?? { users: 0 };
   const release = () => {
     if (!entry.users && !entry.promise && entries.get(key) === entry) entries.delete(key);
@@ -166,7 +168,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
 
   const matchesKey = (run: { params: Params; mapped: unknown }) => readKey(run.params, run.mapped) === key;
   const running = active.find(matchesKey);
-  if (!running && (state.status === 'done' || state.status === 'fail')) {
+  if (!locked && !running && (state.status === 'done' || state.status === 'fail')) {
     const { owner } = snapshot;
     const settled = state.status === 'done' ? state.dataParams : state.errorParams;
     const matches = owner
@@ -182,13 +184,14 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     return entry.result.value as Mapped;
   }
 
-  // A disabled query has no run to join. Share one scoped signal across keys.
-  if (!running && !state.enabled) {
-    let gate = gates.get(entries);
-    if (!gate) {
-      gate = new Promise<void>((resolve) => {
+  // Share one scoped wake-up across keys. A locked render cannot read the
+  // source to build a key or reuse a previous user's Suspense resource.
+  if (locked || (!running && !state.enabled)) {
+    let wake = gates.get(entries);
+    if (!wake) {
+      wake = new Promise<void>((resolve) => {
         const stop = createWatch<unknown>({
-          unit: [query.$enabled.updates, query.reset],
+          unit: [(locked ? gate! : query.$enabled).updates, query.reset],
           scope: scope ?? undefined,
           fn: () => {
             stop();
@@ -197,9 +200,9 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
           },
         });
       });
-      gates.set(entries, gate);
+      gates.set(entries, wake);
     }
-    throw gate;
+    throw wake;
   }
 
   clearTimeout(entry.expiry);

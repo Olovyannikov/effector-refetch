@@ -4,7 +4,7 @@ import { Component, Suspense, type ReactNode } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { allSettled, createEffect, createEvent, createStore, fork, scopeBind, serialize } from 'effector';
 import { Provider } from 'effector-react';
-import { createQuery } from '../src';
+import { createBarrier, createQuery } from '../src';
 import { deferredEffect } from './support/harness';
 import { useSuspenseQuery } from '../src/react';
 
@@ -20,6 +20,41 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
 
 describe('useSuspenseQuery', () => {
   afterEach(() => cleanup());
+
+  it('waits for login before computing a mapped Suspense key', async () => {
+    const login = createEvent();
+    const $user = createStore('guest').on(login, () => 'Ada');
+    const barrier = createBarrier({ active: $user.map((user) => user === 'guest') });
+    const seen: string[] = [];
+    const query = createQuery({
+      barrier,
+      source: $user,
+      mapParams: (id: number, user) => {
+        seen.push(user);
+        return user + id;
+      },
+      effect: createEffect((key: string) => key),
+      cache: true,
+    });
+    const scope = fork();
+    function View() {
+      return <span>{useSuspenseQuery(query, 7)}</span>;
+    }
+    render(
+      <Provider value={scope}>
+        <Suspense fallback={<span>waiting</span>}>
+          <View />
+        </Suspense>
+      </Provider>,
+    );
+    expect(screen.getByText('waiting')).toBeTruthy();
+    expect(seen).toEqual([]);
+    await act(async () => {
+      await allSettled(login, { scope });
+    });
+    await waitFor(() => expect(screen.getByText('Ada7')).toBeTruthy());
+    expect(new Set(seen)).toEqual(new Set(['Ada']));
+  });
 
   it('suspends while loading, then renders the data', async () => {
     const fx = createEffect(

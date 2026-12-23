@@ -25,6 +25,38 @@ export function admit<T extends Slot>(active: readonly T[], run: T, strategy: Co
   return { kind: 'accept' as const, run: slot, replaced, active: [...retained, slot] };
 }
 
+// Resolve a reserved slot without moving it behind newer starts. Deferred
+// peers will compare their keys in turn, in the barrier's FIFO wake order.
+export function resume<T extends Slot & { deferred?: ConcurrencyStrategy }>(
+  active: readonly T[],
+  run: T,
+  strategy?: ConcurrencyStrategy,
+) {
+  let replaced: readonly T[] = [];
+  if (strategy) {
+    const other = active.filter((item) => item.runId !== run.runId);
+    const decision = admit(
+      other.filter((item) => !item.deferred),
+      run,
+      strategy,
+    );
+    if (decision.kind !== 'accept') return { ...decision, active: other };
+    replaced = decision.replaced;
+  }
+  const retained = replaced.length ? active.filter((item) => !replaced.includes(item)) : active;
+  // A later wake-up in this lane may still supersede this candidate.
+  // Let all waiters from the same unlock compare keys before dispatch.
+  const competing =
+    strategy === 'TAKE_LATEST' &&
+    retained.some((item) => item.lane === run.lane && item.runId > run.runId && item.deferred);
+  return {
+    kind: competing ? ('recheck' as const) : ('ready' as const),
+    run,
+    replaced,
+    active: retained.map((item) => (item.runId === run.runId ? run : item)),
+  };
+}
+
 export function complete<T extends Slot>(active: readonly T[], runId: number) {
   const finished = active.find((run) => run.runId === runId);
   if (!finished) return { active };

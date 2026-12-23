@@ -87,3 +87,6 @@ changelog. Из заметного:
   [`query.setData` и `query.updateData`](/ru/api/queries#scoped-writes).
   Если `initialData` исключает `null`, укажите `typeof query` или точный тип
   данных в пятом параметре `Query`. Тип с `null` разрешил бы небезопасную запись.
+- Закрытый барьер теперь задерживает вызов `mapParams`, чтение кеша и `prefetch`.
+  Для работы без сети разрешите чтение через `createNetworkBarrier({ allowOfflineCache: true })`.
+  Для авторизованных запросов [включите аккаунт в ключ кеша](/ru/recipes/auth-barrier#кеш-для-разных-аккаунтов).
