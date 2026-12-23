@@ -34,15 +34,10 @@ import type {
 } from './types';
 import { AbortError } from './abort';
 import { ValidationError } from './validation';
-import {
-  confirmedWrites,
-  JsonResponseError,
-  provideAbortSignal,
-  RequestError,
-  takeAbortSignal,
-} from './request';
+import { confirmedWrites, provideAbortSignal, RequestError, takeAbortSignal } from './request';
 import { $queryCache } from './cache';
 import { $queryDefaults, type QueryDefaults } from './defaults';
+import { retryDelay } from './engine/retry';
 import { createLayers } from './engine/layers';
 import { replaceEqualDeep, stableStringify } from './utils';
 import { makeTrigger } from './trigger';
@@ -197,9 +192,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const timeoutOf = (v: number | null, defs: QueryDefaults): number =>
     v ?? options.timeout ?? defs.timeout ?? 0;
   const debounceOf = (v: number | null): number => v ?? options.debounce ?? 0;
-  // retry behavior for runs relying on `$queryDefaults.retry` (no explicit retry config)
-  const DEFAULT_RETRY = { delay: () => 0, filter: () => true, suppress: true };
-  const retryOf = (defs: QueryDefaults) => options.retry ?? ((defs.retry ?? 0) > 0 ? DEFAULT_RETRY : null);
   // concurrency lanes: runs whose (public) params map to the same key compete with each
   // other; runs in different lanes are independent. No key -> one lane ('') = old behavior.
   const laneOf = (params: Params): string => {
@@ -973,17 +965,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     source: failSource,
     fn: (s, f) => {
       if (!currentIn(s, f)) return {};
-      const policy = retryOf(s.defs);
-      // A write may already have taken effect when its response fails
-      // decoding or validation. Guard every policy before calling its filter.
-      if (
-        policy &&
-        !(f.error instanceof JsonResponseError) &&
-        !f.confirmedWrite &&
-        f.attempts < timesOf(s.timesSrc, s.defs) &&
-        policy.filter({ error: f.error, attempt: f.attempts + 1 })
-      )
-        return { retry: f };
+      if (!f.confirmedWrite && f.attempts < timesOf(s.timesSrc, s.defs)) {
+        const ms = retryDelay(options.retry, f.error, f.attempts + 1);
+        if (ms !== null) return { retry: { ...f, ms } };
+      }
 
       const { runId, callers, params, mapped } = f;
       const { fallback } = options;
@@ -1015,9 +1000,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // Retry the same reserved run. Only terminal outcomes advance a queue.
   sample({
     clock: scheduleRetry,
-    source: $queryDefaults,
-    fn: (defs, { error: _error, ...run }) => ({
-      ms: (retryOf(defs)?.delay ?? (() => 0))(run.attempts + 1),
+    fn: ({ error: _error, ms, ...run }) => ({
+      ms,
       run: { ...run, attempts: run.attempts + 1 },
     }),
     target: sleepFx,

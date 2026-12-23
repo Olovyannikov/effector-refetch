@@ -236,7 +236,7 @@ describe('validation', () => {
     expect(scope.getState(q.$data)).toEqual({ n: 5 });
   });
 
-  it('validation failures are retryable', async () => {
+  it('can opt into retrying validation failures with a filter', async () => {
     let calls = 0;
     const fx = createEffect(async () => {
       calls++;
@@ -245,7 +245,7 @@ describe('validation', () => {
     const q = createQuery({
       effect: fx,
       validate: ({ result }) => result >= 2,
-      retry: { times: 3, delay: 0 },
+      retry: { times: 3, filter: ({ error }) => error instanceof ValidationError },
     });
     const scope = fork();
     await allSettled(q.start, { scope });

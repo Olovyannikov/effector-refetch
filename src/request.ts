@@ -39,7 +39,36 @@ export interface RequestContext {
 /** Failure stage of a normalized request. */
 export type RequestErrorKind = 'http' | 'network' | 'timeout' | 'parse' | 'body' | 'request';
 
+/** @internal Fetch Headers, AxiosHeaders or a plain response header map. */
+export function readRetryAfter(response?: { headers?: unknown }): number | undefined {
+  try {
+    const headers = response?.headers;
+    if (!headers || typeof headers !== 'object') return;
+    const map = headers as Record<string, unknown>;
+    const value =
+      typeof map.get === 'function'
+        ? map.get('Retry-After')
+        : map[Object.keys(map).find((key) => key.toLowerCase() === 'retry-after') ?? ''];
+    if (typeof value !== 'string' && typeof value !== 'number') return;
+    const raw = String(value).trim();
+    if (/^\d+$/.test(raw)) return Number(raw) * 1000;
+    // Date.parse alone accepts invalid delays such as "-1" and "1.5".
+    // HTTP dates use GMT, including the obsolete asctime form without a zone.
+    const asctime = /^[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d\d:\d\d:\d\d \d{4}$/.test(raw);
+    if (
+      !asctime &&
+      !/^[A-Za-z]+, (?:\d{2} [A-Za-z]{3} \d{4}|\d{2}-[A-Za-z]{3}-\d{2}) \d\d:\d\d:\d\d GMT$/.test(raw)
+    )
+      return;
+    const date = Date.parse(asctime ? raw + ' GMT' : raw);
+    if (Number.isFinite(date)) return Math.max(0, date - Date.now());
+  } catch {
+    // A client header getter must not replace the original HTTP failure.
+  }
+}
+
 interface RequestErrorInit {
+  retryAfterMs?: number;
   status?: number;
   data?: unknown;
   reason?: unknown;
@@ -58,6 +87,8 @@ export function requestReason(reason: unknown) {
 /** Normalized request error: works across ofetch (FetchError) and axios (AxiosError). */
 export class RequestError extends Error {
   readonly kind: RequestErrorKind;
+  /** Server-requested minimum delay in milliseconds, when supplied. */
+  readonly retryAfterMs?: number;
   readonly status?: number;
   readonly data?: unknown;
   /** Legacy marker or the original exception from a request handler. */
@@ -69,6 +100,7 @@ export class RequestError extends Error {
     super(message);
     this.name = 'RequestError';
     this.status = typeof init.status === 'number' ? init.status : undefined;
+    this.retryAfterMs = init.retryAfterMs;
     this.data = init.data;
     this.reason = init.reason;
     this.kind = this.status != null ? 'http' : (init.kind ?? requestReason(init.reason) ?? 'request');
@@ -134,12 +166,19 @@ export function normalizeFailure(err: unknown, kind: 'network' | 'request'): Req
     status?: number;
     statusCode?: number;
     data?: unknown;
-    response?: { status?: number; data?: unknown };
+    response?: { status?: number; data?: unknown; headers?: unknown };
   };
   const status = e?.response?.status ?? e?.status ?? e?.statusCode;
   const data = e?.response?.data ?? e?.data;
   const message = e?.message ?? 'Request failed';
-  return new RequestError(message, { status, data, reason: err, cause: err, kind });
+  return new RequestError(message, {
+    status,
+    data,
+    reason: err,
+    cause: err,
+    kind,
+    retryAfterMs: readRetryAfter(e?.response),
+  });
 }
 
 export interface CreateRequestFxOptions {

@@ -4,6 +4,7 @@ import {
   createRequestFx,
   JsonResponseError,
   normalizeFailure,
+  readRetryAfter,
   RequestError,
 } from './request';
 import { createQuery } from './create-query';
@@ -148,6 +149,7 @@ function buildRequestEffect<Params, Response>(
       }
       throw new RequestError(`HTTP ${res.status} ${res.statusText}`.trim(), {
         status: res.status,
+        retryAfterMs: readRetryAfter(res),
         data,
         cause,
       });

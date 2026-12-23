@@ -4,6 +4,9 @@ declare const error: unknown;
 declare function expectAssignable<T>(value: T): void;
 if (isRequestError(error)) {
   expectAssignable<RequestErrorKind>(error.kind);
+  expectAssignable<number | undefined>(error.retryAfterMs);
+  // @ts-expect-error the server delay is read-only
+  error.retryAfterMs = 0;
   expectAssignable<'http' | 'network' | 'timeout' | 'parse' | 'body' | 'request'>(error.kind);
   // @ts-expect-error a request failure need not have an HTTP response
   expectAssignable<number>(error.status);
