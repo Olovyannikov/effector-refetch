@@ -1,5 +1,11 @@
 import { attach, is, type Store } from 'effector';
-import { confirmedWrites, createRequestFx, JsonResponseError, RequestError } from './request';
+import {
+  confirmedWrites,
+  createRequestFx,
+  JsonResponseError,
+  normalizeFailure,
+  RequestError,
+} from './request';
 import { createQuery } from './create-query';
 import { createMutation } from './create-mutation';
 import type {
@@ -124,20 +130,27 @@ function buildRequestEffect<Params, Response>(
       ...(resolveField(request.headers, params, src.headers) as Record<string, string> | undefined),
     };
 
-    const res = await fetch(url, {
-      method,
-      headers,
-      body: hasBody ? JSON.stringify(bodyVal) : undefined,
-      signal,
-    });
+    const body = hasBody ? JSON.stringify(bodyVal) : undefined;
+    let res: globalThis.Response;
+    try {
+      res = await fetch(url, { method, headers, body, signal });
+    } catch (cause) {
+      if (signal.aborted) throw cause;
+      throw normalizeFailure(cause, 'network');
+    }
     if (!res.ok) {
       let data: unknown = null;
+      let cause: unknown;
       try {
         data = await res.json();
-      } catch {
-        /* non-JSON error body */
+      } catch (error) {
+        cause = error;
       }
-      throw new RequestError(`HTTP ${res.status} ${res.statusText}`.trim(), { status: res.status, data });
+      throw new RequestError(`HTTP ${res.status} ${res.statusText}`.trim(), {
+        status: res.status,
+        data,
+        cause,
+      });
     }
     if (method !== 'GET') confirmedWrites.add(signal);
     // Effector skips undefined store updates. A bodyless success must also

@@ -36,30 +36,54 @@ export interface RequestContext {
   signal: AbortSignal;
 }
 
+/** Failure stage of a normalized request. */
+export type RequestErrorKind = 'http' | 'network' | 'timeout' | 'parse' | 'body' | 'request';
+
+interface RequestErrorInit {
+  status?: number;
+  data?: unknown;
+  reason?: unknown;
+  cause?: unknown;
+  /** Distinguish a failed fetch from an unclassified client or setup exception. */
+  kind?: 'network' | 'request';
+}
+
+/** @internal Only these request classifications can be restored as reason markers. */
+export function requestReason(reason: unknown) {
+  return reason === 'timeout' || reason === 'parse' || reason === 'body' || reason === 'network'
+    ? reason
+    : undefined;
+}
+
 /** Normalized request error: works across ofetch (FetchError) and axios (AxiosError). */
 export class RequestError extends Error {
+  readonly kind: RequestErrorKind;
   readonly status?: number;
   readonly data?: unknown;
-  /** JSON decoding uses 'parse' for malformed JSON and 'body' for read errors. */
+  /** Legacy marker or the original exception from a request handler. */
   readonly reason?: unknown;
-  /** Original exception when a successful JSON response could not be decoded. */
+  /** Original exception when available. Not transferred in SSR snapshots. */
   declare readonly cause?: unknown;
 
-  constructor(message: string, init?: { status?: number; data?: unknown; reason?: unknown }) {
+  constructor(message: string, init: RequestErrorInit = {}) {
     super(message);
     this.name = 'RequestError';
-    this.status = init?.status;
-    this.data = init?.data;
-    this.reason = init?.reason;
+    this.status = typeof init.status === 'number' ? init.status : undefined;
+    this.data = init.data;
+    this.reason = init.reason;
+    this.kind = this.status != null ? 'http' : (init.kind ?? requestReason(init.reason) ?? 'request');
+    if (init.cause !== undefined)
+      Object.defineProperty(this, 'cause', { value: init.cause, configurable: true });
   }
 }
 
 /** @internal A 2xx response already arrived. Retrying could repeat a write. */
 export class JsonResponseError extends RequestError {
-  constructor(readonly cause: unknown) {
+  constructor(cause: unknown) {
     const malformed = cause instanceof SyntaxError;
     super(malformed ? 'Invalid JSON response' : 'Failed to read response body', {
       reason: malformed ? 'parse' : 'body',
+      cause,
     });
   }
 }
@@ -73,6 +97,8 @@ export function isRequestError(e: unknown): e is RequestError {
   return e instanceof RequestError;
 }
 
+type HttpError<S extends number = number> = RequestError & { readonly kind: 'http'; readonly status: S };
+
 /**
  * True if `e` is an HTTP {@link RequestError} (carries a `status`). Optionally
  * match a specific code or a predicate:
@@ -81,18 +107,27 @@ export function isRequestError(e: unknown): e is RequestError {
  *   isHttpError(e, 404)     // exactly 404
  *   isHttpError(e, (s) => s >= 500) // any 5xx
  */
-export function isHttpError(e: unknown, status?: number | ((status: number) => boolean)): e is RequestError {
-  if (!(e instanceof RequestError) || e.status == null) return false;
+export function isHttpError<S extends number>(e: unknown, status: S): e is HttpError<S>;
+export function isHttpError(e: unknown, status?: number | ((status: number) => boolean)): e is HttpError;
+export function isHttpError(e: unknown, status?: number | ((status: number) => boolean)): boolean {
+  if (!(e instanceof RequestError) || typeof e.status !== 'number') return false;
   if (status == null) return true;
   return typeof status === 'function' ? status(e.status) : e.status === status;
 }
 
 /** True if `e` is a {@link RequestError} produced by a `timeout` (aborted past its deadline). */
-export function isTimeoutError(e: unknown): e is RequestError {
-  return e instanceof RequestError && e.reason === 'timeout';
+export function isTimeoutError(
+  e: unknown,
+): e is RequestError & { readonly kind: 'timeout'; readonly reason: 'timeout' } {
+  return e instanceof RequestError && e.kind === 'timeout';
 }
 
 export function normalizeRequestError(err: unknown): RequestError {
+  return normalizeFailure(err, 'request');
+}
+
+/** @internal Only the fetch boundary can distinguish network failures from request setup. */
+export function normalizeFailure(err: unknown, kind: 'network' | 'request'): RequestError {
   if (err instanceof RequestError) return err;
   const e = err as {
     message?: string;
@@ -104,7 +139,7 @@ export function normalizeRequestError(err: unknown): RequestError {
   const status = e?.response?.status ?? e?.status ?? e?.statusCode;
   const data = e?.response?.data ?? e?.data;
   const message = e?.message ?? 'Request failed';
-  return new RequestError(message, { status, data, reason: err });
+  return new RequestError(message, { status, data, reason: err, cause: err, kind });
 }
 
 export interface CreateRequestFxOptions {

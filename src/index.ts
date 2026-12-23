@@ -63,6 +63,7 @@ export { linearDelay, exponentialDelay } from './retry';
 export {
   createRequestFx,
   RequestError,
+  type RequestErrorKind,
   normalizeRequestError,
   isRequestError,
   isHttpError,

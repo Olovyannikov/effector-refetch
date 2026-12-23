@@ -19,6 +19,46 @@ const userQuery = createQuery({ effect: getUserFx, cache: true });
 в `RequestError` (`status`, `data`). Возвращает `AbortableEffect` (экспортируется, если нужно
 аннотировать); передаётся в `createQuery` / `createMutation` и т.д. как обычный `Effect`.
 
+### Виды ошибок запроса {#request-error-kinds}
+
+После проверки `isRequestError(error)` поле `error.kind` показывает, на каком этапе
+произошёл сбой. Библиотека экспортирует тип `RequestErrorKind` с шестью значениями.
+
+| `kind`    | Когда возникает                                                                                                                   |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `http`    | HTTP-клиент вернул числовой статус ошибки. Ответ вне диапазона 2xx сохраняет этот вид ошибки, даже если в теле некорректный JSON. |
+| `network` | Вызов `fetch` внутри JSON-хелпера завершился ошибкой до получения ответа. Причиной может быть и некорректный URL.                 |
+| `timeout` | Истекло время выполнения запроса или ожидания у барьера на сервере.                                                               |
+| `parse`   | В успешном ответе ожидался JSON, но тело оказалось пустым или содержало некорректный JSON.                                        |
+| `body`    | Не удалось прочитать тело успешного ответа, например из-за обрыва потока.                                                         |
+| `request` | Произошёл сбой при подготовке запроса или обработчик `createRequestFx` выбросил ошибку без статуса и известной категории.         |
+
+```ts
+import { isHttpError, isRequestError, isTimeoutError } from 'effector-refetch';
+
+function describeFailure(error: unknown) {
+  if (isHttpError(error, 404)) return 'Не найдено';
+  if (isHttpError(error)) return `HTTP ${error.status}`;
+  if (isTimeoutError(error)) return 'Истекло время ожидания';
+  if (!isRequestError(error)) return 'Ошибка операции';
+  if (error.kind === 'network') return 'Не удалось получить ответ';
+  if (error.kind === 'parse') return 'Некорректный JSON';
+  return error.message;
+}
+```
+
+Проверка `isHttpError(error)` сужает тип `status` до `number`. Если передать литерал
+`404`, тип сузится до самого значения `404`. Проверка `isTimeoutError(error)` сужает
+`kind` и `reason` до `'timeout'`. Если обработчик выбросит строку `'timeout'`,
+ошибка получит вид `request`. Чтобы явно обозначить таймаут, выбросите
+`new RequestError(message, { reason: 'timeout' })`.
+
+Если исходное исключение доступно, оно сохраняется в `cause`. Сюда же попадает ошибка
+разбора тела HTTP-ответа с ошибочным статусом. Если JSON удалось прочитать, он доступен
+в `data`. При SSR восстанавливаются вид ошибки и статус. Снимок не содержит `data`
+и `cause`, но включает сообщение, поэтому уберите из него конфиденциальные данные.
+Для ошибок валидации и отменённых вызовов есть отдельные проверки `isValidationError` и `isAbortError`.
+
 ### Error guards
 
 Сужайте payload `$error` / `finished.fail` типизированными guard'ами вместо `instanceof` + кастов:
