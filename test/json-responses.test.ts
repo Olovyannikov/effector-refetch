@@ -81,7 +81,7 @@ describe('JSON response handling', () => {
     const error = scope.getState(query.$error);
     expect(outcome).toEqual({ status: 'fail', value: error });
     expect(error).toBeInstanceOf(RequestError);
-    expect(error).toMatchObject({ reason: 'parse', cause: expect.any(SyntaxError) });
+    expect(error).toMatchObject({ kind: 'parse', reason: 'parse', cause: expect.any(SyntaxError) });
     expect(isHttpError(error)).toBe(false);
   });
 
@@ -96,7 +96,7 @@ describe('JSON response handling', () => {
     const scope = fork();
     await allSettled(save.mutate, { scope });
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(scope.getState(save.$error)).toMatchObject({ reason: 'body', cause });
+    expect(scope.getState(save.$error)).toMatchObject({ kind: 'body', reason: 'body', cause });
   });
 
   it('also stops on malformed JSON in the separate infinite refetch loop', async () => {
