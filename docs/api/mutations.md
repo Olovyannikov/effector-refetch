@@ -25,6 +25,9 @@ with its outcome by `runId`, even when two identical writes finish in reverse or
 per write. Listing both `start` and `mutate` in the same `sample` triggers two writes
 under the default `TAKE_EVERY` strategy.
 
+Discarded writes reject `mutateAsync` with an [`AbortError`](/api/queries#async-abort).
+Use `isAbortError(error)` to check `error.reason`. A discarded write leaves `finished.fail` silent.
+
 If two writes wait behind a locked barrier, `$inFlight` is `2`, `$pending` is `true`
 and `$fetching` is `false`. When the first write starts its effect, `$fetching` turns
 `true`. Each write releases its place in the count on settlement or cancellation.

@@ -1,4 +1,24 @@
 import { allSettled, type EventCallable, type Scope } from 'effector';
+import type { AbortReason } from './types';
+
+// The guard works across ESM and CommonJS builds. A transport DOMException
+// may have the same name, including when a request timed out.
+const abortTag = Symbol.for('effector-refetch/AbortError');
+
+/** Rejection of a discarded startAsync or mutateAsync call. */
+export class AbortError extends Error {
+  readonly name = 'AbortError';
+
+  constructor(readonly reason: AbortReason) {
+    super(`startAsync: run discarded (${reason})`);
+    Object.defineProperty(this, abortTag, { value: true });
+  }
+}
+
+/** Narrow an unknown rejection to the library's typed discard reason. */
+export function isAbortError(error: unknown): error is AbortError {
+  return error instanceof Error && abortTag in error;
+}
 
 export interface AttachToAbortSignalConfig {
   /** The outside signal — a router's / framework's `AbortController.signal`. */

@@ -177,23 +177,48 @@ counter.$data.getState(); // 0
 
 ## Императивный запуск: `startAsync`
 
-`query.startAsync` — настоящий `Effect<Params, Data>`: запустить и дождаться исхода:
+Эффект `query.startAsync(params)` возвращает промис с результатом после `mapData`.
+Каждый вызов получает собственный результат или ошибку, даже если две записи с одинаковыми
+параметрами завершились в обратном порядке. При `cache.dedupe: true` вызовы, которые
+объединились в один запрос, получают общий результат или ошибку.
+
+В компонентах используйте `useUnit(query.startAsync)`, чтобы привязать вызов к скоупу.
+В тестах и SSR проверяйте `status` результата `allSettled(query.startAsync, { scope, params })`.
+При `fail` поле `value` содержит ошибку.
+
+### Как обработать отмену {#async-abort}
+
+Если вызов отменён или пропущен, `startAsync` и `mutation.mutateAsync` отклоняют
+промис с ошибкой `AbortError`. Проверка `isAbortError` позволяет получить типизированную
+причину из поля `reason` без разбора текста сообщения.
 
 ```ts
-const user = await userQuery.startAsync(1); // резолвится маппированными данными
-// реджектится ошибкой рана или Error с AbortReason при отбрасывании
+import { isAbortError } from 'effector-refetch';
+
+async function loadUser(id: number) {
+  try {
+    return await userQuery.startAsync(id);
+  } catch (error) {
+    if (isAbortError(error) && error.reason === 'superseded') return;
+    throw error;
+  }
+}
 ```
 
-- **React/Vue/Solid**: `useUnit(query.startAsync)` возвращает scope-bound функцию с промисом —
-  идеально для submit-хэндлеров.
-- **Тесты/SSR**: `(await allSettled(query.startAsync, { scope, params })).value` — данные.
-- У мутаций есть алиас `mutateAsync`: `await createTodo.mutateAsync(text)`.
-- Каждый вызов получает собственный результат или ошибку, даже если две записи с одинаковыми
-  параметрами завершились в обратном порядке. При `cache.dedupe: true` вызовы, которые
-  объединились в один запрос, получают общий результат или ошибку.
-- `cancel` и `reset` отклоняют промисы вызовов, ожидающих за закрытым барьером. Сам барьер
-  остаётся закрытым. Другие запросы и форки продолжают ждать. `allSettled` по-прежнему
-  ждёт завершения остальных эффектов в этом форке.
+| `error.reason`    | Причина                                               | `settled.status` |
+| ----------------- | ----------------------------------------------------- | ---------------- |
+| `cancelled`       | Вызвали `cancel` или `reset`                          | `aborted`        |
+| `superseded`      | Более новый вызов вытеснил предыдущий в той же полосе | `aborted`        |
+| `take-first-busy` | `TAKE_FIRST` сохранил активный вызов                  | `aborted`        |
+| `disabled`        | Проверка `enabled` заблокировала вызов                | `skipped`        |
+
+Для операции с типом ошибки `E` событие `failData` асинхронного эффекта имеет тип
+`E | AbortError`. При отмене ошибка не попадает в `$error` и `finished.fail` операции.
+Таймаут считается обычной ошибкой. Для него есть проверка `isTimeoutError`.
+
+`cancel` и `reset` отклоняют промисы вызовов, ожидающих за закрытым барьером. Сам барьер
+остаётся закрытым. Другие операции и форки продолжают ждать. `allSettled` по-прежнему
+ждёт завершения остальных эффектов в этом форке.
 
 ## События жизненного цикла
 
@@ -252,9 +277,9 @@ query.finished.skip; //    { params } — гейт `enabled` заблокиро�
 `finished.finally` срабатывает только на `done`/`fail`, не на skip — отслеживайте skip через
 `finished.skip` / `aborted`.)
 
-Та же причина едет и на `AbortSignal` рана: хэндлеры (и ошибки, которые кидает их
-`fetch`) видят в `signal.reason` `AbortError` с причиной в сообщении — `'cancelled'`,
-`'superseded'` или `'timeout'` для дедлайна.
+Внутри обработчика `signal.reason` содержит нативный `DOMException` с именем
+`AbortError` и сообщением `cancelled`, `superseded` или `timeout`. Проверка `isAbortError`
+распознаёт только [ошибку отмены асинхронного вызова](#async-abort) из библиотеки.
 
 `aborted` несёт типизированный `reason` — **почему** запуск был отброшен: `'cancelled'`
 (явный `cancel`/`reset`), `'superseded'` (его вытеснил более новый запуск той же полосы),
@@ -276,8 +301,8 @@ query.reset(); //  отменить то, что в полёте, и верну�
 
 - `signal` хэндлера аборится по-настоящему, с `AbortError`, в сообщении которого `'cancelled'`;
 - срабатывает `aborted` с `{ params, reason: 'cancelled' }`;
-- `finished.done` / `finished.fail` / `finished.finally` молчат — отменённый запуск не
-  завершается.
+- для каждого вызова `settled` передаёт `{ status: 'aborted', reason: 'cancelled', runId, params }`.
+  События `finished.done`, `finished.fail` и `finished.finally` не срабатывают.
 
 Что остаётся после отмены:
 
