@@ -19,6 +19,24 @@ import {
 } from 'effector-refetch';
 ```
 
+## Migrating from internal setters
+
+If your code called `query.__.setRetry(...)` or another configuration setter, switch to the public API below.
+The setters were removed from queries and mutations. Configure each operation during setup, before creating forks.
+
+| Previous method on `__`     | Public replacement                                                |
+| --------------------------- | ----------------------------------------------------------------- |
+| `setStrategy`, `setLaneKey` | `concurrency(op, { strategy, key })`                              |
+| `setRetry`                  | `retry(op, { times, delay, filter, suppressIntermediateErrors })` |
+| `setTimeout`, `setDebounce` | `timeout(op, ms)`, `debounce(op, ms)`                             |
+| `setBarrier`                | `applyBarrier(op, barrier)` or `applyBarrier(op, null)` to detach |
+| `setCache`                  | `cache(query, options)` or `cache(query, false)` to disable       |
+| `setFallback`               | `fallback(query, value)` or `fallback(query, null)` to detach     |
+| `setValidate`               | Pass `validate` or `contract` to `createQuery`                    |
+
+For settings that vary across forks, pass stores through the inline options, for example
+`createQuery({ effect, timeout: $timeout })`. Calling `timeout(query, $timeout)` reads the store once at setup.
+
 ## `concurrency`
 
 How overlapping runs behave: `TAKE_LATEST` (default), `TAKE_FIRST`, `TAKE_EVERY`, `QUEUE`.

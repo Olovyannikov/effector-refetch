@@ -19,6 +19,24 @@ import {
 } from 'effector-refetch';
 ```
 
+## Переход с внутренних сеттеров
+
+Если вы вызывали `query.__.setRetry(...)` или другие сеттеры конфигурации, замените их вызовами из таблицы.
+Эти методы удалены из запросов и мутаций. Настраивайте каждую операцию при инициализации модели, до вызова `fork`.
+
+| Прежний метод в `__`        | Чем заменить                                                                      |
+| --------------------------- | --------------------------------------------------------------------------------- |
+| `setStrategy`, `setLaneKey` | `concurrency(op, { strategy, key })`                                              |
+| `setRetry`                  | `retry(op, { times, delay, filter, suppressIntermediateErrors })`                 |
+| `setTimeout`, `setDebounce` | `timeout(op, ms)`, `debounce(op, ms)`                                             |
+| `setBarrier`                | `applyBarrier(op, barrier)` или `applyBarrier(op, null)`, чтобы снять барьер      |
+| `setCache`                  | `cache(query, options)` или `cache(query, false)`, чтобы отключить кеш            |
+| `setFallback`               | `fallback(query, value)` или `fallback(query, null)`, чтобы отключить подстановку |
+| `setValidate`               | Передайте `validate` или `contract` в `createQuery`                               |
+
+Если настройки зависят от скоупа, передайте стор при создании операции, например
+`createQuery({ effect, timeout: $timeout })`. Вызов `timeout(query, $timeout)` читает стор один раз при инициализации.
+
 ## `concurrency`
 
 Поведение пересекающихся прогонов: `TAKE_LATEST` (по умолчанию), `TAKE_FIRST`, `TAKE_EVERY`, `QUEUE`.

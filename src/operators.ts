@@ -8,6 +8,8 @@ import {
   type Unit,
   type Store,
 } from 'effector';
+import { cachePrefix } from './engine/cache';
+import { configOf } from './engine/config';
 import { stableStringify } from './utils';
 import { isTrigger, type Trigger } from './trigger';
 import type { Barrier } from './barrier';
@@ -41,8 +43,9 @@ export function concurrency<Q extends Operation>(
   query: Q,
   opts: { strategy?: ConcurrencyStrategy; key?: ((params: ParamsOf<Q>) => string) | null },
 ): Q {
-  if (opts.strategy != null) query.__.setStrategy(opts.strategy);
-  if (opts.key !== undefined) query.__.setLaneKey(opts.key);
+  const config = configOf(query);
+  if (opts.strategy != null) config.strategy = opts.strategy;
+  if (opts.key !== undefined) config.laneKey = opts.key;
   return query;
 }
 
@@ -59,12 +62,12 @@ export function retry<Q extends Operation>(query: Q, opts: number | RetryConfig<
   const times = typeof cfg.times === 'number' ? cfg.times : (cfg.times as Store<number>).getState();
   const delay: DelayFn =
     cfg.delay == null ? () => 0 : typeof cfg.delay === 'number' ? () => cfg.delay as number : cfg.delay;
-  query.__.setRetry({
+  configOf(query).retry = {
     times,
     delay,
     filter: cfg.filter ?? (() => true),
     suppress: cfg.suppressIntermediateErrors ?? true,
-  });
+  };
   return query;
 }
 
@@ -78,26 +81,27 @@ export function retry<Q extends Operation>(query: Q, opts: number | RetryConfig<
  */
 export function cache<Q extends AnyQuery>(
   query: Q,
-  opts: boolean | CacheConfig<EffectParams<Q['__']['effect']>> = true,
+  opts: boolean | CacheConfig<EffectParams<Q['effect']>> = true,
 ): Q {
+  const config = configOf(query);
   if (opts === false) {
-    query.__.setCache(null);
+    config.cache = null;
     return query;
   }
   const cfg = opts === true ? {} : opts;
   // null = not explicitly configured -> $queryDefaults.staleAfter (then Infinity) applies
   const staleAfter =
     cfg.staleAfter == null ? null : is.store(cfg.staleAfter) ? cfg.staleAfter.getState() : cfg.staleAfter;
-  query.__.setCache({
+  config.cache = {
     adapter: cfg.adapter,
-    namespace: cfg.namespace,
+    prefix: cachePrefix(config.name, cfg.namespace),
     staleAfter,
     key: cfg.key ?? ((p: unknown) => stableStringify(p)),
     swr: !!cfg.swr,
     swrSilent: typeof cfg.swr === 'object' && !!cfg.swr.silent,
     dedupe: cfg.dedupe ?? false,
     fillOnAbort: cfg.fillOnAbort ?? false,
-  });
+  };
   if (typeof opts === 'object' && opts.purge && is.unit(opts.purge)) {
     sample({ clock: opts.purge, target: query.__.purgeFx });
   }
@@ -115,7 +119,7 @@ export function cache<Q extends AnyQuery>(
  * layer at creation.
  */
 export function timeout<Q extends Operation>(query: Q, ms: number | Store<number>): Q {
-  query.__.setTimeout(is.store(ms) ? ms.getState() : ms);
+  configOf(query).timeout = is.store(ms) ? ms.getState() : ms;
   return query;
 }
 
@@ -128,7 +132,7 @@ export function timeout<Q extends Operation>(query: Q, ms: number | Store<number
  * **snapshotted** at setup; for per-scope reactive debounce use the inline option.
  */
 export function debounce<Q extends Operation>(query: Q, ms: number | Store<number>): Q {
-  query.__.setDebounce(is.store(ms) ? ms.getState() : ms);
+  configOf(query).debounce = is.store(ms) ? ms.getState() : ms;
   return query;
 }
 
@@ -141,17 +145,17 @@ export function debounce<Q extends Operation>(query: Q, ms: number | Store<numbe
 export function fallback<Q extends AnyQuery>(
   query: Q,
   value:
-    | EffectResult<Q['__']['effect']>
-    | ((ctx: { error: ErrorOf<Q>; params: ParamsOf<Q> }) => EffectResult<Q['__']['effect']>)
+    | EffectResult<Q['effect']>
+    | ((ctx: { error: ErrorOf<Q>; params: ParamsOf<Q> }) => EffectResult<Q['effect']>)
     | null,
 ): Q {
-  query.__.setFallback(
+  const config = configOf(query);
+  config.fallback =
     value == null
       ? null
       : typeof value === 'function'
-        ? (value as (ctx: { error: unknown; params: unknown }) => unknown)
-        : () => value,
-  );
+        ? (value as NonNullable<typeof config.fallback>)
+        : () => value;
   return query;
 }
 
@@ -223,6 +227,6 @@ export function keepFresh<Q extends AnyQuery>(
  *   applyBarrier(userQuery, auth);
  */
 export function applyBarrier<Q extends Operation>(query: Q, barrier: Barrier | null): Q {
-  query.__.setBarrier(barrier);
+  configOf(query).barrier = barrier;
   return query;
 }
