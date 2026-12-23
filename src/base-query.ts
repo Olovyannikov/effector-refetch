@@ -29,8 +29,6 @@ import type {
   CreateQueryConfig,
   CreateQueryHandlerConfig,
   Query,
-  ResolvedCache,
-  ResolvedRetry,
   SourcedConfig,
 } from './types';
 import { ValidationError } from './validation';
@@ -46,7 +44,8 @@ import { $queryDefaults, type QueryDefaults } from './defaults';
 import { createLayers } from './engine/layers';
 import { replaceEqualDeep, stableStringify } from './utils';
 import { makeTrigger } from './trigger';
-import { cachePrefix, purgeNamespace, rememberKey } from './engine/cache';
+import { withConfig, type EngineConfig } from './engine/config';
+import { purgeNamespace, rememberKey } from './engine/cache';
 import { admit, complete, type Slot } from './engine/scheduler';
 import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { setupPolling } from './engine/polling';
@@ -86,11 +85,9 @@ interface ExecDone<P, R> extends Run<P> {
  *  - reactive "sourced" stores ($strategySrc / $retryTimesSrc / $staleAfterSrc) —
  *    either the user's own Store (passed by `createQuery` for inline `Store` options)
  *    or a `createStore(null)` placeholder;
- *  - constant closures (strategyConst / retryTimesConst / staleAfterConst + retryRef /
- *    cacheRef) set by the standalone operators (post-hoc, fork-safe because config is
- *    global, not scoped state).
+ *  - setup-time constants shared by all scopes of this operation.
  *
- * Effective value = sourcedStoreValue ?? constant.
+ * Effective value = sourced store ?? constant ?? query defaults ?? built-in.
  */
 export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result>(
   config:
@@ -148,57 +145,43 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const ns = config.name ?? (config.debug ? 'query' : undefined);
   const { nm, evName, ign, ser } = storeOptions(ns, runtimeOnly ? undefined : storeId);
 
-  // ---- config: reactive sourced stores (fork-correct) + constant closures ----
+  // ---- config: reactive sourced stores (fork-correct) + setup-time constants ----
   const $strategySrc: Store<ConcurrencyStrategy | null> =
     sourced.strategy ?? createStore<ConcurrencyStrategy | null>(null);
   const $retryTimesSrc: Store<number | null> = sourced.retryTimes ?? createStore<number | null>(null);
   const $staleAfterSrc: Store<number | null> = sourced.staleAfter ?? createStore<number | null>(null);
   const $timeoutSrc: Store<number | null> = sourced.timeout ?? createStore<number | null>(null);
   const $debounceSrc: Store<number | null> = sourced.debounce ?? createStore<number | null>(null);
-  // null = not explicitly configured -> the $queryDefaults layer (then built-ins) applies
-  let strategyConst: ConcurrencyStrategy | null = null;
-  let laneKeyConst: ((params: Params) => string) | null = null;
-  let retryTimesConst = 0;
-  let staleAfterConst: number | null = null;
-  let timeoutConst: number | null = null;
-  let debounceConst = 0;
-  let fallbackRef: ((ctx: { error: Error; params: Params }) => Result) | null = null;
-  let retryRef: {
-    delay: ResolvedRetry<Error>['delay'];
-    filter: ResolvedRetry<Error>['filter'];
-    suppress: boolean;
-  } | null = null;
-  let cacheRef: (ResolvedCache<Params> & { prefix: string }) | null = null;
+  const options: EngineConfig<Params, Result, Error> = { name: config.name, barrier: config.barrier };
   const dedupeKey = (mapped: unknown): string | null => {
     try {
-      return cacheRef?.dedupe ? cacheRef.key(mapped as Params) : null;
+      return options.cache?.dedupe ? options.cache.key(mapped as Params) : null;
     } catch {
       return null; // Match lookup failure semantics: execute without sharing.
     }
   };
-  let validateRef: ((result: unknown, params: Params) => string[] | null) | null = null;
-  let barrierRef = config.barrier ?? null;
-
-  const swrOf = () => !!cacheRef && cacheRef.swr;
+  const swrOf = () => !!options.cache?.swr;
   // effective config: inline Store ?? explicit constant ?? $queryDefaults ?? built-in
   const stratOf = (v: ConcurrencyStrategy | null, defs: QueryDefaults): ConcurrencyStrategy =>
-    v ?? strategyConst ?? defs.concurrency ?? 'TAKE_LATEST';
+    v ?? options.strategy ?? defs.concurrency ?? 'TAKE_LATEST';
   const timesOf = (v: number | null, defs: QueryDefaults): number =>
-    v ?? (retryRef ? retryTimesConst : (defs.retry ?? 0));
+    v ?? options.retry?.times ?? defs.retry ?? 0;
   const staleOf = (v: number | null, defs: QueryDefaults): number =>
-    v ?? staleAfterConst ?? defs.staleAfter ?? Infinity;
-  const timeoutOf = (v: number | null, defs: QueryDefaults): number => v ?? timeoutConst ?? defs.timeout ?? 0;
-  const debounceOf = (v: number | null): number => v ?? debounceConst;
+    v ?? options.cache?.staleAfter ?? defs.staleAfter ?? Infinity;
+  const timeoutOf = (v: number | null, defs: QueryDefaults): number =>
+    v ?? options.timeout ?? defs.timeout ?? 0;
+  const debounceOf = (v: number | null): number => v ?? options.debounce ?? 0;
   // retry behavior for runs relying on `$queryDefaults.retry` (no explicit retry config)
   const DEFAULT_RETRY = { delay: () => 0, filter: () => true, suppress: true };
-  const retryOf = (defs: QueryDefaults) => retryRef ?? ((defs.retry ?? 0) > 0 ? DEFAULT_RETRY : null);
+  const retryOf = (defs: QueryDefaults) => options.retry ?? ((defs.retry ?? 0) > 0 ? DEFAULT_RETRY : null);
   // concurrency lanes: runs whose (public) params map to the same key compete with each
   // other; runs in different lanes are independent. No key -> one lane ('') = old behavior.
   const laneOf = (params: Params): string => {
-    if (!laneKeyConst) return '';
+    const { laneKey } = options;
+    if (!laneKey) return '';
     // a throwing user key must not kill the propagation — degrade to the single lane
     try {
-      return laneKeyConst(params);
+      return laneKey(params);
     } catch {
       return '';
     }
@@ -276,7 +259,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       }
       for (const run of runs) {
         const handle = reg?.get(run.runId);
-        if (reason === 'superseded' && !(handle?.transport && cacheRef?.fillOnAbort)) {
+        if (reason === 'superseded' && !(handle?.transport && options.cache?.fillOnAbort)) {
           handle?.controller.abort(abortError(reason));
         }
         discarded({ ...run, reason });
@@ -356,15 +339,15 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       try {
         // called synchronously, still inside this effect's scope context, so the
         // wait (and its release) belong to the scope that started the run
-        if (barrierRef) await barrierRef.__.waitFx(controller.signal);
+        if (options.barrier) await options.barrier.__.waitFx(controller.signal);
       } finally {
         release();
       }
       return run;
     },
   });
-  sample({ clock: dispatch, filter: () => !barrierRef, target: runFx });
-  sample({ clock: dispatch, filter: () => !!barrierRef, target: barrierWaitFx });
+  sample({ clock: dispatch, filter: () => !options.barrier, target: runFx });
+  sample({ clock: dispatch, filter: () => !!options.barrier, target: barrierWaitFx });
   sample({
     clock: barrierWaitFx.doneData,
     source: runState,
@@ -508,7 +491,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // validation failures through the public query lifecycle.
   const validForCache = (result: unknown, params: Params) => {
     try {
-      return !validateRef || validateRef(result, params) === null;
+      return !options.validate || options.validate(result, params) === null;
     } catch {
       return false;
     }
@@ -518,17 +501,17 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // adapter in a store's initial state would be shared by all forks.
   const $privateCache = createStore<CacheAdapter | null>(null, ign('$privateCache')).on(
     [proceed, prefetch],
-    (local) => local ?? (cacheRef && !cacheRef.adapter ? inMemoryCache() : null),
+    (local) => local ?? (options.cache && !options.cache.adapter ? inMemoryCache() : null),
   );
   const $cacheSource = combine({ override: $queryCache, local: $privateCache });
   type CacheSource = { override: CacheAdapter | null; local: CacheAdapter | null };
-  const storageOf = (source: CacheSource) => source.override ?? cacheRef?.adapter ?? source.local;
-  const cacheKeyOf = (cfg: NonNullable<typeof cacheRef>, mapped: unknown) =>
+  const storageOf = (source: CacheSource) => source.override ?? options.cache?.adapter ?? source.local;
+  const cacheKeyOf = (cfg: NonNullable<typeof options.cache>, mapped: unknown) =>
     cfg.prefix + cfg.key(mapped as Params);
 
   type Lookup = { params: Params; mapped: unknown; staleAfter: number; cacheSource: CacheSource };
   const lookup = async ({ params, mapped, staleAfter, cacheSource }: Lookup) => {
-    const cfg = cacheRef;
+    const cfg = options.cache;
     const storage = storageOf(cacheSource);
     if (!cfg || !storage) return { params, mapped, cacheSource, entry: null, fresh: false };
     const key = cacheKeyOf(cfg, mapped);
@@ -550,11 +533,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     name: evName('lookupFx'),
     handler: (request: Lookup & { run: Scheduled }) => lookup(request),
   });
-  sample({ clock: proceed, filter: (r) => !cacheRef || r.skipLookup, target: toExec });
+  sample({ clock: proceed, filter: (r) => !options.cache || r.skipLookup, target: toExec });
   sample({
     clock: proceed,
     source: { stale: $staleAfterSrc, cacheSource: $cacheSource, defs: $queryDefaults },
-    filter: (_s, r) => !!cacheRef && !r.skipLookup,
+    filter: (_s, r) => !!options.cache && !r.skipLookup,
     fn: ({ stale, cacheSource, defs }, run) => ({
       run,
       params: run.params,
@@ -607,8 +590,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     name: evName('setFx'),
     handler: (p: { params: Params; mapped: unknown; result: Result; cacheSource: CacheSource }) => {
       const storage = storageOf(p.cacheSource);
-      if (!cacheRef || !storage) return;
-      const key = cacheKeyOf(cacheRef, p.mapped);
+      if (!options.cache || !storage) return;
+      const key = cacheKeyOf(options.cache, p.mapped);
       rememberKey(storage, key);
       return storage.set(key, p.result, Date.now());
     },
@@ -616,7 +599,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({
     clock: acceptedDone,
     source: $cacheSource,
-    filter: () => !!cacheRef,
+    filter: () => !!options.cache,
     fn: (cacheSource, p) => ({ ...p, cacheSource }),
     target: setFx,
   });
@@ -631,15 +614,15 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     name: evName('prefetchRunFx'),
     handler: async ({ params, mapped, cacheSource }) => {
       // Prefetch bypasses dispatch. Bind the effect before waiting to retain this fork.
-      const invoke = barrierRef ? scopeBind(effectFx, { safe: true }) : effectFx;
-      if (barrierRef) await barrierRef.__.waitFx();
+      const invoke = options.barrier ? scopeBind(effectFx, { safe: true }) : effectFx;
+      if (options.barrier) await options.barrier.__.waitFx();
       return { params, mapped, cacheSource, result: await callEffect(mapped, NEVER_ABORTED, invoke) };
     },
   });
   sample({
     clock: prefetch,
     source: { src: $mapSrc, stale: $staleAfterSrc, cacheSource: $cacheSource, defs: $queryDefaults },
-    filter: () => !!cacheRef,
+    filter: () => !!options.cache,
     fn: ({ src, stale, cacheSource, defs }, params) => ({
       params,
       mapped: mapOf(params, src),
@@ -671,8 +654,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     name: evName('purgeFx'),
     handler: (source: CacheSource) => {
       const storage = storageOf(source);
-      if (!cacheRef || !storage) return;
-      return storage === source.local ? storage.purge() : purgeNamespace(storage, cacheRef.prefix);
+      if (!options.cache || !storage) return;
+      return storage === source.local ? storage.purge() : purgeNamespace(storage, options.cache.prefix);
     },
   });
   sample({ clock: purgeRequested, source: $cacheSource, target: purgeFx });
@@ -713,9 +696,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clock: runFx.done,
     source: { ...runState, cacheSource: $cacheSource },
     filter: (s, { result }) => {
-      if (!cacheRef?.fillOnAbort || currentIn(s, result) || result.runId <= s.cancelledThrough) return false;
+      if (!options.cache?.fillOnAbort || currentIn(s, result) || result.runId <= s.cancelledThrough)
+        return false;
       try {
-        return validateRef ? validateRef(result.result, result.params) === null : true;
+        return options.validate ? options.validate(result.result, result.params) === null : true;
       } catch {
         return false;
       }
@@ -745,9 +729,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     fn: (r) => {
       // a throwing contract/validate is a validation failure, not a dead propagation
       let errors: string[] | null = null;
-      if (validateRef) {
+      if (options.validate) {
         try {
-          errors = validateRef(r.result, r.params);
+          errors = options.validate(r.result, r.params);
         } catch (e) {
           errors = [e instanceof globalThis.Error ? e.message : String(e)];
         }
@@ -816,16 +800,17 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         return { retry: f };
 
       const { runId, callers, params, mapped } = f;
-      if (fallbackRef) {
+      const { fallback } = options;
+      if (fallback) {
         try {
-          const result = fallbackRef({ error: f.error, params });
+          const result = fallback({ error: f.error, params });
           return { recovered: { runId, callers, params, mapped, result, recovered: true } };
         } catch {
           // A throwing fallback surfaces the original failure, even for silent SWR.
         }
       }
       const failure = { runId, callers, params, mapped, error: mapErrorSafe(f.error, params) };
-      return !fallbackRef && f.swr && cacheRef?.swrSilent ? { silent: failure } : { final: failure };
+      return !fallback && f.swr && options.cache?.swrSilent ? { silent: failure } : { final: failure };
     },
   });
   const scheduleRetry = sample({
@@ -862,7 +847,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // surface intermediate (retried) failures only when suppression is off
   const intermediateFail = sample({
     clock: scheduleRetry,
-    filter: () => retryRef?.suppress === false,
+    filter: () => options.retry?.suppress === false,
     fn: ({ params, error }) => ({ params, error: mapErrorSafe(error, params) }),
     name: evName('intermediateFail'),
   });
@@ -964,7 +949,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     }),
     setData,
     reset,
-    (mapped) => (cacheRef ? cacheRef.key(mapped as Params) : stableStringify(mapped)),
+    (mapped) => (options.cache ? options.cache.key(mapped as Params) : stableStringify(mapped)),
     purgeRequested,
   );
   const $data = layers.$data;
@@ -988,7 +973,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     source: { stale: $staleAfterSrc, defs: $queryDefaults },
     fn: ({ stale, defs }, { storedAt }) => {
       const ttl = staleOf(stale, defs);
-      return cacheRef && Number.isFinite(ttl) ? (storedAt ?? Date.now()) + ttl : false;
+      return options.cache && Number.isFinite(ttl) ? (storedAt ?? Date.now()) + ttl : false;
     },
     target: $expiry,
   });
@@ -1194,68 +1179,27 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     },
     aborted,
 
-    __: {
-      suspense: {
-        $snapshot,
-        $activeRuns,
-        $mapSrc,
-        mapOf,
-        registerCaller,
-        // Snapshots omit mapped params. A dynamic source could now be different.
-        canHydrate: config.paramsSerialize !== 'ignore' && !(mapFn && mapCfg.source),
+    __: withConfig(
+      {
+        suspense: {
+          $snapshot,
+          $activeRuns,
+          $mapSrc,
+          mapOf,
+          registerCaller,
+          // Snapshots omit mapped params. A dynamic source could now be different.
+          canHydrate: config.paramsSerialize !== 'ignore' && !(mapFn && mapCfg.source),
+        },
+        runs: { accepted: tagged, succeeded, rejected, discarded, intermediateFail },
+        effect: effectFx,
+        runFx,
+        purgeFx: purgeRequested,
+        setData,
+        updateData,
+        inspect,
       },
-      runs: { accepted: tagged, succeeded, rejected, discarded, intermediateFail },
-      effect: effectFx,
-      runFx,
-      purgeFx: purgeRequested,
-      setData,
-      updateData,
-      inspect,
-      // INVARIANT: these setters mutate per-instance closure config (strategyConst /
-      // retryRef / cacheRef / validateRef / timeoutConst / barrierRef) read inside pure
-      // sample filter/fn stages. They are fork-safe ONLY because config is global and set
-      // once (by the standalone operators / inline sugar) BEFORE any fork. Genuinely
-      // per-scope/reactive config must go through the $...Src stores instead — do NOT wire
-      // these constants to scoped/reactive state, or fork-correctness breaks silently.
-      setStrategy: (s) => {
-        strategyConst = s;
-      },
-      setLaneKey: (fn) => {
-        laneKeyConst = fn;
-      },
-      setRetry: (cfg) => {
-        if (!cfg) {
-          retryRef = null;
-          retryTimesConst = 0;
-          return;
-        }
-        retryRef = { delay: cfg.delay, filter: cfg.filter, suppress: cfg.suppress };
-        retryTimesConst = cfg.times;
-      },
-      setCache: (cfg) => {
-        if (!cfg) {
-          cacheRef = null;
-          return;
-        }
-        cacheRef = { ...cfg, prefix: cachePrefix(config.name, cfg.namespace) };
-        staleAfterConst = cfg.staleAfter;
-      },
-      setValidate: (fn) => {
-        validateRef = fn;
-      },
-      setTimeout: (ms) => {
-        timeoutConst = ms;
-      },
-      setDebounce: (ms) => {
-        debounceConst = ms;
-      },
-      setFallback: (fn) => {
-        fallbackRef = fn as ((ctx: { error: Error; params: Params }) => Result) | null;
-      },
-      setBarrier: (b) => {
-        barrierRef = b;
-      },
-    },
+      options,
+    ),
 
     '@@unitShape': () => ({
       state: $state,

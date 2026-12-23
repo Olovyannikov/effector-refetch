@@ -284,28 +284,6 @@ export interface CreateQueryMappedConfig<
   mapParams: (params: Params, source: QuerySourceValue<Src>) => EffectParams;
 }
 
-/** Resolved retry config the engine reads at runtime (operators produce it). */
-export interface ResolvedRetry<Error = unknown> {
-  times: number;
-  delay: DelayFn;
-  filter: (ctx: { error: Error; attempt: number }) => boolean;
-  suppress: boolean;
-}
-
-/** Resolved cache config the engine reads at runtime (operators produce it). */
-export interface ResolvedCache<Params = unknown> {
-  adapter?: CacheAdapter;
-  /** Share keys and invalidation across compatible queries on the same adapter. */
-  namespace?: string;
-  /** `null` = not explicitly configured — `$queryDefaults.staleAfter` (then Infinity) applies. */
-  staleAfter: number | null;
-  key: (params: Params) => string;
-  swr: boolean;
-  swrSilent: boolean;
-  dedupe: boolean;
-  fillOnAbort: boolean;
-}
-
 /** The native Error — the `Error` generics below shadow the global name. */
 type NativeCacheError = Error;
 
@@ -358,25 +336,6 @@ interface RunEvents<P, R, E> {
   succeeded: Event<{ runId?: number; params: P; result: R }>;
   rejected: Event<{ runId?: number }>;
   discarded: Event<{ runId?: number }>;
-}
-
-/** Internal engine seams that standalone operators (retry/cache/concurrency) configure. */
-export interface QueryEngine<Params, Error, EffectParams = Params> {
-  setStrategy: (strategy: ConcurrencyStrategy) => void;
-  /** Lane key for concurrency: runs with the same key compete, others are independent. */
-  setLaneKey: (fn: ((params: Params) => string) | null) => void;
-  setRetry: (cfg: ResolvedRetry<Error> | null) => void;
-  setCache: (cfg: ResolvedCache<EffectParams> | null) => void;
-  /** Validation check: return error messages (invalid) or null (ok). */
-  setValidate: (fn: ((result: unknown, params: Params) => string[] | null) | null) => void;
-  setTimeout: (ms: number) => void;
-  /** Debounce delay in ms before a run executes (0 = off). */
-  setDebounce: (ms: number) => void;
-  /** Recover a final failure into data; `null` detaches. */
-  setFallback: (fn: ((ctx: { error: Error; params: Params }) => unknown) | null) => void;
-  setBarrier: (barrier: Barrier | null) => void;
-  /** Purge this query's cache entries (scope-aware: honors `$queryCache` and its namespacing). */
-  purgeFx: EventCallable<void>;
 }
 
 /** One public call, identified within this operation and Effector scope. */
@@ -552,6 +511,8 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
     runs: RunEvents<Params, Mapped, Error>;
     /** @deprecated Use `effect` directly on the operation. */
     effect: QueryEffect<EffectParams, Result, Error>;
+    /** Purge cache entries for this query in the current scope. */
+    purgeFx: EventCallable<void>;
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
       any,
@@ -563,7 +524,7 @@ export interface Query<Params, Result, Error, Mapped = Result, Data = Mapped | n
     setData: EventCallable<Mapped | null>;
     /** Imperative `prev -> next` update of `$data` — applied in the reducer (scope-correct, no getState). */
     updateData: EventCallable<(prev: Mapped | null) => Mapped | null>;
-  } & QueryEngine<Params, Error, EffectParams>;
+  };
 
   /**
    * effector `useUnit` protocol: `useUnit(query)` returns
@@ -685,10 +646,7 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
       any,
       Error
     >;
-  } & Pick<
-    QueryEngine<Params, Error>,
-    'setStrategy' | 'setLaneKey' | 'setRetry' | 'setTimeout' | 'setDebounce' | 'setBarrier'
-  >;
+  };
 
   '@@unitShape': () => MutationUnitShape<Params, Mapped, Error>;
 

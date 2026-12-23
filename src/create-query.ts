@@ -1,7 +1,8 @@
 import { is } from 'effector';
 import { createBaseQuery } from './base-query';
 import { wireTagInvalidation } from './invalidate';
-import { cache, concurrency, debounce, fallback, retry } from './operators';
+import { configOf } from './engine/config';
+import { cache, concurrency, debounce, fallback, retry, timeout } from './operators';
 import type {
   CreateQueryConfig,
   CreateQueryConfigWithInitial,
@@ -150,7 +151,7 @@ export function buildQuery<Params, Result, Error, Mapped = Result>(
   if (cObj?.key) concurrency(query, { key: cObj.key });
   if (r != null) retry(query, r);
   if (ca) cache(query, ca);
-  if (typeof to === 'number') query.__.setTimeout(to);
+  if (typeof to === 'number') timeout(query, to);
   if (typeof db === 'number') debounce(query, db);
   if (config.fallback !== undefined) fallback(query, config.fallback);
 
@@ -169,13 +170,13 @@ export function buildQuery<Params, Result, Error, Mapped = Result>(
         return verdict;
       });
     }
-    query.__.setValidate((result, params) => {
+    configOf(query).validate = (result, params) => {
       for (const check of checks) {
         const messages = check(result, params);
         if (messages) return messages;
       }
       return null;
-    });
+    };
   }
 
   if (config.tags?.length) wireTagInvalidation(query, config.tags);
