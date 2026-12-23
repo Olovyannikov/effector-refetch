@@ -24,6 +24,7 @@ pnpm install
 | script               | what it does                                            |
 | -------------------- | ------------------------------------------------------- |
 | `pnpm build`         | Build the library (`dist/`) — all entries + `.d.ts`     |
+| `pnpm bench:cache`   | [Compare cache policies](/guide/cache-benchmarks)       |
 | `pnpm typecheck`     | `tsc --noEmit`                                          |
 | `pnpm lint`          | ESLint (incl. `eslint-plugin-effector`)                 |
 | `pnpm format`        | Prettier write (`format:check` to verify only)          |
@@ -85,7 +86,7 @@ Workflows under `.github/workflows/`:
 
 | Workflow              | Trigger         | What it does                                                                                    |
 | --------------------- | --------------- | ----------------------------------------------------------------------------------------------- |
-| `ci.yml`              | push / PR       | typecheck · lint · format:check · test (coverage) · build · attw · size-limit                   |
+| `ci.yml`              | push / PR       | typecheck · lint · format:check · test (coverage) · build · cache policies · attw · size-limit  |
 | `release.yml`         | push to `main`  | changesets: opens a "Version Packages" PR; on its merge, publishes to npm and tags `v<version>` |
 | `docs.yml`            | push to `main`  | builds the docs and deploys them to GitHub Pages (Actions artifact)                             |
 | `pr-preview.yml`      | pull_request    | builds the PR docs and uploads them as a downloadable artifact                                  |

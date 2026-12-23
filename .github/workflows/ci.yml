@@ -21,6 +21,7 @@ jobs:
       - run: pnpm format:check
       - run: pnpm test:coverage
       - run: pnpm build
+      - run: node scripts/bench-store-cache.mjs --check
       - run: pnpm typecheck:consumer
       - run: pnpm exec attw --pack . # published types resolve under node10 / node16 / bundler
       - run: pnpm size
