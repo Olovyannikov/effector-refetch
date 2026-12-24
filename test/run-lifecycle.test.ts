@@ -66,14 +66,16 @@ describe('per-call lifecycle', () => {
     const finished = collect(scope, q.finished.finally);
     const skipped = collect(scope, q.finished.skip);
     const run = scopeBind(q.startAsync, { scope });
-    await expect(run('')).rejects.toBe(error);
+    const mapped = await run('').catch((failure: unknown) => failure);
+    expect(mapped).toMatchObject({ name: 'MappingError', stage: 'mapParams', cause: error });
+    expect(mapped).toBe(scope.getState(q.$error));
     await expect(run('1')).rejects.toThrow('disabled');
     expect(started).toEqual([
       { runId: 1, params: '' },
       { runId: 2, params: '1' },
     ]);
     expect(settled).toEqual([
-      { runId: 1, params: '', status: 'fail', error },
+      { runId: 1, params: '', status: 'fail', error: mapped },
       { runId: 2, params: '1', status: 'skipped', reason: 'disabled' },
     ]);
     expect(finished).toEqual([{ params: '', status: 'fail' }]);

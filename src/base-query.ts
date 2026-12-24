@@ -34,6 +34,7 @@ import type {
   SourcedConfig,
 } from './types';
 import { AbortError } from './abort';
+import { MappingError } from './mapping-error';
 import { ValidationError, parseResponse, asValidationError } from './validation';
 import { confirmedWrites, provideAbortSignal, RequestError, takeAbortSignal } from './request';
 import { $queryCache } from './cache';
@@ -130,7 +131,19 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       ? mapCfg.source
       : combine(mapCfg.source)
     : createStore(null);
-  const mapOf = (params: Params, src: unknown): unknown => (mapFn ? mapFn(params, src) : params);
+  // The graph consumes a verdict. Imperative cache and Suspense reads throw.
+  const mapInput = (params: Params, src: unknown) => {
+    try {
+      return { mapped: mapFn ? mapFn(params, src) : params };
+    } catch (cause) {
+      return { mapped: null, broken: new MappingError('mapParams', cause) };
+    }
+  };
+  const mapOf = (params: Params, src: unknown): unknown => {
+    const { mapped, broken } = mapInput(params, src);
+    if (broken) throw broken;
+    return mapped;
+  };
 
   const parser = config.contract && 'parse' in config.contract ? config.contract : null;
   const mapData = config.mapData ?? (({ result }) => result as unknown as Mapped);
@@ -198,7 +211,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       return null; // Match lookup failure semantics: execute without sharing.
     }
   };
-  const swrOf = () => !!options.cache?.swr;
   // effective config: inline Store ?? explicit constant ?? $queryDefaults ?? built-in
   const stratOf = (v: ConcurrencyStrategy | null, defs: QueryDefaults): ConcurrencyStrategy =>
     v ?? options.strategy ?? defs.concurrency ?? 'TAKE_LATEST';
@@ -424,14 +436,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     target: proceed,
   });
 
-  const mapInput = (params: Params, src: unknown) => {
-    try {
-      return { mapped: mapOf(params, src) };
-    } catch (error) {
-      return { mapped: null, broken: error ?? new Error('mapParams failed') };
-    }
-  };
-
   const requested = createEvent<
     Invocation & RunStarted<Params> & { mapped: unknown; fresh: boolean; broken?: unknown; lane?: symbol }
   >(evName('requested'));
@@ -542,7 +546,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         return {
           kind: 'error' as const,
           active,
-          run: { ...run, ...mapping, error: mapping.broken as Error },
+          run: { ...run, ...mapping, error: mapping.broken as unknown as Error },
         };
       // More callers may have joined during an interrupted cache read.
       const current = active.find((item) => item.runId === run.runId)!;
@@ -597,8 +601,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const rawDone = createEvent<ExecDone<Params, Result>>(evName('rawDone'));
   // validated success — drives $data, cache write, finished.done
   const acceptedDone = createEvent<ExecDone<Params, Result>>(evName('acceptedDone'));
-  // SWR: a stale cache entry served immediately while a background refetch runs
-  const staleServe = createEvent<{ params: Params; mapped: unknown; result: Result }>(evName('staleServe'));
   // Invalid cache candidates are misses. Only a foreground request reports
   // validation failures through the public query lifecycle.
   const validationError = (result: unknown, params: Params) => {
@@ -714,12 +716,20 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         sameVersion(outcome.params.cacheVersion, cacheVersion(), outcome.result?.key)
           ? outcome.result
           : null;
-      return {
-        run: outcome.params.run,
-        entry: result?.entry,
-        fresh: !!result?.fresh,
-        swr: !!result?.entry && !result.fresh && swrOf(),
-      };
+      const { run } = outcome.params;
+      const hit = { run, entry: result?.entry, fresh: !!result?.fresh };
+      // Only a usable preview can make the refresh silent. A bad stale
+      // transformation is a miss, never a second terminal outcome.
+      if (result?.entry && !result.fresh && options.cache?.swr) {
+        const { params, mapped } = run;
+        try {
+          const value = mapData({ result: result.entry.decoded as Result, params });
+          return { ...hit, preview: { params, mapped, result: value } };
+        } catch {
+          // Continue with the foreground request.
+        }
+      }
+      return { ...hit, preview: undefined };
     },
   });
   sample({
@@ -728,16 +738,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     fn: ({ run, entry }) => ({ ...run, result: entry!.decoded as Result, storedAt: entry!.storedAt }),
     target: cacheHit,
   });
-  sample({
-    clock: lookedUp,
-    filter: ({ swr }) => swr,
-    fn: ({ run, entry }) => ({ params: run.params, mapped: run.mapped, result: entry!.decoded as Result }),
-    target: staleServe,
-  });
+  const dataStale = lookedUp.filterMap(({ preview }) => preview);
   sample({
     clock: lookedUp,
     filter: ({ fresh }) => !fresh,
-    fn: ({ run, swr }) => ({ ...run, swr }),
+    fn: ({ run, preview }) => ({ ...run, swr: !!preview }),
     target: toExec,
   });
 
@@ -874,18 +879,18 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       return { ...req, raw, result };
     },
   });
-  sample({
+  const warmRequest = sample({
     clock: currentWarm,
     source: { src: $mapSrc, ...cacheInputs },
     filter: () => !cacheLocked(),
     fn: ({ src, stale, defs }, req) => ({
       ...req,
-      mapped: mapOf(req.params, src),
+      ...mapInput(req.params, src),
       epoch: epoch(),
       staleAfter: staleOf(stale, defs),
     }),
-    target: prefetchLookupFx,
   });
+  sample({ clock: warmRequest, filter: (r) => !r.broken, target: prefetchLookupFx });
   sample({
     clock: prefetchLookupFx.finally,
     filter: interrupted,
@@ -1179,8 +1184,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     const outcome = clock.map(({ result, ...run }) => {
       try {
         return { done: { ...run, result: mapData({ result, params: run.params }) } };
-      } catch (error) {
-        return { fail: { ...run, error: error as Error } };
+      } catch (cause) {
+        return { fail: { ...run, error: new MappingError('mapData', cause) as unknown as Error } };
       }
     });
     const failure: Event<Invocation & { params: Params; mapped: unknown; error: Error }> = outcome.filterMap(
@@ -1192,7 +1197,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const dataAccepted = mapDataSafe(acceptedDone);
   const dataRecovered = mapDataSafe(recovered);
   const dataCacheHit = mapDataSafe(cacheHit);
-  const dataStale = mapDataSafe(staleServe);
 
   // ---- state stores ----
   const snapshots = [dataAccepted, dataRecovered, dataCacheHit, dataStale];

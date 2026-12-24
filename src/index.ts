@@ -1,3 +1,4 @@
+export { MappingError, isMappingError } from './mapping-error';
 export { createQuery } from './create-query';
 export { createMutation } from './create-mutation';
 export {

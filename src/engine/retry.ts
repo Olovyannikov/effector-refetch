@@ -1,3 +1,4 @@
+import { isMappingError } from '../mapping-error';
 import { RequestError } from '../request';
 import { ValidationError } from '../validation';
 import type { DelayFn, RetryConfig } from '../types';
@@ -20,6 +21,7 @@ export function retryDelay<E>(policy: RetryPolicy<E> | undefined, error: E, atte
     const allowed = policy?.filter
       ? policy.filter({ error, attempt })
       : !(error instanceof ValidationError) &&
+        !isMappingError(error) &&
         (request?.status == null || transientStatuses.includes(request.status));
     if (!allowed) return null;
     const ms = Math.max(request?.retryAfterMs ?? 0, policy?.delay(attempt) ?? 0);
