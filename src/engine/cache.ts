@@ -2,19 +2,20 @@ import { createEvent, createStore } from 'effector';
 import { storeOptions } from './snapshot';
 import type { CacheAdapter, CacheEntry, Json } from '../types';
 
-// A full purge rotates the namespace. A local edit invalidates only runs
-// holding the previous version of that key, including queued and joined calls.
+// Invalidation fences older reads and writes while keeping optimistic edits
+// attached to their namespace. A session purge rotates both identities.
 export interface CacheVersion {
   namespace: symbol;
+  generation: symbol;
   edits?: ReadonlyMap<string, symbol>;
 }
-const initialVersion = (): CacheVersion => ({ namespace: Symbol() });
+const initialVersion = (namespace = Symbol()): CacheVersion => ({ namespace, generation: Symbol() });
 function edited(version: CacheVersion, key: string): CacheVersion {
-  return { namespace: version.namespace, edits: new Map(version.edits).set(key, Symbol()) };
+  return { ...version, edits: new Map(version.edits).set(key, Symbol()) };
 }
 export function sameVersion(a?: CacheVersion, b?: CacheVersion, key?: string | null) {
   return (
-    a === b || (a?.namespace === b?.namespace && (key == null || a?.edits?.get(key) === b?.edits?.get(key)))
+    a === b || (a?.generation === b?.generation && (key == null || a?.edits?.get(key) === b?.edits?.get(key)))
   );
 }
 
@@ -46,7 +47,7 @@ function restoreEntries(snapshot: Snapshot | Entries) {
 // held by an in-flight reader. Reads do not touch the store.
 export function createEntryStore(name?: string) {
   const put = createEvent<CacheEntry & { key: string; replace?: boolean }>();
-  const clear = createEvent();
+  const clear = createEvent<boolean>();
   const remove = createEvent<string>();
   const $entries = createStore<Entries, Snapshot>(new Entries(), {
     ...storeOptions(name, name).ser('$cache'),
@@ -61,7 +62,7 @@ export function createEntryStore(name?: string) {
     })
     .reset(clear);
   const $version = createStore(initialVersion(), { serialize: 'ignore' })
-    .on(clear, initialVersion)
+    .on(clear, (version, retain) => initialVersion(retain ? version.namespace : undefined))
     .on(remove, edited)
     .on(put, (version, { key, replace }) => (replace ? edited(version, key) : version));
   return { $entries, put, clear, remove, $version };
@@ -160,9 +161,9 @@ export function removeEntry(adapter: CacheAdapter, prefix: string, key: string) 
   });
 }
 
-export function purgeNamespace(adapter: CacheAdapter, prefix: string) {
+export function purgeNamespace(adapter: CacheAdapter, prefix: string, preserveNamespace: boolean) {
   const state = namespaceOf(adapter, prefix);
-  state.version = initialVersion();
+  state.version = initialVersion(preserveNamespace ? state.version.namespace : undefined);
   return enqueue(state, async () => {
     // A failed cleanup may leave old records behind. Bypass reads until a
     // successful purge, and retain failed keys for adapters without dump().

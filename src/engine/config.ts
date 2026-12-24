@@ -1,3 +1,4 @@
+import type { InvalidationPolicy } from '../invalidate';
 import type { RetryPolicy } from './retry';
 import type { EffectError, EffectParams, EffectResult, Store } from 'effector';
 import type { createEntryStore } from './cache';
@@ -8,6 +9,7 @@ import type { CacheAdapter, ConcurrencyStrategy, Mutation, ParamsOf, Query } fro
 // constants. Reactive and scope-specific values must come from sourced stores.
 export interface EngineConfig<P, R, E, EP = P> {
   readonly name?: string;
+  readonly invalidate: (policy: InvalidationPolicy) => void;
   readonly $record: Store<{ mapped: unknown; key?: string } | null>;
   strategy?: ConcurrencyStrategy;
   laneKey?: ((params: P) => string) | null;

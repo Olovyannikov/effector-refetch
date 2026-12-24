@@ -48,37 +48,52 @@ dialog) to it.
 
 ## invalidate
 
-Refetch queries when something succeeds:
+Invalidate a query after a successful mutation, query or effect, or when an event fires.
+Both `on` and `refetch` accept a single unit or an array. An optional `filter` checks
+the trigger payload before any cache change.
 
 ```ts
 import { invalidate } from 'effector-refetch';
 
 invalidate({ on: addTodo, refetch: todosQuery });
+invalidate({ on: rename, refetch: profile, keys: 'current', filter: ({ result }) => result.changed });
 ```
 
-- **`on`** — a Mutation/Query (fires on success), an `Event`, or an `Effect`; or an array.
-- **`refetch`** — a query or array; each re-runs with its last params, only if it ran before (`status !== 'initial'`), bypassing cache freshness.
-- **`filter`** — optional gate on the trigger payload (e.g. `{ params, result }`).
+### Choosing what to refresh
+
+`invalidate`, `invalidateTag` and `factory.invalidate` share these options for regular queries.
+
+| Option                  | Behavior                                                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `keys: 'all'` (default) | Clear the matching cache namespace, including other filters and prefetched entries. Revalidate the last requested input. |
+| `keys: 'current'`       | Evict the displayed record’s captured cache key and keep unrelated keys. Revalidate its public input when available.     |
+| `revalidate: false`     | Evict the selected entries and set `$stale` on a query that has run. Keep `$data` visible and wait for the next read.    |
+
+By default, revalidation runs immediately for queries whose `$status` is no longer
+`initial`. A query used only for prefetch stays idle. With `keys: 'current'`, such
+a query has no displayed key to evict. A refresh evaluates `mapParams` with the
+current source. Pending optimistic edits stay attached to their original records.
+
+**Migration.** Explicit and factory invalidation previously refreshed only the last
+input. Use `keys: 'current'` if other filters should stay cached. For logout, use
+`factory.reset` to clear visible state and detach pending edits.
 
 ## invalidateTag
 
-Cross-module invalidation without importing the queries at the call site: give queries
-`tags`, fire the tag from anywhere:
+Tag queries to invalidate them across modules. A query matches if any tag overlaps.
 
 ```ts
-import { invalidateTag, createQuery, createInfiniteQuery } from 'effector-refetch';
+import { invalidateTag, createQuery } from 'effector-refetch';
 
 const todosQuery = createQuery({ effect: fetchTodosFx, cache: true, tags: ['todos'] });
-const feedQuery = createInfiniteQuery({ effect: fetchPageFx, tags: ['todos'] /* … */ });
-
-sample({ clock: addTodo.finished.done, fn: () => 'todos', target: invalidateTag });
-// or a batch: invalidateTag(['todos', 'stats'])
+invalidateTag('todos');
+invalidateTag(['todos', 'stats']);
+invalidateTag({ tags: 'todos', keys: 'current', revalidate: false });
 ```
 
-A matching tag makes every tagged query **purge its cache namespace** (prefetch-warmed
-entries and entries under other params don't survive) and **refetch with its last params**
-(only if it has run). A tagged infinite query re-runs `refetchAll` — the whole accumulated
-window. Scope-correct: `allSettled(invalidateTag, { scope, params: 'todos' })`.
+String and array calls use the defaults. Listeners typed with `InvalidateTagPayload`
+also handle the object form. A matching infinite query reloads its accumulated window
+with `refetchAll`. It has no separate cache keys, so `revalidate: false` leaves it alone.
 
 ## update
 
@@ -122,6 +137,6 @@ addTodo.mutate({ clientId: crypto.randomUUID(), text: 'Buy milk' });
 - `commit` receives the mutation result after `mapData`. Without it, the edit keeps the result of `update`. Keep all three callbacks pure because they may run again.
 - Failure or cancellation removes that run’s edit. Set `rollbackOnFailure: false` to retain it. Resetting the target query detaches all its edits.
 - Pending edits and rollbacks leave cached responses intact. Success evicts only the key captured when the mutation was accepted, even after the user switches filters.
-- Add `invalidate({ on: addTodo, refetch: todosQuery })` for an immediate refetch. If the change affects several filters, use [tag invalidation](#invalidatetag) or `cache.purge`.
+- Add `invalidate({ on: addTodo, refetch: todosQuery })` to clear other filters and refresh the list on success.
 
 See [parallel optimistic edits](/recipes/optimistic).

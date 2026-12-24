@@ -192,15 +192,15 @@ invalidate({ on: addTodo, refetch: todosQuery });
 addTodo.mutate({ text: 'Buy milk' }); // -> todosQuery refetches automatically
 ```
 
-`invalidate({ on, refetch, filter? })`:
+`invalidate`, `invalidateTag` and `factory.invalidate` clear all matching cache keys by
+default, including prefetched entries. Queries that have run revalidate their last input.
+Use `keys: 'current'` to limit eviction to the displayed record or `revalidate: false`
+to mark it stale without starting a request.
 
-- **`on`** — a Mutation/Query (fires on success), an `Event`, or an `Effect`; or an array of them.
-- **`refetch`** — a query or array of queries; each re-runs with its last params, only if it has run before (`status !== 'initial'`).
-- **`filter`** — optional gate on the trigger payload (e.g. mutation `{ params, result }`).
-
-Cross-module invalidation — give queries `tags` and fire `invalidateTag('todos')` from
-anywhere: tagged queries purge their cache namespace and refetch with their last params;
-tagged infinite queries re-fetch the whole accumulated window.
+```ts
+invalidate({ on: saved, refetch: profile, keys: 'current' });
+invalidateTag({ tags: ['todos', 'stats'], revalidate: false });
+```
 
 A `Mutation` exposes `{ start, mutate, reset, cancel, $data, $error, $status, $pending, $inFlight, $fetching, $params, $dataParams, $errorParams, finished, aborted }` and works with `useUnit(mutation)` too (`{ data, pending, mutate, ... }`).
 

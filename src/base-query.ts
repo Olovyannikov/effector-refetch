@@ -43,6 +43,7 @@ import { retryDelay } from './engine/retry';
 import { createLayers } from './engine/layers';
 import { replaceEqualDeep, stableStringify } from './utils';
 import { makeTrigger } from './trigger';
+import type { InvalidationPolicy } from './invalidate';
 import { withConfig, type EngineConfig } from './engine/config';
 import {
   writeEntry,
@@ -183,6 +184,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   );
   const options: EngineConfig<Params, Result, Error> = {
     name: config.name,
+    invalidate: invalidateCache,
     barrier: config.barrier,
     $record,
   };
@@ -918,15 +920,15 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const purgeRequested = createEvent<void>(evName('purge'));
   const purgeFx = createEffect({
     name: evName('purgeFx'),
-    handler: () => {
+    handler: (preserveNamespace: boolean) => {
       if (!options.cache) return;
       const storage = storageOf();
       $prefetchWaiters.getState()?.forEach((controller) => controller.abort());
-      if (storage) return purgeNamespace(storage, options.cache.prefix);
-      options.cache.local?.clear();
+      if (storage) return purgeNamespace(storage, options.cache.prefix, preserveNamespace);
+      options.cache.local?.clear(preserveNamespace);
     },
   });
-  sample({ clock: purgeRequested, target: purgeFx });
+  sample({ clock: purgeRequested, fn: () => false, target: purgeFx });
 
   sample({
     clock: toExec,
@@ -1315,6 +1317,19 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const $data = layers.$data;
   if (ns) setStoreName($data, $base.shortName);
 
+  const markStale = createEvent();
+  function invalidateCache({ keys, revalidate }: InvalidationPolicy) {
+    const current = keys === 'current';
+    const params =
+      current && ($record.getState() || ownerKey() != null) ? $dataParams.getState() : $params.getState();
+    // Invalidate before admitting the refresh so it owns the new cache version.
+    if (current) evictFx({ key: ownerKey(), namespace: namespace() });
+    else purgeFx(true);
+    if ($status.getState() === 'initial') return;
+    markStale();
+    if (revalidate !== false) refresh((params ?? undefined) as Params);
+  }
+
   // A finite TTL travels as an absolute expiry. Evaluate it once on hydration,
   // leaving live SWR transitions in charge of the flag after that.
   const $expiry = createStore<boolean | number, boolean | number>(false, {
@@ -1326,12 +1341,14 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           read: (value) => (typeof value === 'number' && Date.now() >= value ? true : value),
         },
   })
-    .on(dataStale, () => true)
+    .on([dataStale, markStale], () => true)
     .reset([reset, dataRecovered]);
   sample({
     clock: [dataAccepted, dataCacheHit],
-    source: { stale: $staleAfterSrc, defs: $queryDefaults },
-    fn: ({ stale, defs }, { storedAt }) => {
+    source: { stale: $staleAfterSrc, defs: $queryDefaults, expiry: $expiry },
+    fn: ({ stale, defs, expiry }, { storedAt, cacheVersion: version }) => {
+      // An older response cannot make an invalidated key fresh again.
+      if (expiry === true && !sameVersion(version, cacheVersion(), ownerKey())) return true;
       const ttl = staleOf(stale, defs);
       return options.cache && Number.isFinite(ttl) ? (storedAt ?? Date.now()) + ttl : false;
     },

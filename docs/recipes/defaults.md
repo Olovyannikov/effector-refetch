@@ -31,6 +31,18 @@ const feed = createQuery({ effect: fetchFeedFx, refetchInterval: 5_000 }); // ov
 
 See the runnable [`examples/polling.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/polling.ts).
 
+## Invalidate a group
+
+`factory.invalidate()` clears every member query’s cache and refreshes those that
+have run. Use a predicate to narrow the group and the [invalidation options](/api/mutations#invalidate)
+to control eviction and revalidation.
+
+```ts
+const factory = createQueryFactory({ cache: true });
+const list = factory.createQuery({ effect: fetchTodosFx });
+factory.invalidate({ predicate: (query) => query === list, keys: 'current', revalidate: false });
+```
+
 ## What a factory carries
 
 Query defaults: `retry`, `cache`, `concurrency`, `refetchInterval`, `structuralSharing`,

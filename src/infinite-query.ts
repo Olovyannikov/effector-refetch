@@ -13,7 +13,7 @@ import {
 import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { createLayers } from './engine/layers';
 import { buildQuery } from './create-query';
-import { invalidateTag, matchesTag } from './invalidate';
+import { invalidateTag, tagPolicy } from './invalidate';
 import type { ConcurrencyStrategy, ExposedError, ParamsSerialize, QueryStatus, RetryConfig } from './types';
 import type { Barrier } from './barrier';
 
@@ -548,7 +548,10 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     const tags = config.tags;
     sample({
       clock: invalidateTag,
-      filter: (payload) => matchesTag(payload, tags),
+      filter: (payload) => {
+        const policy = tagPolicy(payload, tags);
+        return !!policy && policy.revalidate !== false;
+      },
       fn: () => undefined,
       target: refetchAll,
     });

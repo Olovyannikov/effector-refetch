@@ -1,4 +1,5 @@
 import { createEvent, sample, type EventCallable, type Store } from 'effector';
+import { wireInvalidation, type InvalidationPolicy } from './invalidate';
 import { createQuery } from './create-query';
 import { createMutation } from './create-mutation';
 import type {
@@ -28,15 +29,15 @@ export interface QueryFactoryDefaults {
 }
 
 /** Payload for a factory's group invalidation. */
-export interface InvalidatePayload {
-  /** Only refetch queries for which this returns true (receives the query object). */
+export interface InvalidatePayload extends InvalidationPolicy {
+  /** Only invalidate queries for which this returns true (receives the query object). */
   predicate?: (query: Query<any, any, any, any>) => boolean;
 }
 
 export interface QueryFactory {
   createQuery: typeof createQuery;
   createMutation: typeof createMutation;
-  /** Refetch all queries this factory created (that have run); pass a `predicate` to narrow. */
+  /** Invalidate all matching queries and revalidate those that have run by default. */
   invalidate: EventCallable<InvalidatePayload | void>;
   /**
    * Cancel the in-flight runs of every query this factory created. Scope-correct, so in
@@ -89,24 +90,9 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
         ? createQuery<Params, Result, Error, Mapped>({ ...defaults, ...config })
         : createQuery<Params, Result, Error, Mapped>({ ...defaults, ...config });
     registry.push(query);
-    // group invalidation: refetch (with last params) if it has run and matches the predicate
-    sample({
-      clock: invalidate,
-      source: { params: query.$params, status: query.$status },
-      filter: ({ status }, payload) => {
-        if (status === 'initial') return false;
-        // a throwing user predicate must not kill the invalidation tick
-        try {
-          return payload && payload.predicate ? payload.predicate(query) : true;
-        } catch {
-          return false;
-        }
-      },
-      // `?? undefined`: a void query's stored `null` is a different cache key from the
-      // `undefined` a plain start passes (see invalidateTag)
-      fn: ({ params }) => (params ?? undefined) as Params,
-      target: query.refetch,
-    });
+    wireInvalidation(query, invalidate, (payload) =>
+      payload && payload.predicate && !payload.predicate(query) ? undefined : payload || {},
+    );
     // group cancellation: unlike invalidate this needs neither state nor a predicate —
     // a cancel on an idle query is already a no-op
     sample({ clock: cancel, target: query.cancel });

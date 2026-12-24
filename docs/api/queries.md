@@ -47,7 +47,7 @@ to observe attempts and cache reads.
 - **`initialData`** sets the starting `$data` value. The store keeps the result type after `mapData`, even with `mapParams`. If the result itself includes `null`, it stays nullable. `setData`, `updateData`, `getQueryData`, `setQueryData`, `update` and `optimisticUpdate` use the store's data type.
 - **`mapData` / `mapError`** — change the public result and error types. The original effect keeps its own types. See [error handling](/recipes/error-handling).
 - **`source` / `mapParams`** — map public params (+ `source` store values, read fork-correctly) into the effect's params before every run (see [Params mapping](#params-mapping-source-mapparams)).
-- **`tags`** — invalidation tags: a matching [`invalidateTag(...)`](/api/mutations#invalidatetag) purges the query's cache namespace and refetches it with its last params.
+- **`tags`** — [`invalidateTag`](/api/mutations#invalidatetag) matches queries by tag. By default it clears all cached keys and revalidates the last input.
 
 ### Waiting and executing
 
@@ -367,7 +367,7 @@ const list = createQuery({ name: 'catalog', effect: listFx, cache });
 const preview = createQuery({ name: 'preview', effect: previewFx, cache });
 ```
 
-A query's `purge` event and tag invalidation clear its namespace. Calling `adapter.purge()`
+A query's `purge` event clears its namespace. [Invalidation](/api/mutations#invalidate) does the same by default. Calling `adapter.purge()`
 directly still clears the entire adapter. Custom persistent adapters should implement
 `purgePrefix(prefix)` or `dump()`. Without either, the library can remove only keys it has
 read, written or restored via `hydrate` on that adapter instance.

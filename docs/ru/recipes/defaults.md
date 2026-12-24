@@ -29,6 +29,18 @@ const feed = createQuery({ effect: fetchFeedFx, refetchInterval: 5_000 }); // п
 
 См. рабочий пример [`examples/polling.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/polling.ts).
 
+## Инвалидация группы
+
+`factory.invalidate()` очищает кэш всех запросов фабрики и повторяет уже запускавшиеся
+запросы. Укажите предикат, чтобы выбрать запросы, и [параметры инвалидации](/ru/api/mutations#invalidate),
+чтобы управлять очисткой кэша и повторным запуском.
+
+```ts
+const factory = createQueryFactory({ cache: true });
+const list = factory.createQuery({ effect: fetchTodosFx });
+factory.invalidate({ predicate: (query) => query === list, keys: 'current', revalidate: false });
+```
+
 ## Что несёт фабрика
 
 Дефолты для query: `retry`, `cache`, `concurrency`, `refetchInterval`, `structuralSharing`,
