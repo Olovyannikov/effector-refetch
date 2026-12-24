@@ -40,19 +40,24 @@ stop();
 [`started` и `settled`](/ru/api/queries#run-lifecycle). Это особенно полезно,
 когда несколько вызовов делят один запрос.
 
-| событие                  | данные                       |
-| ------------------------ | ---------------------------- |
-| `start`                  | `{ params }`                 |
-| `run`                    | `{ params, attempt }`        |
-| `done`                   | `{ params, result }`         |
-| `fail`                   | `{ params, error }`          |
-| `aborted`                | `{ params, reason }`         |
-| `cacheHit` / `cacheMiss` | `{ params }`                 |
-| `cacheError`             | `{ params, error }`          |
-| `retry`                  | `{ params, attempt, error }` |
+| событие                  | данные                              |
+| ------------------------ | ----------------------------------- |
+| `start`                  | `{ params }`                        |
+| `run`                    | `{ params, attempt }`               |
+| `done`                   | `{ params, result }`                |
+| `recovered`              | `{ params, result, originalError }` |
+| `fail`                   | `{ params, error }`                 |
+| `aborted`                | `{ params, reason }`                |
+| `cacheHit` / `cacheMiss` | `{ params }`                        |
+| `cacheError`             | `{ params, error }`                 |
+| `retry`                  | `{ params, attempt, error }`        |
 
 События кэша относятся к запросам. Если чтение кэша завершилось ошибкой,
 `cacheError` передаёт ошибку адаптера. Запрос продолжает работу как при промахе кэша.
+
+`query.inspect.recovered` и `query.finished.recovered` — одно событие.
+Исходная ошибка может содержать приватные данные. `attachQueryLogger` записывает
+тип `recovered` и длительность без исходной ошибки.
 
 ## Метки для DevTools
 

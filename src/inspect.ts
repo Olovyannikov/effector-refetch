@@ -6,6 +6,7 @@ export type QueryLogType =
   | 'start'
   | 'run'
   | 'done'
+  | 'recovered'
   | 'fail'
   | 'aborted'
   | 'cache-hit'
@@ -19,7 +20,7 @@ export interface QueryLogEntry {
   params?: unknown;
   attempt?: number;
   error?: unknown;
-  /** Milliseconds from the last `run` with these params to this `done`/`fail`. */
+  /** Milliseconds from the last `run` with these params to this `done`/`recovered`/`fail`. */
   durationMs?: number;
 }
 
@@ -40,7 +41,7 @@ export interface QueryLoggerOptions {
 
 /**
  * Subscribe to a query or mutation lifecycle and emit structured log entries
- * (start → run → done/fail/abort, plus cache hit/miss and retries) with
+ * (start → run → done/recovered/fail/abort, plus cache hit/miss and retries) with
  * per-run duration. Returns an unsubscribe function.
  *
  * Durations are tracked per params (keyed by their stable JSON): concurrent
@@ -91,6 +92,10 @@ export function attachQueryLogger(
     ),
     watch<{ params: unknown }>(inspect.done, ({ params }) =>
       emit({ query: name, type: 'done', params, durationMs: durationOf(params) }),
+    ),
+    // The raw cause can contain private fields omitted by mapError.
+    watch<{ params: unknown }>(inspect.recovered, ({ params }) =>
+      emit({ query: name, type: 'recovered', params, durationMs: durationOf(params) }),
     ),
     watch<{ params: unknown; error: unknown }>(inspect.fail, ({ params, error }) =>
       emit({ query: name, type: 'fail', params, error, durationMs: durationOf(params) }),

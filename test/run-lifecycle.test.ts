@@ -81,8 +81,9 @@ describe('per-call lifecycle', () => {
   });
 
   it('keeps caller params across a deduplicated retry, fallback and data mapping', async () => {
+    const originalError = new Error('offline');
     const handler = vi.fn(async (_id: number): Promise<number> => {
-      throw new Error('offline');
+      throw originalError;
     });
     const q = createQuery({
       effect: createEffect(handler),
@@ -104,10 +105,10 @@ describe('per-call lifecycle', () => {
       { runId: 2, params: '1' },
     ]);
     expect(settled).toEqual([
-      { runId: 1, params: '01', status: 'recovered', result: '42' },
-      { runId: 2, params: '1', status: 'recovered', result: '42' },
+      { runId: 1, params: '01', status: 'recovered', result: '42', originalError },
+      { runId: 2, params: '1', status: 'recovered', result: '42', originalError },
     ]);
-    expect(finished).toEqual([{ params: '01', status: 'done' }]);
+    expect(finished).toEqual([{ params: '01', status: 'recovered' }]);
     expect(scope.getState(q.$inFlight)).toBe(0);
   });
 

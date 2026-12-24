@@ -184,7 +184,7 @@ export interface CreateQueryConfig<
   debounce?: number | Store<number>;
   /**
    * Recover a FINAL failure (after retries) into data: `$data` gets the value,
-   * `$status` becomes 'done', `finished.done` fires. The value is NOT written to the
+   * `$status` becomes 'done', `finished.recovered` fires. The value is NOT written to the
    * cache (it isn't server truth). Aborts/skips are exempt. A function form receives
    * `{ error, params }`.
    */
@@ -347,10 +347,11 @@ export type ParamsSerialize<Params> =
     };
 
 /** Lifecycle event stream for devtools / logging. */
-export interface QueryInspect<Params, Mapped, Error> {
+export interface QueryInspect<Params, Mapped, Error, RawError = Error> {
   start: Event<{ params: Params }>;
   run: Event<{ params: Params; attempt: number }>;
   done: Event<{ params: Params; result: Mapped }>;
+  recovered: Event<{ params: Params; result: Mapped; originalError: RawError }>;
   fail: Event<{ params: Params; error: Error }>;
   aborted: Event<{ params: Params; reason: AbortReason }>;
   cacheHit: Event<{ params: Params }>;
@@ -383,20 +384,22 @@ interface RunEvents<P, R, E> {
 /** One public call, identified within this operation and Effector scope. */
 export type RunStarted<Params> = { runId: number; params: Params };
 
-export type RunOutcome<Result, Error> =
+export type RunOutcome<Result, Error, RawError = Error> =
   | { status: 'done'; result: Result }
-  | { status: 'recovered'; result: Result }
+  | { status: 'recovered'; result: Result; originalError: RawError }
   | { status: 'fail'; error: Error }
   | { status: 'skipped'; reason: 'disabled' }
   | { status: 'aborted'; reason: Exclude<AbortReason, 'disabled'> };
 
 /** The terminal outcome for a single call, including callers sharing an execution. */
-export type RunSettled<Params, Result, Error> = RunStarted<Params> & RunOutcome<Result, Error>;
+export type RunSettled<Params, Result, Error, RawError = Error> = RunStarted<Params> &
+  RunOutcome<Result, Error, RawError>;
 
-export interface QueryFinished<Params, Result, Error> {
+export interface QueryFinished<Params, Result, Error, RawError = Error> {
   done: Event<{ params: Params; result: Result }>;
+  recovered: Event<{ params: Params; result: Result; originalError: RawError }>;
   fail: Event<{ params: Params; error: Error }>;
-  finally: Event<{ params: Params; status: 'done' | 'fail' }>;
+  finally: Event<{ params: Params; status: 'done' | 'recovered' | 'fail' }>;
   /** farfetched-compatible alias of `done` (same event, fires on success). */
   success: Event<{ params: Params; result: Result }>;
   /** farfetched-compatible alias of `fail` (same event, fires on failure). */
@@ -426,6 +429,7 @@ export type QueryState<Params, Data, Error> = {
   stale: boolean;
   isPlaceholderData: boolean;
   isInitialLoading: boolean;
+  recovered: boolean;
   isRefetching: boolean;
   enabled: boolean;
   params: Params | null;
@@ -456,6 +460,7 @@ export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = QueryW
   inFlight: Store<number>;
   fetching: Store<boolean>;
   isInitialLoading: Store<boolean>;
+  recovered: Store<boolean>;
   isRefetching: Store<boolean>;
   stale: Store<boolean>;
   enabled: Store<boolean>;
@@ -527,6 +532,8 @@ export interface Query<
   $fetching: Store<boolean>;
   /** `$status === 'done'` (farfetched-compatible flag). */
   $succeeded: Store<boolean>;
+  /** The latest data snapshot came from fallback. Cleared by a real result or reset. */
+  $recovered: Store<boolean>;
   /** `$status === 'fail'` (farfetched-compatible flag). */
   $failed: Store<boolean>;
   /** Settled either way: `$status` is `'done'` or `'fail'` (farfetched-compatible flag). */
@@ -549,11 +556,11 @@ export interface Query<
   /** Original or handler-backed effect. Calling it directly bypasses operation policies and state. */
   readonly effect: QueryEffect<EffectParams, Result, RawError>;
   /** Execution events with public params and mapped results. */
-  readonly inspect: QueryInspect<Params, Mapped, Error>;
+  readonly inspect: QueryInspect<Params, Mapped, Error, RawError>;
 
   started: Event<RunStarted<Params>>;
-  settled: Event<RunSettled<Params, Mapped, Error>>;
-  finished: QueryFinished<Params, Mapped, Error>;
+  settled: Event<RunSettled<Params, Mapped, Error, RawError>>;
+  finished: QueryFinished<Params, Mapped, Error, RawError>;
   aborted: Event<{ params: Params; reason: AbortReason }>;
 
   /** Compatibility aliases and engine internals used by operators. */
@@ -579,7 +586,7 @@ export interface Query<
       RawError
     >;
     /** @deprecated Use `inspect` directly on the operation. */
-    inspect: QueryInspect<Params, Mapped, Error>;
+    inspect: QueryInspect<Params, Mapped, Error, RawError>;
     /** @deprecated Use `query.setData` directly. */
     setData: EventCallable<Mapped | null>;
     /** @deprecated Use `query.updateData` directly. */
@@ -699,11 +706,11 @@ export interface Mutation<Params, Result, Error, Mapped = Result, RawError = Err
   /** Original or handler-backed effect. Calling it directly bypasses operation policies and state. */
   readonly effect: QueryEffect<Params, Result, RawError>;
   /** Execution events with public params and mapped results. */
-  readonly inspect: QueryInspect<Params, Mapped, Error>;
+  readonly inspect: QueryInspect<Params, Mapped, Error, RawError>;
 
   started: Event<RunStarted<Params>>;
-  settled: Event<RunSettled<Params, Mapped, Error>>;
-  finished: QueryFinished<Params, Mapped, Error>;
+  settled: Event<RunSettled<Params, Mapped, Error, RawError>>;
+  finished: QueryFinished<Params, Mapped, Error, RawError>;
   aborted: Event<{ params: Params; reason: AbortReason }>;
 
   __: {
@@ -711,7 +718,7 @@ export interface Mutation<Params, Result, Error, Mapped = Result, RawError = Err
     /** @deprecated Use `effect` directly on the operation. */
     effect: QueryEffect<Params, Result, RawError>;
     /** @deprecated Use `inspect` directly on the operation. */
-    inspect: QueryInspect<Params, Mapped, Error>;
+    inspect: QueryInspect<Params, Mapped, Error, RawError>;
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
       any,

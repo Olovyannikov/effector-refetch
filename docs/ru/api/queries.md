@@ -41,7 +41,7 @@ const query = createQuery({
 - **`refetchInterval`** — поллинг каждые N мс (`number` или `Store<number>`, 0 = выкл). См. [Авто-рефетч и поллинг](/ru/recipes/auto-refetch).
 - **`timeout`** — дедлайн одной попытки в мс (`number` или `Store<number>`, 0 = выкл): если прогон превысил его, запрос в полёте прерывается и прогон **падает** (ретраится, композируется с `retry`). Не путать с `refetchInterval` (как _часто_ поллить) — `timeout` это _сколько_ может длиться одна попытка.
 - **`debounce`** — подождать N мс перед запуском (`number` или `Store<number>`, 0 = выкл); более новый запуск той же полосы во время ожидания вытесняет этот до похода в сеть — честный debounce для поиска по мере ввода под TAKE_LATEST.
-- **`fallback`** — превратить финальную ошибку (после ретраев) в данные: значение или `({ error, params }) => value`; `$status` становится `done`, срабатывает `finished.done`, кэш не пишется; aborts/skips не затрагиваются.
+- **`fallback`** — значение или функция `({ error, params }) => value` на случай, когда попытки исчерпаны. [Подстановка](./operators#fallback) вызывает `finished.recovered` и оставляет кэш без изменений.
 - **`structuralSharing`** — сохранять ссылочную идентичность неизменённых частей результата (меньше ре-рендеров).
 - **`placeholderData`** — значение или `(prev) => …`, показываемое, пока нет реальных данных; `$isPlaceholderData` равно `true` до первого реального результата. В отличие от `initialData`, не считается закэшированным.
 - **`initialData`** задаёт стартовое значение `$data`. Тип стора совпадает с типом результата после `mapData`, даже при наличии `mapParams`. Если сам результат допускает `null`, это сохраняется. `setData`, `updateData`, `getQueryData`, `setQueryData`, `update` и `optimisticUpdate` учитывают тип стора.
@@ -120,7 +120,7 @@ if (state.status === 'fail') {
 ```
 
 Во всех вариантах `$state` доступны `pending`, `inFlight`, `fetching`, `stale`, `isInitialLoading`,
-`isRefetching`, `isPlaceholderData`, `enabled` и три поля параметров.
+`isRefetching`, `isPlaceholderData`, `recovered`, `enabled` и три поля параметров.
 
 ### Параметры запроса, данных и ошибки
 
@@ -235,15 +235,15 @@ async function loadUser(id: number) {
 `enabled`. Для каждого вызова `settled` срабатывает ровно один раз с тем же ID
 и исходными параметрами. Поле `status` определяет, какие ещё поля доступны.
 Типы событий можно импортировать из пакета как `RunStarted<Params>` и
-`RunSettled<Params, Mapped, Error>`.
+`RunSettled<Params, Mapped, Error, RawError>`.
 
-| `status`    | Дополнительное поле  | Когда срабатывает                                                 |
-| ----------- | -------------------- | ----------------------------------------------------------------- |
-| `done`      | `result`             | Эффект завершился успешно или в кэше нашлись свежие данные        |
-| `recovered` | `result`             | После ошибки результат вернул `fallback`                          |
-| `fail`      | `error`              | Вызов завершился ошибкой, в том числе в `mapParams` или `mapData` |
-| `skipped`   | `reason: 'disabled'` | Запуск заблокирован через `enabled`                               |
-| `aborted`   | `reason`             | Причина отмены — `cancelled`, `superseded` или `take-first-busy`  |
+| `status`    | Дополнительное поле       | Когда срабатывает                                                 |
+| ----------- | ------------------------- | ----------------------------------------------------------------- |
+| `done`      | `result`                  | Эффект завершился успешно или в кэше нашлись свежие данные        |
+| `recovered` | `result`, `originalError` | После ошибки результат вернул `fallback`                          |
+| `fail`      | `error`                   | Вызов завершился ошибкой, в том числе в `mapParams` или `mapData` |
+| `skipped`   | `reason: 'disabled'`      | Запуск заблокирован через `enabled`                               |
+| `aborted`   | `reason`                  | Причина отмены — `cancelled`, `superseded` или `take-first-busy`  |
 
 ```ts
 query.started.watch(({ runId, params }) => console.log('Запуск', runId, params));
@@ -258,15 +258,18 @@ query.settled.watch((outcome) => {
 
 Например, если `cache.dedupe` объединил два вызова в один запрос, то `settled`
 сработает дважды. У каждого вызова будут свои исходные параметры и общий результат
-после `mapData`. События `finished.done` и `finished.finally` сработают по одному
-разу. Если результат вернул `fallback`, статус в `finished.finally` останется `done`.
+после `mapData`. Событие `finished.finally` срабатывает один раз на запрос.
+При успешной подстановке его статус равен `recovered`, а `finished.recovered`
+срабатывает один раз. Оба вызова получают одну и ту же исходную ошибку
+`originalError` до преобразования в `mapError`.
 
 ### События выполнения
 
 ```ts
 query.finished.done; //    { params, result } — запуск успешен
+query.finished.recovered; // { params, result, originalError }
 query.finished.fail; //    { params, error }  — запуск упал
-query.finished.finally; // { params, status: 'done' | 'fail' }
+query.finished.finally; // { params, status: 'done' | 'recovered' | 'fail' }
 query.aborted; //          { params, reason } — cancel / reset / вытеснение TAKE_LATEST / skip
 ```
 
@@ -281,7 +284,7 @@ query.finished.skip; //    { params } — гейт `enabled` заблокиро�
 `finished.skip` срабатывает только на skip по гейту `enabled` (запрос не выполнялся). Более широкое
 событие `aborted` по-прежнему срабатывает на **любой** отброшенный запуск — skip, `cancel`, `reset`
 и вытеснение `TAKE_LATEST`, — оставаясь надмножеством `skip`. (В отличие от farfetched,
-`finished.finally` срабатывает только на `done`/`fail`, не на skip — отслеживайте skip через
+`finished.finally` срабатывает только на `done`/`recovered`/`fail`, не на skip — отслеживайте skip через
 `finished.skip` / `aborted`.)
 
 Внутри обработчика `signal.reason` содержит нативный `DOMException` с именем
@@ -309,7 +312,7 @@ query.reset(); //  отменить то, что в полёте, и верну�
 - `signal` хэндлера аборится по-настоящему, с `AbortError`, в сообщении которого `'cancelled'`;
 - срабатывает `aborted` с `{ params, reason: 'cancelled' }`;
 - для каждого вызова `settled` передаёт `{ status: 'aborted', reason: 'cancelled', runId, params }`.
-  События `finished.done`, `finished.fail` и `finished.finally` не срабатывают.
+  События `finished.done`, `finished.recovered`, `finished.fail` и `finished.finally` не срабатывают.
 
 Что остаётся после отмены:
 
@@ -588,6 +591,11 @@ createQuery({ effect: fx, retry: { times: $retries, delay: exponentialDelay(200)
 ```
 
 ## connectQuery
+
+Связь запускает только `finished.done`. Если источников несколько, у каждого
+`$status` должен быть равен `done`, а `$recovered` — `false`. Пока в одном источнике
+остаются подставленные данные, успех другого не запустит связанный запрос.
+Это правило сохраняется после гидратации.
 
 ```ts
 connectQuery({ source, fn, target, filter? });           // один источник

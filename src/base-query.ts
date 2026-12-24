@@ -956,9 +956,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // ---- result acceptance (concurrency) ----
   // Parsing holds the run's queue slot but is no longer a transport attempt.
   // Keep the original value alongside the decoded result for cache writes.
-  type Candidate = ExecDone<Params, Result> & { recovered?: boolean; originalError?: Error };
-  const recovery = createEvent<Candidate>();
-  const recovered = createEvent<Candidate>();
+  type Recovery = ExecDone<Params, Result> & { originalError: Error };
+  type Candidate = ExecDone<Params, Result> | Recovery;
+  const recovery = createEvent<Recovery>();
+  const recovered = createEvent<Recovery>();
   const decoded = createEvent<ExecDone<Params, Result>>(evName('decoded'));
   if (parser) {
     const parseFx = attach({
@@ -984,17 +985,17 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       target: parseFx,
     });
     sample({ clock: recovery, target: parseFx });
-    sample({ clock: parseFx.doneData, filter: (run) => !run.recovered, target: decoded });
+    sample({ clock: parseFx.doneData, filter: (run) => !('originalError' in run), target: decoded });
     sample({
-      clock: parseFx.doneData,
+      clock: parseFx.doneData.filterMap((run) => ('originalError' in run ? run : undefined)),
       source: runState,
-      filter: (s, run) => !!run.recovered && currentIn(s, run),
+      filter: (s, run) => currentIn(s, run),
       fn: (_, run) => run,
       target: recovered,
     });
     sample({
       clock: parseFx.fail,
-      filter: ({ params }) => !params.recovered,
+      filter: ({ params }) => !('originalError' in params),
       fn: ({ params: { result, ...run }, error }) => ({
         ...run,
         error: asValidationError(error, result) as unknown as Error,
@@ -1003,13 +1004,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     });
     // A bad fallback must not recursively trigger the retry/fallback policy.
     sample({
-      clock: parseFx.fail,
+      clock: parseFx.fail.filterMap(({ params }) => ('originalError' in params ? params : undefined)),
       source: runState,
-      filter: (s, { params }) => !!params.recovered && currentIn(s, params),
-      fn: (_, { params: { result: _result, ...run } }) => ({
-        ...run,
-        error: run.originalError as Error,
-      }),
+      filter: (s, run) => currentIn(s, run),
+      fn: (_, { result: _result, originalError, ...run }) => ({ ...run, error: originalError }),
       target: terminalFailure,
     });
   } else {
@@ -1113,7 +1111,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
               ...rest,
               confirmedWrite: !!f.confirmedWrite,
               result,
-              recovered: true,
               originalError,
             },
           };
@@ -1175,9 +1172,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // mapData runs ONCE per settle, under a guard: a throwing user mapper becomes a final
   // failure instead of a dead propagation, and $data / finished.done share the SAME
   // mapped object (they used to call mapData independently, losing identity equality).
-  const mapDataSafe = (
-    clock: Event<Invocation & { params: Params; mapped: unknown; result: Result; storedAt?: number }>,
-  ): Event<Invocation & { params: Params; mapped: unknown; result: Mapped; storedAt?: number }> => {
+  type DataRun<R> = Invocation & { params: Params; mapped: unknown; result: R; storedAt?: number };
+  const mapDataSafe = <T extends DataRun<Result>>(
+    clock: Event<T>,
+  ): Event<Omit<T, 'result'> & DataRun<Mapped>> => {
     const outcome = clock.map(({ result, ...run }) => {
       try {
         return { done: { ...run, result: mapData({ result, params: run.params }) } };
@@ -1185,7 +1183,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         return { fail: { ...run, error: error as Error } };
       }
     });
-    sample({ clock: outcome.filterMap((value) => value.fail), target: terminalFailure });
+    const failure: Event<Invocation & { params: Params; mapped: unknown; error: Error }> = outcome.filterMap(
+      (value) => value.fail,
+    );
+    sample({ clock: failure, target: terminalFailure });
     return outcome.filterMap((value) => value.done);
   };
   const dataAccepted = mapDataSafe(acceptedDone);
@@ -1195,6 +1196,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // ---- state stores ----
   const snapshots = [dataAccepted, dataRecovered, dataCacheHit, dataStale];
+  // A sibling may finish after hydration. Only serialize the provenance flag.
+  const $recovered = createStore(false, ser('$recovered'))
+    .on(dataRecovered, () => true)
+    .reset([dataAccepted, dataCacheHit, dataStale, reset]);
   const { $status, $error, $stable, $active } = lifecycle<PublicError, Params>(ser, {
     start: proceed,
     done: snapshots,
@@ -1358,6 +1363,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     stale: $stale,
     isPlaceholderData: $isPlaceholderData,
     isInitialLoading: $isInitialLoading,
+    recovered: $recovered,
     isRefetching: $isRefetching,
     enabled: $enabled,
     params: $params,
@@ -1368,10 +1374,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // ---- finished / lifecycle wiring ----
   // the mapped events carry the SAME object instance that landed in $data
-  const succeeded = merge([dataAccepted, dataRecovered, dataCacheHit]);
+  const succeeded = merge([dataAccepted, dataCacheHit]);
   const rejected = merge([finalFail, silentFail]);
   const released = sample({
-    clock: [succeeded, rejected],
+    clock: [succeeded, dataRecovered, rejected],
     source: $activeRuns,
     filter: (_, result) => result.runId != null,
     fn: (active, result) => ({ ...complete(active, result.runId!), outcome: result }),
@@ -1383,6 +1389,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     fn: ({ params, result }) => ({ params, result }),
     name: evName('finished.done'),
   });
+  const finishedRecovered = sample({
+    clock: dataRecovered,
+    fn: ({ params, result, originalError }) => ({ params, result, originalError }),
+    name: evName('finished.recovered'),
+  });
   const finishedFail = sample({
     clock: rejected,
     fn: ({ params, error }) => ({ params, error }),
@@ -1390,10 +1401,15 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
   sample({ clock: discarded, fn: ({ params, reason }) => ({ params, reason }), target: aborted });
   const finishedFinally = sample({
-    clock: [finishedDone, finishedFail],
+    clock: [finishedDone, finishedRecovered, finishedFail],
     fn: (outcome) => ({
       params: outcome.params,
-      status: 'result' in outcome ? ('done' as const) : ('fail' as const),
+      status:
+        'originalError' in outcome
+          ? ('recovered' as const)
+          : 'result' in outcome
+            ? ('done' as const)
+            : ('fail' as const),
     }),
     name: evName('finished.finally'),
   });
@@ -1420,6 +1436,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       evName,
     }),
     done: finishedDone,
+    recovered: finishedRecovered,
     fail: finishedFail,
     aborted,
   };
@@ -1439,9 +1456,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // A shared execution has one legacy finished event, but every public
   // caller gets its own params and id. Suspense listeners add no extra runs.
-  const settled = createEvent<RunSettled<Params, Mapped, PublicError>>(evName('settled'));
+  const settled = createEvent<RunSettled<Params, Mapped, PublicError, Error>>(evName('settled'));
   type Terminal = Invocation & { params: Params } & (
-      | { result: Mapped; recovered?: boolean }
+      | { result: Mapped }
+      | { result: Mapped; originalError: Error }
       | { error: PublicError }
       | { reason: AbortReason }
     );
@@ -1459,7 +1477,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       const notify = (kind: Parameters<Caller>[0], value: unknown) => {
         for (const callback of callers?.splice(0) ?? []) callback(kind, value);
       };
-      let payload: RunOutcome<Mapped, PublicError>;
+      let payload: RunOutcome<Mapped, PublicError, Error>;
       if ('reason' in outcome) {
         const { reason } = outcome;
         if (callers?.length) notify('discarded', new AbortError(reason));
@@ -1469,7 +1487,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         payload = { status: 'fail', error: outcome.error };
       } else {
         notify('done', outcome.result);
-        payload = { status: outcome.recovered ? 'recovered' : 'done', result: outcome.result };
+        payload =
+          'originalError' in outcome
+            ? { status: 'recovered', result: outcome.result, originalError: outcome.originalError }
+            : { status: 'done', result: outcome.result };
       }
       for (const run of finished?.participants ?? [{ runId, params }]) settled({ ...run, ...payload });
     },
@@ -1511,6 +1532,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     $inFlight,
     $fetching,
     $succeeded,
+    $recovered,
     $failed,
     $finished: $settled,
     $isInitialLoading,
@@ -1528,6 +1550,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     settled,
     finished: {
       done: finishedDone,
+      recovered: finishedRecovered,
       fail: finishedFail,
       finally: finishedFinally,
       success: finishedDone,

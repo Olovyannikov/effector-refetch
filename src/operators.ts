@@ -160,7 +160,7 @@ export function debounce<Q extends Operation>(query: Q, ms: number | Store<numbe
 
 /**
  * Recover a FINAL failure (after retries) into data: `$data` gets the value, `$status`
- * becomes 'done', `finished.done` fires; the value is NOT written to the cache.
+ * becomes 'done', `finished.recovered` fires; the value is NOT written to the cache.
  * Aborts/skips are exempt. `fallback(query, [])` or `fallback(query, ({ error, params }) => …)`.
  * Pass `null` to detach. `createQuery({ fallback })` is sugar over this.
  */
