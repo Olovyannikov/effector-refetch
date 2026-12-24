@@ -6,6 +6,10 @@
 concurrency, жизненный цикл) без cache/refresh/stale, плюс алиас `mutate`. Concurrency по
 умолчанию `TAKE_EVERY`, чтобы независимые записи не отменяли друг друга.
 
+Мутация не наследует `retry` от фабрики и `$queryDefaults`. Для безопасной повторной
+записи укажите `retry` в конфигурации или вызовите [`retry(save, 1)`](/ru/api/operators#retry).
+При необходимости передавайте один ключ идемпотентности для всех попыток одной записи.
+
 ```ts
 import { createMutation } from 'effector-refetch';
 

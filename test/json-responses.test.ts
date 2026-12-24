@@ -1,7 +1,6 @@
 import { allSettled, attach, createStore, createWatch, fork } from 'effector';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
-  $queryDefaults,
   createContract,
   createInfiniteQuery,
   createJsonMutation,
@@ -129,11 +128,11 @@ describe('JSON response handling', () => {
     expect(scope.getState(save.$error)).toBeInstanceOf(ValidationError);
   });
 
-  it('blocks validation retries for a reusable JSON write effect with scoped defaults', async () => {
+  it('blocks validation retries for a reusable JSON write effect even with an explicit filter', async () => {
     const fetch = stub(() => new Response(null, { status: 204 }));
     const effect = createJsonRequestFx<void, null>({ url: createStore(url), method: 'PUT' });
-    const save = createMutation({ effect, validate: () => false });
-    const scope = fork({ values: [[$queryDefaults, { retry: 2 }]] });
+    const save = createMutation({ effect, validate: () => false, retry: { times: 2, filter: () => true } });
+    const scope = fork();
     await allSettled(save.mutate, { scope });
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(scope.getState(save.$error)).toBeInstanceOf(ValidationError);
@@ -148,7 +147,7 @@ describe('JSON response handling', () => {
       validate: () => {
         throw new Error('schema mismatch');
       },
-      retry: { times: 2, delay: 0 },
+      retry: { times: 2, filter: () => true },
     });
     const scope = fork();
     await allSettled(save.mutate, { scope, params: '7' });
@@ -156,7 +155,7 @@ describe('JSON response handling', () => {
     expect(scope.getState(save.$error)).toBeInstanceOf(ValidationError);
   });
 
-  it('keeps the existing validation retry policy for GET queries', async () => {
+  it('stops on GET validation errors by default', async () => {
     const fetch = stub(() => new Response('false'));
     const query = createJsonQuery<void, boolean>({
       request: { url },
@@ -165,7 +164,7 @@ describe('JSON response handling', () => {
     });
     const scope = fork();
     await allSettled(query.start, { scope });
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(scope.getState(query.$error)).toBeInstanceOf(ValidationError);
   });
 

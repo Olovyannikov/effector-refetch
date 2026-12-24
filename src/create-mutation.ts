@@ -32,10 +32,12 @@ export function createMutation<Params, Result, Error = unknown, Mapped = Result>
       : typeof cc === 'object' && !is.store(cc) && cc.strategy == null
         ? { ...cc, strategy: 'TAKE_EVERY' as const }
         : cc;
+  // Never replay a write because its scope enabled query retries.
+  const retry = config.retry ?? 0;
   const query =
     'effect' in config
-      ? createQuery<Params, Result, Error, Mapped>({ ...config, concurrency: concurrencyOpt })
-      : createQuery<Params, Result, Error, Mapped>({ ...config, concurrency: concurrencyOpt });
+      ? createQuery<Params, Result, Error, Mapped>({ ...config, retry, concurrency: concurrencyOpt })
+      : createQuery<Params, Result, Error, Mapped>({ ...config, retry, concurrency: concurrencyOpt });
 
   const mutate = query.start;
   // eslint-disable-next-line effector/enforce-effect-naming-convention -- public API alias: `mutation.mutateAsync(params)`

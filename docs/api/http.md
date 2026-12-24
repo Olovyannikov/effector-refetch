@@ -59,6 +59,10 @@ SSR restores the classification and status while omitting `data` and `cause`.
 Keep sensitive details out of the message, which travels in the snapshot.
 Validation errors and discarded calls have their own guards, `isValidationError` and `isAbortError`.
 
+For HTTP errors, `RequestError.retryAfterMs` reports the server's minimum delay in
+milliseconds when a valid `Retry-After` is available. SSR snapshots omit this field.
+See the [retry policy](/api/operators#retry).
+
 ### Error guards
 
 Narrow `$error` / `finished.fail` payloads with typed guards instead of `instanceof` + casts:
@@ -239,7 +243,7 @@ const feed = createInfiniteQuery({
 
 ## Validation (contracts)
 
-A failed contract or `validate` produces a `ValidationError`. Ordinary queries can retry validation failures. JSON writes stop after a successful HTTP response fails validation.
+A failed contract or `validate` produces a `ValidationError`. Retrying a read after validation fails requires an explicit `retry.filter`. JSON writes stop after a successful HTTP response fails validation.
 
 ```ts
 import {

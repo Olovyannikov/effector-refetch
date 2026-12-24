@@ -1,15 +1,8 @@
+import type { RetryPolicy } from './retry';
 import type { EffectParams, EffectResult, Store } from 'effector';
 import type { createEntryStore } from './cache';
 import type { Barrier } from '../barrier';
-import type {
-  CacheAdapter,
-  ConcurrencyStrategy,
-  DelayFn,
-  ErrorOf,
-  Mutation,
-  ParamsOf,
-  Query,
-} from '../types';
+import type { CacheAdapter, ConcurrencyStrategy, ErrorOf, Mutation, ParamsOf, Query } from '../types';
 
 // Operators configure each operation once at setup. All forks share these
 // constants. Reactive and scope-specific values must come from sourced stores.
@@ -18,12 +11,7 @@ export interface EngineConfig<P, R, E, EP = P> {
   readonly $record: Store<{ mapped: unknown; key?: string } | null>;
   strategy?: ConcurrencyStrategy;
   laneKey?: ((params: P) => string) | null;
-  retry?: {
-    times: number;
-    delay: DelayFn;
-    filter: (ctx: { error: E; attempt: number }) => boolean;
-    suppress: boolean;
-  };
+  retry?: RetryPolicy<E>;
   cache?: {
     adapter?: CacheAdapter;
     $selected?: Store<string | null>;

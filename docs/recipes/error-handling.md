@@ -89,28 +89,25 @@ const message = (e: unknown) => {
 
 ## Deciding what to retry
 
-By default `retry` repeats on any failure. Use `filter` to retry only the transient ones (skip
-4xx), and `suppressIntermediateErrors` to keep `$error` clean until the final attempt:
+A retry count is usually enough. The [default policy](/api/operators#retry) already
+allows transient HTTP failures. To restrict this query to 429 and 503, replace the
+filter. The server's `Retry-After` still applies.
 
 ```ts
-import { isHttpError, isTimeoutError } from 'effector-refetch';
+import { isHttpError } from 'effector-refetch';
 
 const query = createQuery({
   effect: fetchUserFx,
   retry: {
     times: 3,
-    delay: (attempt) => 2 ** attempt * 200, // backoff
-    // network errors, timeouts, and 5xx — never 4xx
-    filter: ({ error }) =>
-      isTimeoutError(error) || isHttpError(error, (s) => s >= 500) || !isHttpError(error),
-    suppressIntermediateErrors: true, // $error stays null while retrying
+    delay: (attempt) => 2 ** attempt * 200,
+    filter: ({ error }) => isHttpError(error, 429) || isHttpError(error, 503),
   },
 });
 ```
 
-A failed validation ([contracts](/api/http)) throws a `ValidationError`, which flows through
-the same path and **is retryable** — handy when a flaky upstream occasionally returns malformed
-data.
+A [validation error](/api/http) ends a read unless your `filter` explicitly
+allows it, for example with `isValidationError(error)`.
 
 ## Reacting globally
 

@@ -38,7 +38,7 @@ describe('createQueryFactory', () => {
     expect(calls).toBe(1);
   });
 
-  it('createMutation gets retry/concurrency defaults but not cache', async () => {
+  it('requires explicit mutation retries even when the factory retries queries', async () => {
     let calls = 0;
     const fx = createEffect(async (): Promise<number> => {
       calls++;
@@ -49,7 +49,13 @@ describe('createQueryFactory', () => {
     const m = createMutation({ effect: fx });
     const scope = fork();
     await allSettled(m.start, { scope });
-    expect(calls).toBe(2); // retried once
-    expect(scope.getState(m.$status)).toBe('done');
+    expect(calls).toBe(1);
+    expect(scope.getState(m.$status)).toBe('fail');
+
+    calls = 0;
+    const optedIn = createMutation({ effect: fx, retry: 1 });
+    await allSettled(optedIn.start, { scope });
+    expect(calls).toBe(2);
+    expect(scope.getState(optedIn.$status)).toBe('done');
   });
 });

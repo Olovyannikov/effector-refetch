@@ -34,8 +34,8 @@ See the runnable [`examples/polling.ts`](https://github.com/Olovyannikov/effecto
 ## What a factory carries
 
 Query defaults: `retry`, `cache`, `concurrency`, `refetchInterval`, `structuralSharing`,
-`enabled`, `debug`. Mutations only inherit `retry`, `concurrency`, `debug` (cache /
-polling don't apply to writes).
+`enabled`, `debug` and `barrier`. Mutations inherit only `concurrency`, `debug` and `barrier`.
+Configure retries on each mutation explicitly. This also applies to `$queryDefaults.retry`.
 
 Need different policies per area (e.g. `shared/api` vs `internal/api`)? Just create
 multiple factories.
