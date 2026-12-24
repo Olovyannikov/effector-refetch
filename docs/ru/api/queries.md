@@ -92,13 +92,12 @@ const query = createQuery({
 
 Разделите это между многими запросами через [фабрику](/ru/recipes/defaults).
 
-::: tip Бросающие колбэки не роняют граф
-Пользовательские колбэки исполняются в чистой фазе графа effector, поэтому throw
-конвертируется, а не убивает распространение: `mapParams` / `mapData` роняют ран
-(`finished.fail`), `mapError` откатывается к исходной ошибке, `fallback` деградирует до
-обычной ошибки, `validate` приводит к `ValidationError`. При исключении в `key` используется
-одна полоса, а исключения в предикатах `connectQuery` / `invalidate`
-считаются `false`.
+::: tip Исключения в колбэках
+Если `mapParams` или `mapData` выбрасывает исключение, запрос завершается с
+[`MappingError`](/ru/recipes/error-handling#mapping-errors). При исключении в `mapError`
+или `fallback` сохраняется исходная ошибка. Исключение в `validate` приводит к
+`ValidationError`, а в `key` — к использованию одной полосы. Для предикатов
+`connectQuery` и `invalidate` исключение равносильно `false`.
 :::
 
 ## Всё состояние одним объектом: `$state`

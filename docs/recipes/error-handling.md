@@ -63,6 +63,30 @@ SSR still transfers only the supported error fields. A custom property such as
 `userId` stays local. Use `$errorParams` for the failed input after hydration and
 keep sensitive data out of error messages.
 
+## Mapping errors
+
+If `mapParams` throws, the effect never runs. If `mapData` throws, the operation
+already has a result, possibly from the cache or `fallback`. Both failures reach
+`mapError` as a `MappingError`. Neither failure triggers a retry or a second write.
+
+```ts
+import { isMappingError } from 'effector-refetch';
+
+function describeFailure(error: unknown) {
+  if (!isMappingError(error)) return 'Request failed';
+  return error.stage === 'mapParams' ? 'Invalid input' : 'Cannot display the result';
+}
+```
+
+**Migration.** If you used to check the identity of a thrown value, compare it
+with `error.cause` after narrowing. The cause has type `unknown` and stays local.
+SSR restores the stage and message. Redact sensitive messages in `mapError`.
+The guard works inside `mapError` even when the effect declares a narrower error type.
+
+An unusable stale preview counts as a cache miss. The refresh determines the
+outcome, including when silent revalidation is enabled. A failed `mapParams`
+rejects explicit cache reads, writes and removals. Prefetch quietly skips that key.
+
 ## Typed transport errors
 
 `createRequestFx` rejects with a [`RequestError`](/api/http) carrying `status` and `data`, so you

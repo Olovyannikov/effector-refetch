@@ -91,12 +91,11 @@ arrives. So when params change, the old data stays visible while the new fetch r
 
 Share these across many queries with a [factory](/recipes/defaults).
 
-::: tip Throwing callbacks are contained
-User callbacks run inside effector's pure computation graph, so a throw is converted
-instead of killing the tick: `mapParams` / `mapData` fail the run (`finished.fail`),
-`mapError` falls back to the raw error, `fallback` demotes to the plain failure,
-`validate` produces a `ValidationError`. A throwing lane `key` falls back to the
-single lane, and throwing `connectQuery` / `invalidate` predicates count as `false`.
+::: tip Exceptions in callbacks
+If `mapParams` or `mapData` throws, the run fails with a [`MappingError`](/recipes/error-handling#mapping-errors).
+A throwing `mapError` or `fallback` preserves the original failure. A throwing `validate`
+produces a `ValidationError`. A throwing lane `key` selects the single lane.
+The `connectQuery` and `invalidate` predicates treat exceptions as `false`.
 :::
 
 ## The whole state as one object: `$state`

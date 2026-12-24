@@ -255,8 +255,9 @@ const addPost = createMutation({ effect: createPostFx });
 See [`examples/http-clients.ts`](./examples/http-clients.ts) for a full query +
 mutation + invalidate + optimistic flow.
 
-Narrow errors with the guards `isRequestError` / `isHttpError(e, status?)` / `isTimeoutError`
-(and `isValidationError`) instead of `instanceof` + status casts:
+Use `isMappingError(error)` to identify a failed `mapParams` or `mapData` by its `stage`.
+The original thrown value is available locally as `cause`. Use `isValidationError` for
+contract failures and `isRequestError`, `isHttpError` or `isTimeoutError` for transport failures.
 
 ```ts
 import { isHttpError, isTimeoutError } from 'effector-refetch';

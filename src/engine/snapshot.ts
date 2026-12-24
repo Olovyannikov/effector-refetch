@@ -1,5 +1,6 @@
 import { combine, createStore, setStoreName, type Event } from 'effector';
 import { RequestError, requestReason } from '../request';
+import { MappingError } from '../mapping-error';
 import { ValidationError } from '../validation';
 import type { Json, ParamsSerialize, QueryStatus } from '../types';
 
@@ -34,6 +35,7 @@ export function paramsStore<P>(options: Options, codec?: ParamsSerialize<P>) {
 function writeError(error: unknown): Json {
   if (error == null) return null;
   if (typeof error === 'string' || typeof error === 'boolean' || typeof error === 'number') return error;
+  if (error instanceof MappingError) return { name: error.name, message: error.message, stage: error.stage };
   const { name, message, status, reason, code } = error as Record<string, unknown>;
   // Only transfer classification markers. A handler can also throw a literal
   // string like "timeout", which must not turn into a timeout on hydration.
@@ -48,13 +50,16 @@ function writeError(error: unknown): Json {
 
 function readError(raw: Json) {
   if (!raw || typeof raw !== 'object') return raw;
-  const { name, message, status, reason, code } = raw as {
+  const { name, message, status, reason, code, stage } = raw as {
+    stage?: string;
     name: string;
     message: string;
     status?: number;
     reason?: string;
     code?: string | number;
   };
+  if (name === 'MappingError' && (stage === 'mapData' || stage === 'mapParams'))
+    return new MappingError(stage, undefined, message);
   if (name === 'RequestError') return new RequestError(message, { status, reason });
   if (name === 'ValidationError') return new ValidationError([message], undefined);
   return Object.assign(new Error(message), { name, status, code });
