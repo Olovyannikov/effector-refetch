@@ -1,8 +1,8 @@
 import type { RetryPolicy } from './retry';
-import type { EffectParams, EffectResult, Store } from 'effector';
+import type { EffectError, EffectParams, EffectResult, Store } from 'effector';
 import type { createEntryStore } from './cache';
 import type { Barrier } from '../barrier';
-import type { CacheAdapter, ConcurrencyStrategy, ErrorOf, Mutation, ParamsOf, Query } from '../types';
+import type { CacheAdapter, ConcurrencyStrategy, Mutation, ParamsOf, Query } from '../types';
 
 // Operators configure each operation once at setup. All forks share these
 // constants. Reactive and scope-specific values must come from sourced stores.
@@ -43,7 +43,7 @@ type Operation = Query<any, any, any, any> | Mutation<any, any, any, any>;
 type ConfigOf<Q extends Operation> = EngineConfig<
   ParamsOf<Q>,
   EffectResult<Q['effect']>,
-  ErrorOf<Q>,
+  EffectError<Q['effect']>,
   EffectParams<Q['effect']>
 >;
 

@@ -5,7 +5,7 @@ import type { Query } from './types';
  * app; in scoped code read `scope.getState(query.$data)` instead).
  */
 export function getQueryData<Params, Result, Error, Mapped, Data = Mapped | null>(
-  query: Query<Params, Result, Error, Mapped, Data, any>,
+  query: Query<Params, Result, Error, Mapped, Data, any, any>,
 ): Data {
   return query.$data.getState();
 }
@@ -22,7 +22,7 @@ export function getQueryData<Params, Result, Error, Mapped, Data = Mapped | null
  *   await allSettled(todosQuery.updateData, { scope, params: updater });
  */
 export function setQueryData<Params, Result, Error, Mapped, Data extends Mapped | null = Mapped | null>(
-  query: Query<Params, Result, Error, Mapped, Data, any>,
+  query: Query<Params, Result, Error, Mapped, Data, any, any>,
   updater: NoInfer<Data> | ((prev: Data) => NoInfer<Data>),
 ): void {
   if (typeof updater === 'function') {

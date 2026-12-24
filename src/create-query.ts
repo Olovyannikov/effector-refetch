@@ -12,15 +12,15 @@ import type {
   CreateQueryHandlerConfigWithInitial,
   CreateQueryHandlerConfigWithInitialMapped,
   CreateQueryMappedConfig,
-  Query,
+  QueryOutput,
   QuerySource,
   SourcedConfig,
 } from './types';
 
-type QueryDefinition<P, R, E, M> =
-  | CreateQueryConfig<P, R, E, M>
-  | CreateQueryHandlerConfig<P, R, E, M>
-  | CreateQueryMappedConfig<P, unknown, QuerySource | undefined, R, E, M>;
+type QueryDefinition<P, R, E, M, MappedError> =
+  | CreateQueryConfig<P, R, E, M, R, MappedError>
+  | CreateQueryHandlerConfig<P, R, E, M, R, MappedError>
+  | CreateQueryMappedConfig<P, unknown, QuerySource | undefined, R, E, M, R, MappedError>;
 
 interface MappedWithInitialAndMapData<
   P,
@@ -29,47 +29,50 @@ interface MappedWithInitialAndMapData<
   R,
   E,
   M,
-> extends CreateQueryMappedConfig<P, EP, S, R, E, M> {
+  MappedError,
+> extends CreateQueryMappedConfig<P, EP, S, R, E, M, R, MappedError> {
   initialData: M;
   mapData: (ctx: { result: R; params: P }) => M;
 }
 
-interface MappedWithInitial<P, EP, S extends QuerySource | undefined, R, E> extends CreateQueryMappedConfig<
+interface MappedWithInitial<
   P,
   EP,
-  S,
+  S extends QuerySource | undefined,
   R,
   E,
-  R
-> {
+  MappedError,
+> extends CreateQueryMappedConfig<P, EP, S, R, E, R, R, MappedError> {
   initialData: R;
   mapData?: undefined;
 }
 
-type ParsedQuery<P, R, E, T, M> = (
-  | CreateQueryConfig<P, R, E, M, T>
-  | CreateQueryHandlerConfig<P, R, E, M, T>
+type ParsedQuery<P, R, E, T, M, MappedError> = (
+  | CreateQueryConfig<P, R, E, M, T, MappedError>
+  | CreateQueryHandlerConfig<P, R, E, M, T, MappedError>
 ) & { contract: ParserContract<T> };
-interface ParsedMapped<P, EP, S extends QuerySource | undefined, R, E, T, M> extends CreateQueryMappedConfig<
+interface ParsedMapped<
   P,
   EP,
-  S,
-  R,
-  E,
-  M,
-  T
-> {
-  contract: ParserContract<T>;
-}
-interface ParsedMappedInitial<P, EP, S extends QuerySource | undefined, R, E, T, M> extends ParsedMapped<
-  P,
-  EP,
-  S,
+  S extends QuerySource | undefined,
   R,
   E,
   T,
-  M
-> {
+  M,
+  MappedError,
+> extends CreateQueryMappedConfig<P, EP, S, R, E, M, T, MappedError> {
+  contract: ParserContract<T>;
+}
+interface ParsedMappedInitial<
+  P,
+  EP,
+  S extends QuerySource | undefined,
+  R,
+  E,
+  T,
+  M,
+  MappedError,
+> extends ParsedMapped<P, EP, S, R, E, T, M, MappedError> {
   initialData: M;
   mapData: (ctx: { result: T; params: P }) => M;
 }
@@ -91,24 +94,54 @@ interface ParsedMappedInitial<P, EP, S extends QuerySource | undefined, R, E, T,
 // context-sensitive `mapData` inference intact, and the mapData/no-mapData split
 // gives `Mapped` the right inference candidates: a bare `initialData: null` types
 // against `Result` instead of collapsing the store type to `null`.
-export function createQuery<P, EP, R, T, E = unknown, M = T, S extends QuerySource | undefined = undefined>(
-  config: ParsedMappedInitial<P, EP, S, R, E, T, M>,
-): Query<P, R, E, M, M, EP>;
-export function createQuery<P, EP, R, T, E = unknown, M = T, S extends QuerySource | undefined = undefined>(
-  config: ParsedMapped<P, EP, S, R, E, T, M> & { initialData: NoInfer<M> },
-): Query<P, R, E, M, M, EP>;
-export function createQuery<P, EP, R, T, E = unknown, M = T, S extends QuerySource | undefined = undefined>(
-  config: ParsedMapped<P, EP, S, R, E, T, M>,
-): Query<P, R, E, M, M | null, EP>;
-export function createQuery<P, R, T, E = unknown, M = T>(
-  config: ParsedQuery<P, R, E, T, M> & { initialData: M; mapData: (ctx: { result: T; params: P }) => M },
-): Query<P, R, E, M, M>;
-export function createQuery<P, R, T, E = unknown, M = T>(
-  config: ParsedQuery<P, R, E, T, M> & { initialData: NoInfer<M> },
-): Query<P, R, E, M, M>;
-export function createQuery<P, R, T, E = unknown, M = T>(
-  config: ParsedQuery<P, R, E, T, M>,
-): Query<P, R, E, M>;
+export function createQuery<
+  P,
+  EP,
+  R,
+  T,
+  E = unknown,
+  M = T,
+  S extends QuerySource | undefined = undefined,
+  MappedError = E,
+>(
+  config: ParsedMappedInitial<P, EP, S, R, E, T, M, MappedError>,
+): QueryOutput<P, R, E, M, MappedError, M, EP>;
+export function createQuery<
+  P,
+  EP,
+  R,
+  T,
+  E = unknown,
+  M = T,
+  S extends QuerySource | undefined = undefined,
+  MappedError = E,
+>(
+  config: ParsedMapped<P, EP, S, R, E, T, M, MappedError> & { initialData: NoInfer<M> },
+): QueryOutput<P, R, E, M, MappedError, M, EP>;
+export function createQuery<
+  P,
+  EP,
+  R,
+  T,
+  E = unknown,
+  M = T,
+  S extends QuerySource | undefined = undefined,
+  MappedError = E,
+>(
+  config: ParsedMapped<P, EP, S, R, E, T, M, MappedError>,
+): QueryOutput<P, R, E, M, MappedError, M | null, EP>;
+export function createQuery<P, R, T, E = unknown, M = T, MappedError = E>(
+  config: ParsedQuery<P, R, E, T, M, MappedError> & {
+    initialData: M;
+    mapData: (ctx: { result: T; params: P }) => M;
+  },
+): QueryOutput<P, R, E, M, MappedError, M>;
+export function createQuery<P, R, T, E = unknown, M = T, MappedError = E>(
+  config: ParsedQuery<P, R, E, T, M, MappedError> & { initialData: NoInfer<M> },
+): QueryOutput<P, R, E, M, MappedError, M>;
+export function createQuery<P, R, T, E = unknown, M = T, MappedError = E>(
+  config: ParsedQuery<P, R, E, T, M, MappedError>,
+): QueryOutput<P, R, E, M, MappedError>;
 export function createQuery<
   Params,
   EffectParams,
@@ -116,18 +149,20 @@ export function createQuery<
   Error = unknown,
   Mapped = Result,
   Src extends QuerySource | undefined = undefined,
+  MappedError = Error,
 >(
-  config: MappedWithInitialAndMapData<Params, EffectParams, Src, Result, Error, Mapped>,
-): Query<Params, Result, Error, Mapped, Mapped, EffectParams>;
+  config: MappedWithInitialAndMapData<Params, EffectParams, Src, Result, Error, Mapped, MappedError>,
+): QueryOutput<Params, Result, Error, Mapped, MappedError, Mapped, EffectParams>;
 export function createQuery<
   Params,
   EffectParams,
   Result,
   Error = unknown,
   Src extends QuerySource | undefined = undefined,
+  MappedError = Error,
 >(
-  config: MappedWithInitial<Params, EffectParams, Src, Result, Error>,
-): Query<Params, Result, Error, Result, Result, EffectParams>;
+  config: MappedWithInitial<Params, EffectParams, Src, Result, Error, MappedError>,
+): QueryOutput<Params, Result, Error, Result, MappedError, Result, EffectParams>;
 export function createQuery<
   Params,
   EffectParams,
@@ -135,38 +170,39 @@ export function createQuery<
   Error = unknown,
   Mapped = Result,
   Src extends QuerySource | undefined = undefined,
+  MappedError = Error,
 >(
-  config: CreateQueryMappedConfig<Params, EffectParams, Src, Result, Error, Mapped>,
-): Query<Params, Result, Error, Mapped, Mapped | null, EffectParams>;
-export function createQuery<Params, Result, Error = unknown, Mapped = Result>(
-  config: CreateQueryConfigWithInitialMapped<Params, Result, Error, Mapped>,
-): Query<Params, Result, Error, Mapped, Mapped>;
-export function createQuery<Params, Result, Error = unknown>(
-  config: CreateQueryConfigWithInitial<Params, Result, Error>,
-): Query<Params, Result, Error, Result, Result>;
-export function createQuery<Params, Result, Error = unknown, Mapped = Result>(
-  config: CreateQueryHandlerConfigWithInitialMapped<Params, Result, Error, Mapped>,
-): Query<Params, Result, Error, Mapped, Mapped>;
-export function createQuery<Params, Result, Error = unknown>(
-  config: CreateQueryHandlerConfigWithInitial<Params, Result, Error>,
-): Query<Params, Result, Error, Result, Result>;
-export function createQuery<Params, Result, Error = unknown, Mapped = Result>(
-  config: CreateQueryConfig<Params, Result, Error, Mapped>,
-): Query<Params, Result, Error, Mapped>;
-export function createQuery<Params, Result, Error = unknown, Mapped = Result>(
-  config: CreateQueryHandlerConfig<Params, Result, Error, Mapped>,
-): Query<Params, Result, Error, Mapped>;
-export function createQuery<Params, Result, Error = unknown, Mapped = Result>(
-  config: QueryDefinition<Params, Result, Error, Mapped>,
-): Query<Params, Result, Error, Mapped> {
+  config: CreateQueryMappedConfig<Params, EffectParams, Src, Result, Error, Mapped, Result, MappedError>,
+): QueryOutput<Params, Result, Error, Mapped, MappedError, Mapped | null, EffectParams>;
+export function createQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
+  config: CreateQueryConfigWithInitialMapped<Params, Result, Error, Mapped, MappedError>,
+): QueryOutput<Params, Result, Error, Mapped, MappedError, Mapped>;
+export function createQuery<Params, Result, Error = unknown, MappedError = Error>(
+  config: CreateQueryConfigWithInitial<Params, Result, Error, MappedError>,
+): QueryOutput<Params, Result, Error, Result, MappedError, Result>;
+export function createQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
+  config: CreateQueryHandlerConfigWithInitialMapped<Params, Result, Error, Mapped, MappedError>,
+): QueryOutput<Params, Result, Error, Mapped, MappedError, Mapped>;
+export function createQuery<Params, Result, Error = unknown, MappedError = Error>(
+  config: CreateQueryHandlerConfigWithInitial<Params, Result, Error, MappedError>,
+): QueryOutput<Params, Result, Error, Result, MappedError, Result>;
+export function createQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
+  config: CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError>,
+): QueryOutput<Params, Result, Error, Mapped, MappedError>;
+export function createQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
+  config: CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError>,
+): QueryOutput<Params, Result, Error, Mapped, MappedError>;
+export function createQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
+  config: QueryDefinition<Params, Result, Error, Mapped, MappedError>,
+): QueryOutput<Params, Result, Error, Mapped, MappedError> {
   return buildQuery(config);
 }
 
 /** @internal Infinite queries transfer their public window, never private page attempts. */
-export function buildQuery<Params, Result, Error, Mapped = Result>(
-  config: QueryDefinition<Params, Result, Error, Mapped>,
+export function buildQuery<Params, Result, Error, Mapped = Result, MappedError = Error>(
+  config: QueryDefinition<Params, Result, Error, Mapped, MappedError>,
   { runtimeOnly = false } = {},
-): Query<Params, Result, Error, Mapped> {
+): QueryOutput<Params, Result, Error, Mapped, MappedError> {
   // concurrency: a strategy (string | Store) or the object form { strategy?, key? }
   const cRaw = config.concurrency;
   const cObj = cRaw != null && typeof cRaw === 'object' && !is.store(cRaw) ? cRaw : null;
@@ -186,8 +222,8 @@ export function buildQuery<Params, Result, Error, Mapped = Result>(
   if (is.store(db)) sourced.debounce = db;
 
   // the mapped-config extras (`source` / `mapParams`) are read loosely by the engine
-  const query = createBaseQuery<Params, Result, Error, Mapped>(
-    config as CreateQueryConfig<Params, Result, Error, Mapped>,
+  const query = createBaseQuery<Params, Result, Error, Mapped, MappedError>(
+    config as CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError>,
     sourced,
     runtimeOnly,
   );

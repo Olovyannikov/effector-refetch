@@ -14,7 +14,7 @@ import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { createLayers } from './engine/layers';
 import { buildQuery } from './create-query';
 import { invalidateTag, matchesTag } from './invalidate';
-import type { ConcurrencyStrategy, ParamsSerialize, QueryStatus, RetryConfig } from './types';
+import type { ConcurrencyStrategy, ExposedError, ParamsSerialize, QueryStatus, RetryConfig } from './types';
 import type { Barrier } from './barrier';
 
 export interface GetNextPageParamCtx<PageParam, Page> {
@@ -31,7 +31,9 @@ export interface GetPreviousPageParamCtx<PageParam, Page> {
   allPageParams: PageParam[];
 }
 
-interface BaseInfiniteConfig<Params, PageParam, Page, Error = unknown> {
+interface BaseInfiniteConfig<Params, PageParam, Page, Error = unknown, MappedError = Error> {
+  /** Map page and reload failures using the public input. */
+  mapError?: (ctx: { error: Error; params: Params }) => MappedError;
   initialPageParam: PageParam;
   /** Return the next page param, or `null` / `undefined` when there are no more pages. */
   getNextPageParam: (ctx: GetNextPageParamCtx<PageParam, Page>) => PageParam | null | undefined;
@@ -78,7 +80,8 @@ export interface CreateInfiniteQueryConfig<
   PageParam,
   Page,
   Error = unknown,
-> extends BaseInfiniteConfig<Params, PageParam, Page, Error> {
+  MappedError = Error,
+> extends BaseInfiniteConfig<Params, PageParam, Page, Error, MappedError> {
   /** Effect fetching a single page. */
   effect: Effect<{ params: Params; pageParam: PageParam }, Page, unknown>;
 }
@@ -87,7 +90,8 @@ export interface CreateInfiniteQueryHandlerConfig<
   PageParam,
   Page,
   Error = unknown,
-> extends BaseInfiniteConfig<Params, PageParam, Page, Error> {
+  MappedError = Error,
+> extends BaseInfiniteConfig<Params, PageParam, Page, Error, MappedError> {
   handler: (ctx: { params: Params; pageParam: PageParam }) => Promise<Page> | Page;
 }
 
@@ -205,12 +209,25 @@ interface InfiniteState<PageParam, Page> {
 /** Fallback sid namespace for infinite queries without a `name`. */
 let infiniteCounter = 0;
 
-export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
+// Infer the raw failure from the page effect when mapping. The legacy
+// overload also accepts an explicit error type on loosely typed effects.
+export function createInfiniteQuery<Params, PageParam, Page, Error, MappedError>(
+  config: BaseInfiniteConfig<Params, PageParam, Page, Error, MappedError> & {
+    effect: Effect<{ params: Params; pageParam: PageParam }, Page, Error>;
+    mapError: (ctx: { error: Error; params: Params }) => MappedError;
+  },
+): InfiniteQuery<Params, PageParam, Page, ExposedError<Error, MappedError>>;
+export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, MappedError = Error>(
   config:
-    | CreateInfiniteQueryConfig<Params, PageParam, Page, Error>
-    | CreateInfiniteQueryHandlerConfig<Params, PageParam, Page, Error>,
-): InfiniteQuery<Params, PageParam, Page, Error> {
-  const { initialPageParam, getNextPageParam, getPreviousPageParam, maxPages } = config;
+    | CreateInfiniteQueryConfig<Params, PageParam, Page, Error, MappedError>
+    | CreateInfiniteQueryHandlerConfig<Params, PageParam, Page, Error, MappedError>,
+): InfiniteQuery<Params, PageParam, Page, ExposedError<Error, MappedError>>;
+export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, MappedError = Error>(
+  config:
+    | CreateInfiniteQueryConfig<Params, PageParam, Page, Error, MappedError>
+    | CreateInfiniteQueryHandlerConfig<Params, PageParam, Page, Error, MappedError>,
+): InfiniteQuery<Params, PageParam, Page, ExposedError<Error, MappedError>> {
+  const { initialPageParam, getNextPageParam, getPreviousPageParam, maxPages, mapError } = config;
 
   // devtools labelling: name the public units when a `name` (or `debug`) is given.
   // The inner page query is prefixed `<name>.page` so its units (start/runFx/$data/…)
@@ -230,9 +247,13 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
     retry: typeof config.retry,
     concurrency: ConcurrencyStrategy = 'TAKE_LATEST',
   ) =>
-    buildQuery<Req, Page, Error>(
+    buildQuery<Req, Page, Error, Page, MappedError>(
       {
         effect: createEffect<Req, Page, Error>({ name: evName(suffix + 'Fx'), handler: call }),
+        mapError:
+          mapError && suffix !== 'warm'
+            ? ({ error, params }) => mapError({ error, params: params.params })
+            : undefined,
         concurrency,
         name: config.name ? `${config.name}.${suffix}` : undefined,
         debug: config.debug,
@@ -389,7 +410,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
 
   // The public state belongs to the selected window only. Keep the existing
   // window visible during reload and keep failed warm-ups entirely silent.
-  const { $status, $error } = lifecycle<Error>(ser, {
+  const { $status, $error } = lifecycle<ExposedError<Error, MappedError>>(ser, {
     start: accepted,
     done: [pageDone, warm.finished.done, reloaded],
     fail: merge([pageFailed, reload.finished.fail]),
@@ -398,7 +419,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
     stop: reset,
   });
   const directionError = (mode: Request['mode'], suffix: string) =>
-    createStore<Error | null>(null, ign(suffix))
+    createStore<ExposedError<Error, MappedError> | null>(null, ign(suffix))
       .on(pageFailed, (prev, { params, error }) => (params.mode === mode ? error : prev))
       .on(accepted, (prev, req) => (req.mode === mode || req.mode === 'reset' ? null : prev))
       .reset([reset, warm.finished.done]);
@@ -487,9 +508,11 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown>(
     pageParam: PageParam;
     direction: InfiniteDirection;
   }>(evName('finished.done'));
-  const finishedFail = createEvent<{ params: Params; error: Error; direction: InfiniteFailDirection }>(
-    evName('finished.fail'),
-  );
+  const finishedFail = createEvent<{
+    params: Params;
+    error: ExposedError<Error, MappedError>;
+    direction: InfiniteFailDirection;
+  }>(evName('finished.fail'));
   sample({
     clock: pageDone,
     fn: ({ params: req, result: page }) => ({

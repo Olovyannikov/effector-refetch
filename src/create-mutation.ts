@@ -1,7 +1,7 @@
 import type { ParserContract } from './validation';
 import { is, type EventCallable } from 'effector';
 import { createQuery } from './create-query';
-import type { CreateMutationConfig, CreateMutationHandlerConfig, Mutation } from './types';
+import type { CreateMutationConfig, CreateMutationHandlerConfig, MutationOutput } from './types';
 
 /**
  * A Mutation is a write-flavored Query: same effect-first engine (status,
@@ -9,22 +9,25 @@ import type { CreateMutationConfig, CreateMutationHandlerConfig, Mutation } from
  * a `mutate` alias. Concurrency defaults to TAKE_EVERY so independent writes
  * don't cancel each other.
  */
-export function createMutation<P, R, T, E = unknown, M = T>(
-  config: (CreateMutationConfig<P, R, E, M, T> | CreateMutationHandlerConfig<P, R, E, M, T>) & {
+export function createMutation<P, R, T, E = unknown, M = T, MappedError = E>(
+  config: (
+    | CreateMutationConfig<P, R, E, M, T, MappedError>
+    | CreateMutationHandlerConfig<P, R, E, M, T, MappedError>
+  ) & {
     contract: ParserContract<T>;
   },
-): Mutation<P, R, E, M>;
-export function createMutation<Params, Result, Error = unknown, Mapped = Result>(
-  config: CreateMutationConfig<Params, Result, Error, Mapped>,
-): Mutation<Params, Result, Error, Mapped>;
-export function createMutation<Params, Result, Error = unknown, Mapped = Result>(
-  config: CreateMutationHandlerConfig<Params, Result, Error, Mapped>,
-): Mutation<Params, Result, Error, Mapped>;
-export function createMutation<Params, Result, Error = unknown, Mapped = Result>(
+): MutationOutput<P, R, E, M, MappedError>;
+export function createMutation<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
+  config: CreateMutationConfig<Params, Result, Error, Mapped, Result, MappedError>,
+): MutationOutput<Params, Result, Error, Mapped, MappedError>;
+export function createMutation<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
+  config: CreateMutationHandlerConfig<Params, Result, Error, Mapped, Result, MappedError>,
+): MutationOutput<Params, Result, Error, Mapped, MappedError>;
+export function createMutation<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
   config:
-    | CreateMutationConfig<Params, Result, Error, Mapped>
-    | CreateMutationHandlerConfig<Params, Result, Error, Mapped>,
-): Mutation<Params, Result, Error, Mapped> {
+    | CreateMutationConfig<Params, Result, Error, Mapped, Result, MappedError>
+    | CreateMutationHandlerConfig<Params, Result, Error, Mapped, Result, MappedError>,
+): MutationOutput<Params, Result, Error, Mapped, MappedError> {
   // A mutation config is structurally a subset of a query config (no cache /
   // contract / stale / etc.), so each branch is assignable to the matching
   // createQuery overload — narrowing on `'effect' in config` keeps full type
@@ -42,8 +45,16 @@ export function createMutation<Params, Result, Error = unknown, Mapped = Result>
   const retry = config.retry ?? 0;
   const query =
     'effect' in config
-      ? createQuery<Params, Result, Error, Mapped>({ ...config, retry, concurrency: concurrencyOpt })
-      : createQuery<Params, Result, Error, Mapped>({ ...config, retry, concurrency: concurrencyOpt });
+      ? createQuery<Params, Result, Error, Mapped, MappedError>({
+          ...config,
+          retry,
+          concurrency: concurrencyOpt,
+        })
+      : createQuery<Params, Result, Error, Mapped, MappedError>({
+          ...config,
+          retry,
+          concurrency: concurrencyOpt,
+        });
 
   const mutate = query.start;
   // eslint-disable-next-line effector/enforce-effect-naming-convention -- public API alias: `mutation.mutateAsync(params)`

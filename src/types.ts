@@ -143,7 +143,14 @@ export interface CacheConfig<Params = unknown> {
   dedupe?: boolean;
 }
 
-export interface CreateQueryConfig<Params, Result, Error, Mapped = Result, Parsed = Result> {
+export interface CreateQueryConfig<
+  Params,
+  Result,
+  Error,
+  Mapped = Result,
+  Parsed = Result,
+  MappedError = Error,
+> {
   /** Primary input: a real effector Effect (plain or abort-aware). */
   effect: QueryEffect<Params, Result, Error>;
   /** Initial $data value before the first success. */
@@ -154,8 +161,8 @@ export interface CreateQueryConfig<Params, Result, Error, Mapped = Result, Parse
   enabled?: Store<boolean>;
   /** Map a successful result before writing it to $data. */
   mapData?: (ctx: { result: Parsed; params: Params }) => Mapped;
-  /** Normalize an error before writing it to $error. */
-  mapError?: (ctx: { error: Error; params: Params }) => Error;
+  /** Map raw failures for state, events and async callers. Retry and fallback receive the original. */
+  mapError?: (ctx: { error: Error; params: Params }) => MappedError;
   /** Validate the response against a schema; failure -> ValidationError. */
   contract?: Contract<Parsed> | ParserContract<Parsed>;
   /** Custom validation: return true/void = ok, false or string[] = invalid. */
@@ -234,34 +241,35 @@ export interface SourcedConfig {
  * the right candidates: without mapData the initial value types against `Result` (a
  * bare `initialData: null` must not collapse the store type to `null`).
  */
-export interface CreateQueryConfigWithInitial<Params, Result, Error> extends CreateQueryConfig<
+export interface CreateQueryConfigWithInitial<
   Params,
   Result,
   Error,
-  Result
-> {
+  MappedError = Error,
+> extends CreateQueryConfig<Params, Result, Error, Result, Result, MappedError> {
   mapData?: undefined;
   initialData: Result;
 }
 
 /** {@link CreateQueryConfig} with both `mapData` and `initialData` — non-null MAPPED `$data`. */
-export interface CreateQueryConfigWithInitialMapped<Params, Result, Error, Mapped> extends CreateQueryConfig<
+export interface CreateQueryConfigWithInitialMapped<
   Params,
   Result,
   Error,
-  Mapped
-> {
+  Mapped,
+  MappedError = Error,
+> extends CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError> {
   mapData: (ctx: { result: Result; params: Params }) => Mapped;
   initialData: Mapped;
 }
 
 /** {@link CreateQueryHandlerConfig} with `initialData` required and no `mapData`. */
-export interface CreateQueryHandlerConfigWithInitial<Params, Result, Error> extends CreateQueryHandlerConfig<
+export interface CreateQueryHandlerConfigWithInitial<
   Params,
   Result,
   Error,
-  Result
-> {
+  MappedError = Error,
+> extends CreateQueryHandlerConfig<Params, Result, Error, Result, Result, MappedError> {
   mapData?: undefined;
   initialData: Result;
 }
@@ -272,7 +280,8 @@ export interface CreateQueryHandlerConfigWithInitialMapped<
   Result,
   Error,
   Mapped,
-> extends CreateQueryHandlerConfig<Params, Result, Error, Mapped> {
+  MappedError = Error,
+> extends CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError> {
   mapData: (ctx: { result: Result; params: Params }) => Mapped;
   initialData: Mapped;
 }
@@ -283,7 +292,8 @@ export interface CreateQueryHandlerConfig<
   Error,
   Mapped = Result,
   Parsed = Result,
-> extends Omit<CreateQueryConfig<Params, Result, Error, Mapped, Parsed>, 'effect'> {
+  MappedError = Error,
+> extends Omit<CreateQueryConfig<Params, Result, Error, Mapped, Parsed, MappedError>, 'effect'> {
   handler: (params: Params) => Promise<Result> | Result;
 }
 
@@ -305,7 +315,8 @@ export interface CreateQueryMappedConfig<
   Error,
   Mapped = Result,
   Parsed = Result,
-> extends Omit<CreateQueryConfig<Params, Result, Error, Mapped, Parsed>, 'effect' | 'cache'> {
+  MappedError = Error,
+> extends Omit<CreateQueryConfig<Params, Result, Error, Mapped, Parsed, MappedError>, 'effect' | 'cache'> {
   effect: QueryEffect<EffectParams, Result, Error>;
   /** Cache key is computed from the *mapped* (effect-level) params. */
   cache?: boolean | CacheConfig<EffectParams>;
@@ -473,6 +484,7 @@ export interface Query<
   Mapped = Result,
   Data = Mapped | null,
   EffectParams = Params,
+  RawError = Error,
 > extends QueryWrites<Data> {
   // triggers
   start: EventCallable<Params>;
@@ -535,7 +547,7 @@ export interface Query<
   $errorParams: Store<Params | null>;
 
   /** Original or handler-backed effect. Calling it directly bypasses operation policies and state. */
-  readonly effect: QueryEffect<EffectParams, Result, Error>;
+  readonly effect: QueryEffect<EffectParams, Result, RawError>;
   /** Execution events with public params and mapped results. */
   readonly inspect: QueryInspect<Params, Mapped, Error>;
 
@@ -558,13 +570,13 @@ export interface Query<
     };
     runs: RunEvents<Params, Mapped, Error>;
     /** @deprecated Use `effect` directly on the operation. */
-    effect: QueryEffect<EffectParams, Result, Error>;
+    effect: QueryEffect<EffectParams, Result, RawError>;
     /** Purge cache entries for this query in the current scope. */
     purgeFx: EventCallable<void>;
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
       any,
-      Error
+      RawError
     >;
     /** @deprecated Use `inspect` directly on the operation. */
     inspect: QueryInspect<Params, Mapped, Error>;
@@ -594,12 +606,19 @@ export interface Query<
 
 // ---- mutations ----
 
-export interface CreateMutationConfig<Params, Result, Error, Mapped = Result, Parsed = Result> {
+export interface CreateMutationConfig<
+  Params,
+  Result,
+  Error,
+  Mapped = Result,
+  Parsed = Result,
+  MappedError = Error,
+> {
   /** Primary input: a real effector Effect (plain or abort-aware). */
   effect: QueryEffect<Params, Result, Error>;
   enabled?: Store<boolean>;
   mapData?: (ctx: { result: Parsed; params: Params }) => Mapped;
-  mapError?: (ctx: { error: Error; params: Params }) => Error;
+  mapError?: (ctx: { error: Error; params: Params }) => MappedError;
   /** Validate the response against a schema; failure -> ValidationError. */
   contract?: Contract<Parsed> | ParserContract<Parsed>;
   /** Custom validation: return true/void = ok, false or string[] = invalid. */
@@ -621,7 +640,8 @@ export interface CreateMutationHandlerConfig<
   Error,
   Mapped = Result,
   Parsed = Result,
-> extends Omit<CreateMutationConfig<Params, Result, Error, Mapped, Parsed>, 'effect'> {
+  MappedError = Error,
+> extends Omit<CreateMutationConfig<Params, Result, Error, Mapped, Parsed, MappedError>, 'effect'> {
   handler: (params: Params) => Promise<Result> | Result;
 }
 
@@ -643,7 +663,7 @@ export type MutationUnitShape<Params, Mapped, Error> = {
   cancel: EventCallable<void>;
 };
 
-export interface Mutation<Params, Result, Error, Mapped = Result> {
+export interface Mutation<Params, Result, Error, Mapped = Result, RawError = Error> {
   start: EventCallable<Params>;
   /** Alias of `start`, reads better for writes: `userMutation.mutate(payload)`. */
   mutate: EventCallable<Params>;
@@ -677,7 +697,7 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
   $errorParams: Store<Params | null>;
 
   /** Original or handler-backed effect. Calling it directly bypasses operation policies and state. */
-  readonly effect: QueryEffect<Params, Result, Error>;
+  readonly effect: QueryEffect<Params, Result, RawError>;
   /** Execution events with public params and mapped results. */
   readonly inspect: QueryInspect<Params, Mapped, Error>;
 
@@ -689,13 +709,13 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
   __: {
     runs: RunEvents<Params, Mapped, Error>;
     /** @deprecated Use `effect` directly on the operation. */
-    effect: QueryEffect<Params, Result, Error>;
+    effect: QueryEffect<Params, Result, RawError>;
     /** @deprecated Use `inspect` directly on the operation. */
     inspect: QueryInspect<Params, Mapped, Error>;
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
       any,
-      Error
+      RawError
     >;
   };
 
@@ -712,6 +732,25 @@ export interface Mutation<Params, Result, Error, Mapped = Result> {
   };
 }
 
+// A mapper that only throws (never) or returns nothing cannot replace the failure.
+export type ExposedError<Raw, Mapped> = [Mapped] extends [void]
+  ? Raw
+  : undefined extends Mapped
+    ? Exclude<Mapped, undefined> | Raw
+    : Mapped;
+
+// Keep raw transport and public failure types separate at the factory boundary.
+export type QueryOutput<P, R, E, M, ME, Data = M | null, EP = P> = Query<
+  P,
+  R,
+  ExposedError<E, ME>,
+  M,
+  Data,
+  EP,
+  E
+>;
+export type MutationOutput<P, R, E, M, ME> = Mutation<P, R, ExposedError<E, ME>, M, E>;
+
 // ---- type-level helpers ----
 
 export type ParamsOf<Q> =
@@ -726,8 +765,11 @@ export type ResultOf<Q> =
     : Q extends Mutation<any, any, any, infer M>
       ? M
       : never;
-export type ErrorOf<Q> =
-  Q extends Query<any, any, infer E, any> ? E : Q extends Mutation<any, any, infer E, any> ? E : never;
+export type ErrorOf<Q> = Q extends { finished: { fail: Event<infer Failure> } }
+  ? Failure extends { error: infer E }
+    ? E
+    : never
+  : never;
 
 /** Options for the `useQuery` binding helpers (React / Vue / Solid). */
 export interface UseQueryOptions {
