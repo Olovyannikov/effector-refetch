@@ -164,6 +164,49 @@ const userNameQuery = createJsonQuery<{ id: number }, { user: User }, string>({
 });
 ```
 
+### Форматы ответа
+
+Для запроса или мутации задайте `response.format`. Для отдельного эффекта передайте
+`format` во втором аргументе. Библиотека читает успешный ответ в выбранном формате
+до проверки контракта, `validate` и `mapData`. Заголовок `Content-Type` на выбор
+формата не влияет.
+
+| `ResponseFormat`      | Результат чтения | Пустое тело при HTTP 200 |
+| --------------------- | ---------------- | ------------------------ |
+| `json` (по умолчанию) | Тип JSON-ответа  | Ошибка разбора           |
+| `text`                | `string`         | `''`                     |
+| `blob`                | `Blob`           | Файл размером 0 байт     |
+| `arrayBuffer`         | `ArrayBuffer`    | Буфер нулевой длины      |
+
+При HTTP 204 и 205 любой формат возвращает `null`. Для текста и бинарных данных
+TypeScript автоматически добавляет `null` в тип результата. При явном указании типа
+для этих форматов включите в него `null`, например `createJsonQuery<number, string | null>`.
+
+```ts
+import { createJsonQuery, createJsonMutation, createJsonRequestFx } from 'effector-refetch';
+
+const notes = createJsonQuery({
+  request: { url: '/release-notes' },
+  response: { format: 'text' },
+  mapData: ({ result }) => result?.trim() ?? '',
+});
+
+const invoice = createJsonMutation({
+  request: { url: '/invoices', body: (orderId: number) => ({ orderId }) },
+  response: { format: 'blob' },
+});
+
+const downloadFx = createJsonRequestFx({ url: '/export' }, { format: 'arrayBuffer' });
+```
+
+Мутация `invoice` по-прежнему отправляет JSON. При HTTP-ошибке библиотека для всех
+форматов пытается прочитать JSON в `RequestError.data`. Статус сохраняется, даже
+если разбор тела завершился ошибкой.
+
+Храните бинарные данные в памяти. Если нужно передать их через SSR или записать
+в JSON-хранилище, предварительно преобразуйте их в совместимый с JSON вид.
+При прямой сериализации `Blob` и `ArrayBuffer` в JSON байты теряются.
+
 ### Sourced-поля (реактивные, fork-корректные)
 
 Любое поле запроса можно читать из `Store` — удобно для токена авторизации или base URL, которые

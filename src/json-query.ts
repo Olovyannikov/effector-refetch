@@ -2,7 +2,7 @@ import { attach, is, type Store } from 'effector';
 import {
   confirmedWrites,
   createRequestFx,
-  JsonResponseError,
+  ResponseBodyError,
   normalizeFailure,
   readRetryAfter,
   RequestError,
@@ -28,6 +28,38 @@ export const HTTP_METHODS = {
 } as const;
 export type HttpMethod = (typeof HTTP_METHODS)[keyof typeof HTTP_METHODS];
 
+const responseFormats = ['json', 'text', 'blob', 'arrayBuffer'] as const;
+/** Selects the successful response body reader. Defaults to JSON. */
+export type ResponseFormat = (typeof responseFormats)[number];
+type BodyFormat = Exclude<ResponseFormat, 'json'>;
+// A bodyless 204/205 is null regardless of the selected reader.
+type ResponseBodies = { [F in BodyFormat]: Awaited<ReturnType<Response[F]>> | null };
+
+// Explicit result types must admit every value the selected reader can return.
+type FormatFor<R> =
+  | 'json'
+  | (unknown extends R
+      ? never
+      : {
+          [F in BodyFormat]: ResponseBodies[F] extends R ? F : never;
+        }[BodyFormat]);
+
+type WithResponse<Config, R> = Omit<Config, 'response'> & {
+  response?: { format?: ResponseFormat; contract?: Contract<R> };
+};
+
+type Formatted<Config, F extends BodyFormat> = Omit<Config, 'response'> & {
+  response: { format: F; contract?: Contract<ResponseBodies[F]> };
+};
+
+type FormattedQuery<P, F extends BodyFormat> = Formatted<CreateJsonQueryConfig<P, ResponseBodies[F]>, F> & {
+  mapData?: undefined;
+};
+type FormattedMutation<P, F extends BodyFormat> = Formatted<
+  CreateJsonMutationConfig<P, ResponseBodies[F]>,
+  F
+> & { mapData?: undefined };
+
 type QueryValue = string | number | boolean | null | undefined;
 
 /**
@@ -51,7 +83,8 @@ export interface JsonRequest<Params> {
 
 export interface CreateJsonQueryConfig<Params, Response, Mapped = Response> {
   request: JsonRequest<Params>;
-  response?: { contract?: Contract<Response> };
+  /** Use `format` to select the success reader before contract checks. Default: json. */
+  response?: { format?: FormatFor<Response>; contract?: Contract<Response> };
   /** Reshape the (validated) response before it lands in `$data` — same as `createQuery`'s. */
   mapData?: (ctx: { result: Response; params: Params }) => Mapped;
   /** Custom validation: return true/void = ok, false or string[] = invalid — same as `createQuery`'s. */
@@ -100,8 +133,10 @@ const FIELDS = ['url', 'query', 'body', 'headers'] as const;
 function buildRequestEffect<Params, Response>(
   request: JsonRequest<Params>,
   method: HttpMethod,
+  format: ResponseFormat = 'json',
   name?: string,
 ): AbortableEffect<Params, Response, RequestError> {
+  if (!responseFormats.includes(format)) throw new TypeError('Unsupported response format');
   // collect the Store dependencies referenced by the request fields
   const sources: Record<string, Store<unknown>> = {};
   for (const fieldName of FIELDS) {
@@ -159,10 +194,10 @@ function buildRequestEffect<Params, Response>(
     // replace previous data, so model it like a literal JSON null.
     if (res.status === 204 || res.status === 205) return null as Response;
     try {
-      return (await res.json()) as Response;
+      return (await res[format]()) as Response;
     } catch (cause) {
       if (signal.aborted) throw cause;
-      throw new JsonResponseError(cause);
+      throw new ResponseBodyError(cause, format === 'json');
     }
   };
 
@@ -194,17 +229,38 @@ function buildRequestEffect<Params, Response>(
  * (sourced fields included), abort-aware, normalized `RequestError`; returns an
  * effect you can pass anywhere (`createQuery` / `createMutation` /
  * `createInfiniteQuery` / `connectQuery`) instead of hand-writing `createRequestFx`.
- * Include `null` in Response for endpoints that can return 204 or 205.
+ * Use the second argument's `format` to read text, Blob or ArrayBuffer instead of JSON.
+ * Include `null` in a JSON Response type for endpoints that can return 204 or 205.
  *
  *   const getUserFx = createJsonRequestFx<{ id: number }, User>({
  *     url: ({ id }) => `/api/users/${id}`,
  *   });
  */
+export function createJsonRequestFx<Params = void>(
+  request: JsonRequest<Params>,
+  options: { name?: string; format: 'text' },
+): AbortableEffect<Params, string | null, RequestError>;
+export function createJsonRequestFx<Params = void>(
+  request: JsonRequest<Params>,
+  options: { name?: string; format: 'blob' },
+): AbortableEffect<Params, Blob | null, RequestError>;
+export function createJsonRequestFx<Params = void>(
+  request: JsonRequest<Params>,
+  options: { name?: string; format: 'arrayBuffer' },
+): AbortableEffect<Params, ArrayBuffer | null, RequestError>;
+export function createJsonRequestFx<Params = void, F extends BodyFormat = BodyFormat>(
+  request: JsonRequest<Params>,
+  options: { name?: string; format: F },
+): AbortableEffect<Params, ResponseBodies[F], RequestError>;
 export function createJsonRequestFx<Params = void, Response = unknown>(
   request: JsonRequest<Params>,
-  options: { name?: string } = {},
+  options?: { name?: string; format?: FormatFor<Response> },
+): AbortableEffect<Params, Response, RequestError>;
+export function createJsonRequestFx<Params, Response>(
+  request: JsonRequest<Params>,
+  options: { name?: string; format?: ResponseFormat } = {},
 ): AbortableEffect<Params, Response, RequestError> {
-  return buildRequestEffect<Params, Response>(request, request.method ?? 'GET', options.name);
+  return buildRequestEffect<Params, Response>(request, request.method ?? 'GET', options.format, options.name);
 }
 
 /**
@@ -240,6 +296,24 @@ export interface CreateJsonQueryConfigWithInitialMapped<
   initialData: Mapped;
 }
 
+// Literal overloads preserve the exact reader when callers specify only Params.
+// TypeScript would otherwise default F to the union instead of inferring it.
+export function createJsonQuery<Params = void>(
+  config: FormattedQuery<Params, 'text'>,
+): Query<Params, string | null, RequestError>;
+export function createJsonQuery<Params = void>(
+  config: FormattedQuery<Params, 'blob'>,
+): Query<Params, Blob | null, RequestError>;
+export function createJsonQuery<Params = void>(
+  config: FormattedQuery<Params, 'arrayBuffer'>,
+): Query<Params, ArrayBuffer | null, RequestError>;
+export function createJsonQuery<Params = void, F extends BodyFormat = BodyFormat, Mapped = ResponseBodies[F]>(
+  config: Formatted<CreateJsonQueryConfigWithInitialMapped<Params, ResponseBodies[F], Mapped>, F>,
+): Query<Params, ResponseBodies[F], RequestError, Mapped, Mapped>;
+export function createJsonQuery<Params = void, F extends BodyFormat = BodyFormat, Mapped = ResponseBodies[F]>(
+  config: Formatted<CreateJsonQueryConfig<Params, ResponseBodies[F], Mapped>, F>,
+): Query<Params, ResponseBodies[F], RequestError, Mapped>;
+
 // with `initialData` the `$data` store can never be null (farfetched-compatible typing)
 export function createJsonQuery<Params = void, Response = unknown, Mapped = Response>(
   config: CreateJsonQueryConfigWithInitialMapped<Params, Response, Mapped>,
@@ -251,10 +325,15 @@ export function createJsonQuery<Params = void, Response = unknown, Mapped = Resp
   config: CreateJsonQueryConfig<Params, Response, Mapped>,
 ): Query<Params, Response, RequestError, Mapped>;
 export function createJsonQuery<Params = void, Response = unknown, Mapped = Response>(
-  config: CreateJsonQueryConfig<Params, Response, Mapped>,
+  config: WithResponse<CreateJsonQueryConfig<Params, Response, Mapped>, Response>,
 ): Query<Params, Response, RequestError, Mapped> {
   const method = config.request.method ?? 'GET';
-  const effectFx = buildRequestEffect<Params, Response>(config.request, method, config.name);
+  const effectFx = buildRequestEffect<Params, Response>(
+    config.request,
+    method,
+    config.response?.format,
+    config.name,
+  );
 
   return createQuery<Params, Response, RequestError, Mapped>({
     effect: effectFx,
@@ -272,7 +351,8 @@ export function createJsonQuery<Params = void, Response = unknown, Mapped = Resp
 
 export interface CreateJsonMutationConfig<Params, Response, Mapped = Response> {
   request: JsonRequest<Params>;
-  response?: { contract?: Contract<Response> };
+  /** Use `format` to select the success reader before contract checks. Default: json. */
+  response?: { format?: FormatFor<Response>; contract?: Contract<Response> };
   /** Reshape the (validated) response before it lands in `$data` — same as `createMutation`'s. */
   mapData?: (ctx: { result: Response; params: Params }) => Mapped;
   /** Custom validation: return true/void = ok, false or string[] = invalid — same as `createMutation`'s. */
@@ -292,11 +372,35 @@ export interface CreateJsonMutationConfig<Params, Response, Mapped = Response> {
  *   });
  *   invalidate({ on: createUser, refetch: usersQuery });
  */
+export function createJsonMutation<Params = void>(
+  config: FormattedMutation<Params, 'text'>,
+): Mutation<Params, string | null, RequestError>;
+export function createJsonMutation<Params = void>(
+  config: FormattedMutation<Params, 'blob'>,
+): Mutation<Params, Blob | null, RequestError>;
+export function createJsonMutation<Params = void>(
+  config: FormattedMutation<Params, 'arrayBuffer'>,
+): Mutation<Params, ArrayBuffer | null, RequestError>;
+export function createJsonMutation<
+  Params = void,
+  F extends BodyFormat = BodyFormat,
+  Mapped = ResponseBodies[F],
+>(
+  config: Formatted<CreateJsonMutationConfig<Params, ResponseBodies[F], Mapped>, F>,
+): Mutation<Params, ResponseBodies[F], RequestError, Mapped>;
 export function createJsonMutation<Params = void, Response = unknown, Mapped = Response>(
   config: CreateJsonMutationConfig<Params, Response, Mapped>,
+): Mutation<Params, Response, RequestError, Mapped>;
+export function createJsonMutation<Params = void, Response = unknown, Mapped = Response>(
+  config: WithResponse<CreateJsonMutationConfig<Params, Response, Mapped>, Response>,
 ): Mutation<Params, Response, RequestError, Mapped> {
   const method = config.request.method ?? 'POST';
-  const effectFx = buildRequestEffect<Params, Response>(config.request, method, config.name);
+  const effectFx = buildRequestEffect<Params, Response>(
+    config.request,
+    method,
+    config.response?.format,
+    config.name,
+  );
 
   return createMutation<Params, Response, RequestError, Mapped>({
     effect: effectFx,
