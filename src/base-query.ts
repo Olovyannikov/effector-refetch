@@ -174,9 +174,16 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   };
   const currentCache = (request: { cacheVersion?: CacheVersion }) =>
     !!options.cache && sameVersion(request.cacheVersion, cacheVersion());
-  const dedupeKey = (mapped: unknown): string | null => {
+  // An omitted option shares ordinary reads only. A forced refetch after a
+  // write must be able to replace a transport started before that write.
+  const sharedCache = (forced: boolean) => {
+    const cfg = options.cache;
+    return cfg && (cfg.dedupe ?? !forced) ? cfg : null;
+  };
+  const dedupeKey = (mapped: unknown, forced: boolean): string | null => {
+    const cfg = sharedCache(forced);
     try {
-      return options.cache?.dedupe ? cacheKeyOf(options.cache, mapped) : null;
+      return cfg ? cacheKeyOf(cfg, mapped) : null;
     } catch {
       return null; // Match lookup failure semantics: execute without sharing.
     }
@@ -485,8 +492,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       // A mapped dedupe key cannot be compared until login. Reserve all
       // candidates in start order and resolve their lane policy on wake.
       const deferred =
-        r.mapped === unmapped && options.cache?.dedupe && strategy !== 'QUEUE' ? strategy : undefined;
-      const key = r.mapped === unmapped ? null : dedupeKey(r.mapped);
+        r.mapped === unmapped && sharedCache(r.fresh) && strategy !== 'QUEUE' ? strategy : undefined;
+      const key = r.mapped === unmapped ? null : dedupeKey(r.mapped, r.fresh);
       return admit<Scheduled>(
         active,
         {
@@ -529,7 +536,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         };
       // More callers may have joined during an interrupted cache read.
       const current = active.find((item) => item.runId === run.runId)!;
-      const mapped = { ...current, ...mapping, key: dedupeKey(mapping.mapped), deferred: undefined };
+      const mapped = {
+        ...current,
+        ...mapping,
+        key: dedupeKey(mapping.mapped, current.skipLookup),
+        deferred: undefined,
+      };
       return resume(active, mapped, run.deferred);
     },
   });

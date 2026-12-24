@@ -130,6 +130,9 @@ retry(userQuery, { times: 3, delay: exponentialDelay(200) });
 `cache(query)` (in-memory) или конфиг (`adapter` / `namespace` / `staleAfter` / `key` / `swr` / `dedupe` /
 `purge` / `fillOnAbort`).
 
+По умолчанию `cache(query)` также [объединяет одновременные чтения](/ru/api/queries#sharing-reads).
+Для независимых запусков используйте `cache(query, { dedupe: false })`.
+
 ```ts
 cache(productsQuery, { staleAfter: 30_000, swr: true, purge: loggedOut });
 cache(feedQuery, { swr: { silent: true }, fillOnAbort: true });
