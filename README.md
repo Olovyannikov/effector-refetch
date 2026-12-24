@@ -53,36 +53,37 @@ characterQuery.start(1); // origin loads automatically when the character resolv
 
 `createQuery(config)` returns a `Query` object:
 
-| member                         | type                                          | meaning                                                                    |
-| ------------------------------ | --------------------------------------------- | -------------------------------------------------------------------------- |
-| `start`                        | `EventCallable<Params>`                       | run (honoring cache / concurrency / enabled)                               |
-| `refresh` / `refetch`          | `EventCallable<Params>`                       | run, bypassing cache freshness (`refetch` alias)                           |
-| `prefetch`                     | `EventCallable<Params>`                       | warm the cache without touching `$data`/`$status`                          |
-| `setData`                      | `EventCallable<Data>`                         | replace confirmed data in the current scope                                |
-| `updateData`                   | `EventCallable<(prev: Data) => Data>`         | transform confirmed data before optimistic edits                           |
-| `reset`                        | `EventCallable<void>`                         | reset to initial + invalidate in-flight                                    |
-| `cancel`                       | `EventCallable<void>`                         | drop in-flight result, keep data                                           |
-| `$data`                        | `Store<Mapped \| null>`                       | latest result                                                              |
-| `$error`                       | `Store<Error \| null>`                        | latest error                                                               |
-| `$status`                      | `Store<'initial'\|'pending'\|'done'\|'fail'>` |                                                                            |
-| `$inFlight`                    | `Store<number>`                               | outstanding calls including queued and deduplicated calls                  |
-| `$pending`                     | `Store<boolean>`                              | `$inFlight > 0`, including waits and retry delays                          |
-| `$fetching`                    | `Store<boolean>`                              | at least one active run is executing its effect                            |
-| `$isInitialLoading`            | `Store<boolean>`                              | in flight with no real data yet — show a skeleton                          |
-| `$isRefetching`                | `Store<boolean>`                              | in flight over existing data (refetch / polling) — show a corner spinner   |
-| `$stale`                       | `Store<boolean>`                              | current data is past `staleAfter`                                          |
-| `$enabled`                     | `Store<boolean>`                              | gate                                                                       |
-| `$params`                      | `Store<Params \| null>`                       | latest requested public input for replay                                   |
-| `$dataParams`                  | `Store<Params \| null>`                       | public input for the result in `$data`                                     |
-| `$errorParams`                 | `Store<Params \| null>`                       | public input for the error in `$error`                                     |
-| `$isPlaceholderData`           | `Store<boolean>`                              | `$data` is the placeholder, not a real result                              |
-| `started`                      | `Event<RunStarted<Params>>`                   | public params and a numeric ID per call in this scope                      |
-| `settled`                      | `Event<RunSettled<Params, Mapped, Error>>`    | one outcome per call, including skips, aborts and fallback recovery        |
-| `finished.{done,fail,finally}` | `Event<…>`                                    | lifecycle (+ farfetched-compatible `success` / `failure` / `skip` aliases) |
-| `aborted`                      | `Event<{ params, reason }>`                   | result discarded (concurrency / cancel / skip)                             |
-| `@@trigger`                    | protocol                                      | usable as a `@@trigger` (e.g. farfetched `keepFresh`)                      |
-| `effect`                       | `Effect<EffectParams, Result, Error>`         | original effect, with its raw input and output types                       |
-| `inspect`                      | `QueryInspect<Params, Mapped, Error>`         | execution events for logging and DevTools                                  |
+| member                                   | type                                                 | meaning                                                                    |
+| ---------------------------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------- |
+| `start`                                  | `EventCallable<Params>`                              | run (honoring cache / concurrency / enabled)                               |
+| `refresh` / `refetch`                    | `EventCallable<Params>`                              | run, bypassing cache freshness (`refetch` alias)                           |
+| `prefetch`                               | `EventCallable<Params>`                              | warm the cache without touching `$data`/`$status`                          |
+| `setData`                                | `EventCallable<Data>`                                | replace confirmed data in the current scope                                |
+| `updateData`                             | `EventCallable<(prev: Data) => Data>`                | transform confirmed data before optimistic edits                           |
+| `reset`                                  | `EventCallable<void>`                                | reset to initial + invalidate in-flight                                    |
+| `cancel`                                 | `EventCallable<void>`                                | drop in-flight result, keep data                                           |
+| `$data`                                  | `Store<Mapped \| null>`                              | latest result                                                              |
+| `$error`                                 | `Store<Error \| null>`                               | latest error                                                               |
+| `$status`                                | `Store<'initial'\|'pending'\|'done'\|'fail'>`        |                                                                            |
+| `$inFlight`                              | `Store<number>`                                      | outstanding calls including queued and deduplicated calls                  |
+| `$pending`                               | `Store<boolean>`                                     | `$inFlight > 0`, including waits and retry delays                          |
+| `$fetching`                              | `Store<boolean>`                                     | at least one active run is executing its effect                            |
+| `$isInitialLoading`                      | `Store<boolean>`                                     | in flight with no real data yet — show a skeleton                          |
+| `$isRefetching`                          | `Store<boolean>`                                     | in flight over existing data (refetch / polling) — show a corner spinner   |
+| `$stale`                                 | `Store<boolean>`                                     | current data is past `staleAfter`                                          |
+| `$enabled`                               | `Store<boolean>`                                     | gate                                                                       |
+| `$params`                                | `Store<Params \| null>`                              | latest requested public input for replay                                   |
+| `$dataParams`                            | `Store<Params \| null>`                              | public input for the result in `$data`                                     |
+| `$errorParams`                           | `Store<Params \| null>`                              | public input for the error in `$error`                                     |
+| `$isPlaceholderData`                     | `Store<boolean>`                                     | `$data` is the placeholder, not a real result                              |
+| `$recovered`                             | `Store<boolean>`                                     | the last data snapshot came from fallback                                  |
+| `started`                                | `Event<RunStarted<Params>>`                          | public params and a numeric ID per call in this scope                      |
+| `settled`                                | `Event<RunSettled<Params, Mapped, Error, RawError>>` | one outcome per call, including skips, aborts and fallback recovery        |
+| `finished.{done,recovered,fail,finally}` | `Event<…>`                                           | lifecycle (+ farfetched-compatible `success` / `failure` / `skip` aliases) |
+| `aborted`                                | `Event<{ params, reason }>`                          | result discarded (concurrency / cancel / skip)                             |
+| `@@trigger`                              | protocol                                             | usable as a `@@trigger` (e.g. farfetched `keepFresh`)                      |
+| `effect`                                 | `Effect<EffectParams, Result, Error>`                | original effect, with its raw input and output types                       |
+| `inspect`                                | `QueryInspect<Params, Mapped, Error, RawError>`      | execution events for logging and DevTools                                  |
 
 ### Options
 

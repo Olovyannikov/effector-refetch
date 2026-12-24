@@ -22,8 +22,9 @@ const { data, pending, refetch } = useUnit(userQuery);
 ```
 
 `useUnit(query)` отдаёт `{ data, error, status, pending, inFlight, fetching, isInitialLoading, isRefetching,
-stale, enabled, params, dataParams, errorParams, start, refetch, refresh, setData, updateData, reset, cancel }`. `isInitialLoading` — прогон
+stale, recovered, enabled, params, dataParams, errorParams, start, refetch, refresh, setData, updateData, reset, cancel }`. `isInitialLoading` — прогон
 без реальных данных (скелетон); `isRefetching` — прогон поверх имеющихся данных (спиннер).
+Поле `recovered` показывает, что данные на экране получены через `fallback`.
 
 В `useUnit(query)` и `useQuery(query)` поле `dataParams` относится к отображаемым данным,
 а `errorParams` — к текущей ошибке. Для повторного запуска используйте `params`.

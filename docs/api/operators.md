@@ -165,9 +165,17 @@ debounce(searchQuery, 300); // or createQuery({ debounce: 300 })
 
 ## `fallback`
 
-Recover a **final** failure (after retries) into data: `$data` gets the value, `$status`
-becomes `done`, `finished.done` fires. The value is **not** written to the cache (it isn't
-server truth), and aborts/skips are exempt. Pass `null` to detach.
+When the last attempt fails, `fallback` can supply data. The query stores the
+mapped result in `$data`, clears `$error` and resolves `startAsync`. The status
+is `done` and `$succeeded` is true. Use `$recovered` to identify substitute data.
+A result from the effect or cache clears this flag, as does `reset`.
+
+**Migration.** To handle substitute data, subscribe to `finished.recovered`.
+Its payload includes `params`, `result` and `originalError` before `mapError`.
+Recovery skips `finished.done`, `finished.success` and `finished.fail`.
+It leaves the cache unchanged and does not trigger `connectQuery`, `update` or
+invalidation on success. Aborted and skipped calls bypass `fallback`.
+Pass `null` to detach it.
 
 ```ts
 fallback(productsQuery, []); // empty list instead of an error screen

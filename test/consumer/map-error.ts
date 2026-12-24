@@ -49,6 +49,12 @@ const mapped = createQuery({
   mapError: ({ error, params }) => ({ id: params, code: error.status }),
 });
 type Mapped = Check<Equal<ErrorOf<typeof mapped>, { id: string; code: number }>>;
+type Recovery = { params: string; result: boolean; originalError: Raw };
+type FinishedRecovery = Check<Equal<EventPayload<typeof mapped.finished.recovered>, Recovery>>;
+type InspectedRecovery = Check<Equal<EventPayload<typeof mapped.inspect.recovered>, Recovery>>;
+type SettledRecovery = Check<
+  Equal<Extract<EventPayload<typeof mapped.settled>, { status: 'recovered' }>['originalError'], Raw>
+>;
 type Data = Check<Equal<StoreValue<typeof mapped.$data>, boolean>>;
 const mutation = createMutation({ effect, mapError: ({ error }) => error.status });
 type Write = Check<Equal<EffectError<typeof mutation.mutateAsync>, number | AbortError>>;

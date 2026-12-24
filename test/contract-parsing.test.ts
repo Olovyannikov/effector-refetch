@@ -1,4 +1,4 @@
-import { allSettled, createEffect, createEvent, fork, scopeBind } from 'effector';
+import { allSettled, createEffect, createEvent, createWatch, fork, scopeBind } from 'effector';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createContract,
@@ -241,6 +241,35 @@ describe('contract parsing', () => {
       status: 'fail',
       value: error,
     });
+  });
+
+  it('cancels a pending fallback parse without emitting recovery', async () => {
+    const started = deferred<void>();
+    const pending = deferred<number>();
+    const query = createQuery({
+      effect: createEffect(async (): Promise<string> => {
+        throw new Error('offline');
+      }),
+      fallback: '42',
+      contract: createContract({
+        parse: () => {
+          started.resolve();
+          return pending.promise;
+        },
+      }),
+    });
+    const scope = fork();
+    const recovered = vi.fn();
+    createWatch({ unit: query.finished.recovered, scope, fn: recovered });
+    const call = allSettled(query.startAsync, { scope });
+    await started.promise;
+    await allSettled(query.cancel, { scope });
+    expect(await call).toMatchObject({ status: 'fail', value: { name: 'AbortError' } });
+    pending.resolve(42);
+    await allSettled(scope);
+    expect(recovered).not.toHaveBeenCalled();
+    expect(scope.getState(query.$recovered)).toBe(false);
+    expect(scope.getState(query.$data)).toBeNull();
   });
 
   it('uses the asynchronous Zod reader once when available', async () => {

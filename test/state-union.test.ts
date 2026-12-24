@@ -22,6 +22,7 @@ const INITIAL = {
   stale: false,
   isPlaceholderData: false,
   isInitialLoading: false,
+  recovered: false,
   isRefetching: false,
   enabled: true,
   params: null,

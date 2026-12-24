@@ -39,19 +39,24 @@ per attempt, starting at zero. `done`, `fail` and `aborted` reference the operat
 their outcomes by `runId`, use [`started` and `settled`](/api/queries#run-lifecycle).
 This is useful when multiple callers share a request.
 
-| event                    | payload                      |
-| ------------------------ | ---------------------------- |
-| `start`                  | `{ params }`                 |
-| `run`                    | `{ params, attempt }`        |
-| `done`                   | `{ params, result }`         |
-| `fail`                   | `{ params, error }`          |
-| `aborted`                | `{ params, reason }`         |
-| `cacheHit` / `cacheMiss` | `{ params }`                 |
-| `cacheError`             | `{ params, error }`          |
-| `retry`                  | `{ params, attempt, error }` |
+| event                    | payload                             |
+| ------------------------ | ----------------------------------- |
+| `start`                  | `{ params }`                        |
+| `run`                    | `{ params, attempt }`               |
+| `done`                   | `{ params, result }`                |
+| `recovered`              | `{ params, result, originalError }` |
+| `fail`                   | `{ params, error }`                 |
+| `aborted`                | `{ params, reason }`                |
+| `cacheHit` / `cacheMiss` | `{ params }`                        |
+| `cacheError`             | `{ params, error }`                 |
+| `retry`                  | `{ params, attempt, error }`        |
 
 Cache events apply to queries. When a cache read fails, `cacheError` carries
 the adapter error and the query proceeds as on a cache miss.
+
+`query.inspect.recovered` is the same event as `query.finished.recovered`.
+The original failure may contain sensitive fields. `attachQueryLogger` reports
+`recovered` with the duration and omits the raw failure.
 
 ## DevTools labelling
 

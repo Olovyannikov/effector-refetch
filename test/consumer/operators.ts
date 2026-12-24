@@ -172,6 +172,9 @@ expectAssignable<string>(useSuspenseQuery(name, '1'));
 expectAssignable<string>(useSuspenseQuery<string, User, Failure, string>(name, '1'));
 // @ts-expect-error Suspense takes the public key, not the mapped effect params
 useSuspenseQuery(name, 1);
+expectAssignable<boolean>(useReactQuery(name).recovered);
+expectAssignable<boolean>(useVueQuery(name).recovered.value);
+expectAssignable<boolean>(useSolidQuery(name).recovered());
 expectAssignable<string>(useVueQuery(name).data.value);
 expectAssignable<string>(useSolidQuery(name).data());
 

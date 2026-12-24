@@ -60,7 +60,7 @@ describe('debounce', () => {
 });
 
 describe('fallback', () => {
-  it('recovers a final failure into data: status done, finished.done, no finished.fail', async () => {
+  it('recovers a final failure into data: status done without success or failure events', async () => {
     const fx = createEffect(async (_: number): Promise<string[]> => {
       throw new Error('boom');
     });
@@ -76,7 +76,7 @@ describe('fallback', () => {
     expect(scope.getState(query.$status)).toBe('done');
     expect(scope.getState(query.$data)).toEqual([]);
     expect(scope.getState(query.$error)).toBeNull();
-    expect(done).toEqual([{ params: 1, result: [] }]);
+    expect(done).toEqual([]);
     expect(fail).toEqual([]);
   });
 
@@ -129,7 +129,7 @@ describe('fallback', () => {
 
     // a cached fallback would be served here instead of re-running the effect
     shouldFail = false;
-    await allSettled(query.refresh, { scope, params: 1 });
+    await allSettled(query.start, { scope, params: 1 });
     expect(calls).toBe(2);
     expect(scope.getState(query.$data)).toBe('real');
   });

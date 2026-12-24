@@ -13,6 +13,7 @@ export interface UseQueryVueResult<Params, Mapped, Error, Data = Mapped | null> 
   fetching: Ref<boolean>;
   /** A run is in flight and there's no real data yet — show a skeleton. */
   isInitialLoading: Ref<boolean>;
+  recovered: Ref<boolean>;
   /** A run is in flight over existing data (refetch / polling) — show data + a spinner. */
   isRefetching: Ref<boolean>;
   stale: Ref<boolean>;
@@ -49,6 +50,7 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     inFlight: Ref<number>;
     fetching: Ref<boolean>;
     isInitialLoading: Ref<boolean>;
+    recovered: Ref<boolean>;
     isRefetching: Ref<boolean>;
     stale: Ref<boolean>;
     enabled: Ref<boolean>;
@@ -80,6 +82,7 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     inFlight: u.inFlight,
     fetching: u.fetching,
     isInitialLoading: u.isInitialLoading,
+    recovered: u.recovered,
     isRefetching: u.isRefetching,
     stale: u.stale,
     enabled: u.enabled,

@@ -41,7 +41,7 @@ to observe attempts and cache reads.
 - **`refetchInterval`** — poll every N ms (`number` or `Store<number>`, 0 = off). See [Auto-refetch & polling](/recipes/auto-refetch).
 - **`timeout`** — per-attempt deadline in ms (`number` or `Store<number>`, 0 = off): if a run exceeds it, the in-flight request is aborted and the run **fails** (retryable, so it composes with `retry`). Distinct from `refetchInterval` (how _often_ to poll) — `timeout` is how _long_ one attempt may take.
 - **`debounce`** — wait N ms before a run executes (`number` or `Store<number>`, 0 = off); a newer run in the same lane started during the wait supersedes it before the network — true search-as-you-type debounce under TAKE_LATEST.
-- **`fallback`** — recover a final failure (after retries) into data: a value or `({ error, params }) => value`; `$status` becomes `done`, `finished.done` fires, the cache is not written; aborts/skips exempt.
+- **`fallback`** — supply a value or `({ error, params }) => value` after retries run out. [Recovery](./operators#fallback) emits `finished.recovered` and leaves the cache unchanged.
 - **`structuralSharing`** — preserve referential identity of unchanged parts of the result (fewer re-renders).
 - **`placeholderData`** — a value or `(prev) => …` shown while there's no real data; `$isPlaceholderData` is `true` until the first real result. Unlike `initialData`, it's not treated as cached.
 - **`initialData`** sets the starting `$data` value. The store keeps the result type after `mapData`, even with `mapParams`. If the result itself includes `null`, it stays nullable. `setData`, `updateData`, `getQueryData`, `setQueryData`, `update` and `optimisticUpdate` use the store's data type.
@@ -118,7 +118,7 @@ if (state.status === 'fail') {
 ```
 
 Every `$state` variant includes `pending`, `inFlight`, `fetching`, `stale`, `isInitialLoading`, `isRefetching`,
-`isPlaceholderData`, `enabled` and three parameter fields.
+`isPlaceholderData`, `recovered`, `enabled` and three parameter fields.
 
 ### Request, data and error params
 
@@ -227,15 +227,15 @@ Other operations and forks keep waiting. `allSettled` still waits for any other 
 `started` emits `{ runId, params }` before parameter mapping and the enabled check.
 `settled` emits the same ID and public params exactly once, with a `status` that
 determines which other fields are available. The package exports both event payload
-types as `RunStarted<Params>` and `RunSettled<Params, Mapped, Error>`.
+types as `RunStarted<Params>` and `RunSettled<Params, Mapped, Error, RawError>`.
 
-| `status`    | Additional field     | When                                                          |
-| ----------- | -------------------- | ------------------------------------------------------------- |
-| `done`      | `result`             | The effect succeeded or the cache supplied a fresh result     |
-| `recovered` | `result`             | `fallback` supplied a result after failure                    |
-| `fail`      | `error`              | The call failed, including errors in `mapParams` or `mapData` |
-| `skipped`   | `reason: 'disabled'` | The enabled check blocked the call                            |
-| `aborted`   | `reason`             | `cancelled`, `superseded` or `take-first-busy`                |
+| `status`    | Additional field          | When                                                          |
+| ----------- | ------------------------- | ------------------------------------------------------------- |
+| `done`      | `result`                  | The effect succeeded or the cache supplied a fresh result     |
+| `recovered` | `result`, `originalError` | `fallback` supplied a result after failure                    |
+| `fail`      | `error`                   | The call failed, including errors in `mapParams` or `mapData` |
+| `skipped`   | `reason: 'disabled'`      | The enabled check blocked the call                            |
+| `aborted`   | `reason`                  | `cancelled`, `superseded` or `take-first-busy`                |
 
 ```ts
 query.started.watch(({ runId, params }) => console.log('start', runId, params));
@@ -250,15 +250,17 @@ Retries keep it. `prefetch` emits neither event.
 
 For example, two callers sharing one request through `cache.dedupe` receive two
 `settled` events with the same mapped result and their own original params.
-`finished.done` and `finished.finally` each fire once for that request.
-A successful fallback also counts as `done` for `finished.finally`.
+`finished.finally` fires once per execution. A successful fallback emits one
+`finished.recovered` event and sets the `finished.finally` status to `recovered`.
+Each caller receives the same `originalError` from before `mapError`.
 
 ### Execution events
 
 ```ts
 query.finished.done; //    { params, result } — a run succeeded
+query.finished.recovered; // { params, result, originalError }
 query.finished.fail; //    { params, error }  — a run failed
-query.finished.finally; // { params, status: 'done' | 'fail' }
+query.finished.finally; // { params, status: 'done' | 'recovered' | 'fail' }
 query.aborted; //          { params, reason } — cancel / reset / TAKE_LATEST supersede / skip
 ```
 
@@ -273,7 +275,7 @@ query.finished.skip; //    { params } — the `enabled` gate blocked a run
 `finished.skip` fires only on the `enabled`-gate skip (the query didn't execute). The broader
 `aborted` event still fires for **every** discarded run — skip, `cancel`, `reset`, and a
 `TAKE_LATEST` supersede — so it stays a superset of `skip`. (Unlike farfetched, `finished.finally`
-fires on `done`/`fail` only, not on skip — observe skips via `finished.skip` / `aborted`.)
+fires on `done`/`recovered`/`fail` only, not on skip — observe skips via `finished.skip` / `aborted`.)
 
 At the transport level, the handler's `signal.reason` is a native `DOMException` named
 `AbortError`. Its message is `cancelled`, `superseded` or `timeout`. The `isAbortError` guard
@@ -300,7 +302,7 @@ concurrency lanes — lanes partition supersede, not cancellation. For each disc
 - the handler's `signal` aborts for real, with an `AbortError` whose message is `'cancelled'`;
 - `aborted` fires with `{ params, reason: 'cancelled' }`;
 - `settled` emits `{ status: 'aborted', reason: 'cancelled', runId, params }` for each caller.
-  `finished.done`, `finished.fail` and `finished.finally` stay silent.
+  `finished.done`, `finished.recovered`, `finished.fail` and `finished.finally` stay silent.
 
 What it leaves behind:
 
@@ -573,6 +575,10 @@ createQuery({ effect: fx, retry: { times: $retries, delay: exponentialDelay(200)
 ```
 
 ## connectQuery
+
+Only `finished.done` starts a connection. With multiple sources, each must have
+`$status` equal to `done` and `$recovered` equal to `false`. A sibling completing
+later cannot forward substitute data, even after hydration.
 
 ```ts
 connectQuery({ source, fn, target, filter? });           // single source

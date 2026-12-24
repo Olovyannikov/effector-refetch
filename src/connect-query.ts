@@ -81,8 +81,10 @@ export function connectQuery(config: any): void {
     }, {}),
   );
   const $allDone = combine(
-    keys.map((k) => queries[k].$status),
-    (statuses) => statuses.every((s) => s === 'done'),
+    keys.map((k) =>
+      combine(queries[k].$succeeded, queries[k].$recovered, (done, recovered) => done && !recovered),
+    ),
+    (ready) => ready.every(Boolean),
   );
 
   sample({
