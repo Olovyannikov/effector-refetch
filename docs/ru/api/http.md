@@ -312,9 +312,53 @@ createQuery({ effect: getPriceFx, validate: ({ result }) => result >= 0 || ['о�
 Контракты **структурные** — сами библиотеки схем не импортируются, вы передаёте свою
 схему/валидатор. При провале `$error` — это `ValidationError` с `.validationErrors`.
 
-`contract` и `validate` — **два поля, которые композируются**: если заданы оба, сначала отрабатывает
-`contract`, затем `validate`, и побеждает первый провал. Это намеренное, финальное решение — они
-остаются раздельными (проверка по схеме vs. ad-hoc предикат), а не сливаются в одно поле.
+### Разбор и преобразование ответа
+
+В `createContract({ parse })` можно вернуть типизированное значение или промис.
+Сначала выполняется `parse`, затем `validate` и `mapData`. Первая ошибка останавливает
+обработку. Для запросов и мутаций с `effect` или `handler` задайте `contract` на верхнем
+уровне. Для HTTP-хелперов используйте `response.contract`.
+
+```ts
+import { createContract, createJsonQuery } from 'effector-refetch';
+
+const count = createContract({
+  parse(raw) {
+    if (typeof raw !== 'string' || raw.trim() === '') throw new Error('Expected a count');
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value)) throw new Error('Expected an integer');
+    return value;
+  },
+});
+
+const stock = createJsonQuery({
+  request: { url: '/stock' },
+  response: { format: 'text', contract: count },
+  validate: ({ result }) => result >= 0 || ['Negative stock'],
+  mapData: ({ result }) => ({ available: result > 0, count: result }),
+});
+```
+
+Если сервер вернул `"42"`, эффект отдаст строку, `validate` получит число `42`,
+а `stock.startAsync()` вернёт `{ available: true, count: 42 }`. Без `mapData`
+результатом станет значение из парсера.
+
+- **Асинхронный разбор.** Используйте `async parse(raw, { signal })`. Пока парсер работает,
+  запрос остаётся в состоянии ожидания и сохраняет место в очереди. Сетевой вызов уже
+  завершён. При отмене, сбросе или вытеснении запроса библиотека отбросит результат,
+  даже если парсер игнорирует сигнал. Передайте сигнал внутрь операции, чтобы прервать её.
+- **Ошибки.** Бросьте исключение или отклоните промис. В `ValidationError` доступны
+  сообщения `validationErrors`, отклонённое значение `value` и исходная причина `cause`,
+  если она известна. Пустой результат обозначайте через `null`. Возврат `undefined`
+  считается ошибкой валидации.
+- **Кэш и резервное значение.** В кэше и в `query.cache.read/write` используется исходный
+  результат эффекта. При чтении из кэша парсер заново разбирает исходное значение.
+  Если разбор не удался, запись считается отсутствующей. Значение `fallback` тоже
+  проходит через парсер перед `mapData`.
+- **Переход на новую версию.** Адаптеры Zod, Standard Schema, runtypes, io-ts, superstruct
+  и typed-contracts теперь используют результат схемы. Уберите дублирующие преобразования
+  из `mapData`. Zod и Standard Schema поддерживают асинхронные схемы. Старый контракт
+  `{ isData, getErrorMessages }` сохраняет исходный ответ.
 
 ::: tip @withease/contracts — без адаптера
 

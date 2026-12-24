@@ -17,7 +17,7 @@ import type {
   Query,
   RetryConfig,
 } from './types';
-import type { Contract } from './validation';
+import type { Contract, ParserContract } from './validation';
 
 export const HTTP_METHODS = {
   GET: 'GET',
@@ -45,7 +45,7 @@ type FormatFor<R> =
         }[BodyFormat]);
 
 type WithResponse<Config, R> = Omit<Config, 'response'> & {
-  response?: { format?: ResponseFormat; contract?: Contract<R> };
+  response?: { format?: ResponseFormat; contract?: Contract<R> | ParserContract<R> };
 };
 
 type Formatted<Config, F extends BodyFormat> = Omit<Config, 'response'> & {
@@ -59,6 +59,14 @@ type FormattedMutation<P, F extends BodyFormat> = Formatted<
   CreateJsonMutationConfig<P, ResponseBodies[F]>,
   F
 > & { mapData?: undefined };
+
+type Decoded<F extends ResponseFormat> = F extends BodyFormat ? ResponseBodies[F] : unknown;
+type ParsedResponse<T, F extends ResponseFormat> = { response: { format?: F; contract: ParserContract<T> } };
+type ParsedJsonQuery<P, T, F extends ResponseFormat, M> = Omit<
+  CreateJsonQueryConfig<P, Decoded<F>, M, T>,
+  'response'
+> &
+  ParsedResponse<T, F>;
 
 type QueryValue = string | number | boolean | null | undefined;
 
@@ -81,14 +89,14 @@ export interface JsonRequest<Params> {
   headers?: Sourced<Record<string, string>, Params>;
 }
 
-export interface CreateJsonQueryConfig<Params, Response, Mapped = Response> {
+export interface CreateJsonQueryConfig<Params, Response, Mapped = Response, Parsed = Response> {
   request: JsonRequest<Params>;
   /** Use `format` to select the success reader before contract checks. Default: json. */
-  response?: { format?: FormatFor<Response>; contract?: Contract<Response> };
+  response?: { format?: FormatFor<Response>; contract?: Contract<Parsed> | ParserContract<Parsed> };
   /** Reshape the (validated) response before it lands in `$data` — same as `createQuery`'s. */
-  mapData?: (ctx: { result: Response; params: Params }) => Mapped;
+  mapData?: (ctx: { result: Parsed; params: Params }) => Mapped;
   /** Custom validation: return true/void = ok, false or string[] = invalid — same as `createQuery`'s. */
-  validate?: (ctx: { result: Response; params: Params }) => boolean | string[] | void;
+  validate?: (ctx: { result: Parsed; params: Params }) => boolean | string[] | void;
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
   retry?: number | RetryConfig<RequestError>;
   cache?: boolean | CacheConfig<Params>;
@@ -298,6 +306,15 @@ export interface CreateJsonQueryConfigWithInitialMapped<
 
 // Literal overloads preserve the exact reader when callers specify only Params.
 // TypeScript would otherwise default F to the union instead of inferring it.
+export function createJsonQuery<P = void, T = unknown, F extends ResponseFormat = 'json', M = T>(
+  config: ParsedJsonQuery<P, T, F, M> & { initialData: M; mapData: (ctx: { result: T; params: P }) => M },
+): Query<P, Decoded<F>, RequestError, M, M>;
+export function createJsonQuery<P = void, T = unknown, F extends ResponseFormat = 'json', M = T>(
+  config: ParsedJsonQuery<P, T, F, M> & { initialData: NoInfer<M> },
+): Query<P, Decoded<F>, RequestError, M, M>;
+export function createJsonQuery<P = void, T = unknown, F extends ResponseFormat = 'json', M = T>(
+  config: ParsedJsonQuery<P, T, F, M>,
+): Query<P, Decoded<F>, RequestError, M>;
 export function createJsonQuery<Params = void>(
   config: FormattedQuery<Params, 'text'>,
 ): Query<Params, string | null, RequestError>;
@@ -349,14 +366,14 @@ export function createJsonQuery<Params = void, Response = unknown, Mapped = Resp
   });
 }
 
-export interface CreateJsonMutationConfig<Params, Response, Mapped = Response> {
+export interface CreateJsonMutationConfig<Params, Response, Mapped = Response, Parsed = Response> {
   request: JsonRequest<Params>;
   /** Use `format` to select the success reader before contract checks. Default: json. */
-  response?: { format?: FormatFor<Response>; contract?: Contract<Response> };
+  response?: { format?: FormatFor<Response>; contract?: Contract<Parsed> | ParserContract<Parsed> };
   /** Reshape the (validated) response before it lands in `$data` — same as `createMutation`'s. */
-  mapData?: (ctx: { result: Response; params: Params }) => Mapped;
+  mapData?: (ctx: { result: Parsed; params: Params }) => Mapped;
   /** Custom validation: return true/void = ok, false or string[] = invalid — same as `createMutation`'s. */
-  validate?: (ctx: { result: Response; params: Params }) => boolean | string[] | void;
+  validate?: (ctx: { result: Parsed; params: Params }) => boolean | string[] | void;
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
   retry?: number | RetryConfig<RequestError>;
   name?: string;
@@ -372,6 +389,9 @@ export interface CreateJsonMutationConfig<Params, Response, Mapped = Response> {
  *   });
  *   invalidate({ on: createUser, refetch: usersQuery });
  */
+export function createJsonMutation<P = void, T = unknown, F extends ResponseFormat = 'json', M = T>(
+  config: Omit<CreateJsonMutationConfig<P, Decoded<F>, M, T>, 'response'> & ParsedResponse<T, F>,
+): Mutation<P, Decoded<F>, RequestError, M>;
 export function createJsonMutation<Params = void>(
   config: FormattedMutation<Params, 'text'>,
 ): Mutation<Params, string | null, RequestError>;

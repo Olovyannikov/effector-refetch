@@ -1,5 +1,5 @@
 import type { Effect, Event, EventCallable, Store } from 'effector';
-import type { Contract } from './validation';
+import type { Contract, ParserContract } from './validation';
 import type { AbortError } from './abort';
 import type { Barrier } from './barrier';
 
@@ -143,7 +143,7 @@ export interface CacheConfig<Params = unknown> {
   dedupe?: boolean;
 }
 
-export interface CreateQueryConfig<Params, Result, Error, Mapped = Result> {
+export interface CreateQueryConfig<Params, Result, Error, Mapped = Result, Parsed = Result> {
   /** Primary input: a real effector Effect (plain or abort-aware). */
   effect: QueryEffect<Params, Result, Error>;
   /** Initial $data value before the first success. */
@@ -153,13 +153,13 @@ export interface CreateQueryConfig<Params, Result, Error, Mapped = Result> {
   /** Gate: while false, start/refresh are skipped. */
   enabled?: Store<boolean>;
   /** Map a successful result before writing it to $data. */
-  mapData?: (ctx: { result: Result; params: Params }) => Mapped;
+  mapData?: (ctx: { result: Parsed; params: Params }) => Mapped;
   /** Normalize an error before writing it to $error. */
   mapError?: (ctx: { error: Error; params: Params }) => Error;
   /** Validate the response against a schema; failure -> ValidationError. */
-  contract?: Contract<Result>;
+  contract?: Contract<Parsed> | ParserContract<Parsed>;
   /** Custom validation: return true/void = ok, false or string[] = invalid. */
-  validate?: (ctx: { result: Result; params: Params }) => boolean | string[] | void;
+  validate?: (ctx: { result: Parsed; params: Params }) => boolean | string[] | void;
 
   retry?: number | RetryConfig<Error>;
   cache?: boolean | CacheConfig<Params>;
@@ -277,10 +277,13 @@ export interface CreateQueryHandlerConfigWithInitialMapped<
   initialData: Mapped;
 }
 
-export interface CreateQueryHandlerConfig<Params, Result, Error, Mapped = Result> extends Omit<
-  CreateQueryConfig<Params, Result, Error, Mapped>,
-  'effect'
-> {
+export interface CreateQueryHandlerConfig<
+  Params,
+  Result,
+  Error,
+  Mapped = Result,
+  Parsed = Result,
+> extends Omit<CreateQueryConfig<Params, Result, Error, Mapped, Parsed>, 'effect'> {
   handler: (params: Params) => Promise<Result> | Result;
 }
 
@@ -301,7 +304,8 @@ export interface CreateQueryMappedConfig<
   Result,
   Error,
   Mapped = Result,
-> extends Omit<CreateQueryConfig<Params, Result, Error, Mapped>, 'effect' | 'cache'> {
+  Parsed = Result,
+> extends Omit<CreateQueryConfig<Params, Result, Error, Mapped, Parsed>, 'effect' | 'cache'> {
   effect: QueryEffect<EffectParams, Result, Error>;
   /** Cache key is computed from the *mapped* (effect-level) params. */
   cache?: boolean | CacheConfig<EffectParams>;
@@ -590,16 +594,16 @@ export interface Query<
 
 // ---- mutations ----
 
-export interface CreateMutationConfig<Params, Result, Error, Mapped = Result> {
+export interface CreateMutationConfig<Params, Result, Error, Mapped = Result, Parsed = Result> {
   /** Primary input: a real effector Effect (plain or abort-aware). */
   effect: QueryEffect<Params, Result, Error>;
   enabled?: Store<boolean>;
-  mapData?: (ctx: { result: Result; params: Params }) => Mapped;
+  mapData?: (ctx: { result: Parsed; params: Params }) => Mapped;
   mapError?: (ctx: { error: Error; params: Params }) => Error;
   /** Validate the response against a schema; failure -> ValidationError. */
-  contract?: Contract<Result>;
+  contract?: Contract<Parsed> | ParserContract<Parsed>;
   /** Custom validation: return true/void = ok, false or string[] = invalid. */
-  validate?: (ctx: { result: Result; params: Params }) => boolean | string[] | void;
+  validate?: (ctx: { result: Parsed; params: Params }) => boolean | string[] | void;
   retry?: number | RetryConfig<Error>;
   /** Default: 'TAKE_EVERY' — independent mutations should not cancel each other. Inline accepts a reactive `Store<ConcurrencyStrategy>`, or the object form with a lane `key`. */
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy> | ConcurrencyConfig<Params>;
@@ -611,10 +615,13 @@ export interface CreateMutationConfig<Params, Result, Error, Mapped = Result> {
   debug?: boolean;
 }
 
-export interface CreateMutationHandlerConfig<Params, Result, Error, Mapped = Result> extends Omit<
-  CreateMutationConfig<Params, Result, Error, Mapped>,
-  'effect'
-> {
+export interface CreateMutationHandlerConfig<
+  Params,
+  Result,
+  Error,
+  Mapped = Result,
+  Parsed = Result,
+> extends Omit<CreateMutationConfig<Params, Result, Error, Mapped, Parsed>, 'effect'> {
   handler: (params: Params) => Promise<Result> | Result;
 }
 

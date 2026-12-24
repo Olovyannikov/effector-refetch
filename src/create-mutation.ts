@@ -1,3 +1,4 @@
+import type { ParserContract } from './validation';
 import { is, type EventCallable } from 'effector';
 import { createQuery } from './create-query';
 import type { CreateMutationConfig, CreateMutationHandlerConfig, Mutation } from './types';
@@ -8,6 +9,11 @@ import type { CreateMutationConfig, CreateMutationHandlerConfig, Mutation } from
  * a `mutate` alias. Concurrency defaults to TAKE_EVERY so independent writes
  * don't cancel each other.
  */
+export function createMutation<P, R, T, E = unknown, M = T>(
+  config: (CreateMutationConfig<P, R, E, M, T> | CreateMutationHandlerConfig<P, R, E, M, T>) & {
+    contract: ParserContract<T>;
+  },
+): Mutation<P, R, E, M>;
 export function createMutation<Params, Result, Error = unknown, Mapped = Result>(
   config: CreateMutationConfig<Params, Result, Error, Mapped>,
 ): Mutation<Params, Result, Error, Mapped>;
