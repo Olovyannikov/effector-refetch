@@ -369,7 +369,8 @@ feed.refetchAll(); // re-fetches every accumulated page, keeping the window
 Exposes `$pages` (= `$data`), `$pageParams`, `$hasNextPage`, `$hasPreviousPage`, `$status`, `$pending`,
 `$isInitialLoading` / `$isFetchingNextPage` / `$isFetchingPreviousPage` / `$isRefetching`,
 `$error`, `finished.{done,fail}`, and `useUnit(feed)` support. Built on `createQuery`,
-so the page fetch inherits concurrency / cancellation. Runnable demo:
+so the page fetch inherits concurrency / cancellation. Use `feed.cancel()` to stop loading
+and keep the visible pages and cursors. Use `feed.reset()` to clear the feed as well. Runnable demo:
 [`examples/infinite-query.ts`](./examples/infinite-query.ts).
 
 ## `createJsonQuery` / `createJsonMutation` — declarative HTTP

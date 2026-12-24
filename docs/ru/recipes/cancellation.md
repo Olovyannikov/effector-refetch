@@ -58,6 +58,10 @@ createQuery({ effect: createRequestFx(async (p: { id: number; signal: AbortSigna
 подписывайтесь на него, а не на `finished`. Полная семантика:
 [Отмена](/ru/api/queries#отмена-cancel-reset).
 
+Для [бесконечной ленты](/ru/api/pagination#отмена-загрузки) используйте `feed.cancel()`,
+чтобы сохранить страницы и курсоры, или `feed.reset()`, чтобы очистить ленту.
+У ленты нет события `aborted`. При отмене флаги загрузки сбрасываются сразу.
+
 ## Из интерфейса
 
 `cancel` — обычное событие, так что идёт через `useUnit` как и всё остальное:
