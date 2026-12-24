@@ -68,6 +68,28 @@ invalidate({ on: addTodo, refetch: todosQuery });
 addTodo.mutate({ text: 'Buy milk' });
 ```
 
+## Wait for a queued write
+
+Use `applyOn: 'execute'` when the UI should show only writes that have started.
+For example, queue two renames of the same item. The first name stays visible
+while the second rename waits, including during retries of the first write.
+
+```ts
+const rename = createMutation({ effect: renameFx, concurrency: 'QUEUE' });
+
+optimisticUpdate({
+  query: todosQuery,
+  on: rename,
+  applyOn: 'execute',
+  update: ({ data, params }) =>
+    (data ?? []).map((todo) => (todo.id === params.id ? { ...todo, text: params.text } : todo)),
+});
+```
+
+If a barrier blocks the rename on list A and the user opens list B, unlocking the
+barrier never applies A’s edit to B. Resetting the target while the mutation waits
+detaches the edit, even if the user reopens A before the effect starts.
+
 ## How it works
 
 Within each fork, all `optimisticUpdate` calls targeting one query share an ordered

@@ -17,6 +17,7 @@ interface Layer<T> {
   key: unknown;
   namespace?: symbol;
   apply: Apply<T>;
+  waiting: boolean;
   settled?: boolean;
 }
 
@@ -52,6 +53,7 @@ export function createLayers<T>(
   };
   const $layers = createStore<Layer<T>[]>([], { serialize: 'ignore' }).reset(reset);
   const add = createEvent<Omit<Layer<T>, 'key'>>();
+  const activate = createEvent<Pick<Layer<T>, 'owner' | 'runId'>>();
   const finish = createEvent<Finish<T>>();
   const added = sample({
     clock: add,
@@ -59,6 +61,13 @@ export function createLayers<T>(
     fn: (record, layer) => ({ ...layer, key: key(record), namespace: cache?.namespace() }),
   });
   $layers.on(added, (layers, layer) => [...layers, layer]);
+  // Capture identity and order on acceptance. Execution can only reveal a
+  // reservation still attached to this target, never create a new one.
+  $layers.on(activate, (layers, { owner, runId }) =>
+    layers.map((layer) =>
+      layer.owner === owner && layer.runId === runId ? { ...layer, waiting: false } : layer,
+    ),
+  );
 
   // A later success retains its place until all earlier edits on this key settle.
   // Only fold a settled prefix into the confirmed snapshot. An off-screen success
@@ -74,7 +83,8 @@ export function createLayers<T>(
       const remaining: Layer<T>[] = [];
       for (let layer of layers) {
         if (layer === match) {
-          if (apply === null) continue;
+          // A discarded wait has no visible edit to keep or roll back.
+          if (layer.waiting || apply === null) continue;
           layer = { ...layer, settled: true, apply: apply ?? layer.apply };
         }
         if (layer.key === match.key && layer.namespace === match.namespace) {
@@ -108,7 +118,12 @@ export function createLayers<T>(
       batch: false,
     });
 
-  const $data = combine($base, $record, $layers, (base, record, layers) => {
+  // A queued reservation must not replay visible callbacks or change $data identity.
+  const $visible = createStore<Layer<T>[]>([], { serialize: 'ignore' }).on($layers, (prev, layers) => {
+    const next = layers.filter((layer) => !layer.waiting);
+    return prev.length === next.length && prev.every((layer, i) => layer === next[i]) ? prev : next;
+  });
+  const $data = combine($base, $record, $visible, (base, record, layers) => {
     if (!layers.length) return base;
     const current = key(record);
     const namespace = cache?.namespace();
@@ -117,7 +132,7 @@ export function createLayers<T>(
       base,
     );
   });
-  const target = { $base, $data, add, finish };
+  const target = { $base, $data, add, activate, finish };
   targets.set(setData, target);
   return target;
 }

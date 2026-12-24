@@ -73,7 +73,9 @@ export interface OptimisticUpdateConfig<QM, P, R, Data extends QM | null = QM | 
   query: Patchable<QM, Data>;
   /** Mutation that drives the optimistic update. */
   on: Mutation<P, any, any, R>;
-  /** Applied on acceptance and replayed over newer snapshots. */
+  /** Show the edit on acceptance (default) or when the first effect attempt starts. */
+  applyOn?: 'accept' | 'execute';
+  /** Replay the visible edit over newer snapshots. */
   update: (ctx: { data: Data; params: P }) => NoInfer<QM & Data>;
   /** Skip this patch if the current data already contains the edit (e.g. by client ID). */
   isApplied?: (ctx: { data: Data; params: P }) => boolean;
@@ -92,6 +94,7 @@ export function optimisticUpdate<QM, P, R, Data extends QM | null = QM | null>(
   const layers = targets.get(setData) ?? customLayers<QM>(query.$data, setData);
   const { accepted, succeeded, rejected, discarded } = on.__.runs;
   const owner = Symbol();
+  const waiting = config.applyOn === 'execute';
   const patch = (params: P, done?: { result: R }) => (data: Data) => {
     try {
       if (isApplied?.({ data, params })) return data;
@@ -104,9 +107,16 @@ export function optimisticUpdate<QM, P, R, Data extends QM | null = QM | null>(
   };
   sample({
     clock: accepted,
-    fn: ({ params, runId }) => ({ owner, runId, apply: patch(params) }),
+    fn: ({ params, runId }) => ({ owner, runId, waiting, apply: patch(params) }),
     target: layers.add,
   });
+  if (waiting)
+    sample({
+      clock: on.__.runFx,
+      filter: ({ attempts }) => attempts === 0,
+      fn: ({ runId }) => ({ owner, runId }),
+      target: layers.activate,
+    });
   sample({
     clock: succeeded,
     fn: ({ runId, result, params }) => ({
