@@ -100,18 +100,29 @@ Runnable script version: [`examples/concurrency-lanes.ts`](https://github.com/Ol
 
 ## `retry`
 
-`retry(query, 3)` or a config. Each attempt is a real effect call; `filter` decides which failures
-retry, `suppressIntermediateErrors` keeps `$error` clean until the final attempt.
+Retries are off by default. `retry(query, 3)` allows up to three additional effect calls.
+Set `retry` explicitly on each mutation that is safe to repeat. Factory defaults and
+`$queryDefaults.retry` apply only to queries.
+
+With a retry count, the library retries network failures, timeouts, ordinary effect errors
+and `RequestError` statuses 408, 429, 500, 502, 503 and 504. A custom `filter` replaces
+this rule. It can allow other HTTP statuses or retry a read after a `ValidationError`.
+JSON decoding errors, body read failures on successful responses and validation failures
+after a successful JSON write end the run even with a custom filter.
 
 ```ts
 import { exponentialDelay } from 'effector-refetch';
 
-retry(userQuery, {
-  times: 3,
-  delay: exponentialDelay(200),
-  filter: ({ error }) => (error as RequestError).status !== 404, // don't retry 404
-});
+retry(userQuery, { times: 3, delay: exponentialDelay(200) });
 ```
+
+When the server sends [`Retry-After`](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
+in seconds or as an HTTP date, the longer of `delay` and `error.retryAfterMs` wins.
+For example, `delay: 500` and `Retry-After: 2` give a two-second wait. The header alone
+never enables retries. Invalid values are ignored. Delays over 2,147,483,647 ms end
+the run with the original error. During the wait, `cancel` stops the retry and
+`QUEUE` preserves order. By default, `suppressIntermediateErrors` keeps intermediate
+failures out of `$error`.
 
 ## `cache`
 

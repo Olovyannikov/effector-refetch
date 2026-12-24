@@ -1,5 +1,5 @@
 import { combine, createStore, setStoreName, type Event } from 'effector';
-import { RequestError } from '../request';
+import { RequestError, requestReason } from '../request';
 import { ValidationError } from '../validation';
 import type { Json, ParamsSerialize, QueryStatus } from '../types';
 
@@ -35,12 +35,14 @@ function writeError(error: unknown): Json {
   if (error == null) return null;
   if (typeof error === 'string' || typeof error === 'boolean' || typeof error === 'number') return error;
   const { name, message, status, reason, code } = error as Record<string, unknown>;
+  // Only transfer classification markers. A handler can also throw a literal
+  // string like "timeout", which must not turn into a timeout on hydration.
   return {
     name: typeof name === 'string' ? name : 'Error',
     message: typeof message === 'string' ? message : 'Request failed',
     status: typeof status === 'number' ? status : undefined,
     code: typeof code === 'number' || typeof code === 'string' ? code : undefined,
-    reason: reason === 'timeout' || reason === 'body' || reason === 'parse' ? reason : undefined,
+    reason: requestReason(error instanceof RequestError ? error.kind : reason),
   };
 }
 

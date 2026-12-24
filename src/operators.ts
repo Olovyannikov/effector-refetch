@@ -68,7 +68,7 @@ export function retry<Q extends Operation>(query: Q, opts: number | RetryConfig<
   configOf(query).retry = {
     times,
     delay,
-    filter: cfg.filter ?? (() => true),
+    filter: cfg.filter,
     suppress: cfg.suppressIntermediateErrors ?? true,
   };
   return query;

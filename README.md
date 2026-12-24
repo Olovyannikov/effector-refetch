@@ -88,7 +88,7 @@ characterQuery.start(1); // origin loads automatically when the character resolv
 
 - **`effect`** — your `Effect<Params, Result, Error>`. (`handler: async params => …` is sugar that wraps it in `createEffect`.)
 - **`concurrency`** — `'TAKE_LATEST'` (default), `'TAKE_FIRST'`, `'TAKE_EVERY'`.
-- **`retry`** — `number` or `{ times, delay?, filter?, suppressIntermediateErrors? }`. Each retry is a real effect call (graph-level), visible in devtools. Helpers: `linearDelay`, `exponentialDelay`.
+- **`retry`** — `number` or `{ times, delay?, filter?, suppressIntermediateErrors? }`. Retries are opt-in. HTTP retries default to 408, 429, 500, 502, 503 and 504 and respect `Retry-After`. Set retries explicitly on each mutation that is safe to repeat. See the [retry policy](https://olovyannikov.github.io/effector-refetch/api/operators#retry).
 - **`cache`** — `true` or `{ adapter?, namespace?, staleAfter?, key?, purge?, swr?, dedupe? }`.
   - `swr: true` — serve a stale entry immediately and revalidate in the background (`$stale` flips `true` → `false` on fresh data).
   - Overlapping cached `start` and `startAsync` calls share one execution per key, lane and scope by default. Set `dedupe: false` for independent calls or `dedupe: true` to include compatible forced refreshes. `QUEUE` keeps each call separate.
@@ -316,8 +316,7 @@ directly and composable with a plain `attach` — cancellation survives the wrap
 
 ## Validation (contracts)
 
-Validate a response against a schema; a failure becomes a `ValidationError`
-(retryable like any other failure):
+A schema mismatch produces a `ValidationError`. Reads stop unless a custom `retry.filter` explicitly allows another attempt.
 
 ```ts
 import { createQuery, zodContract, standardSchemaContract, createContract } from 'effector-refetch';

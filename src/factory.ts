@@ -16,6 +16,7 @@ import type { Barrier } from './barrier';
 
 /** Policy options applied to every query/mutation built by a factory. */
 export interface QueryFactoryDefaults {
+  /** Query-only. Configure retries explicitly on each mutation. */
   retry?: number | RetryConfig<any>;
   cache?: boolean | CacheConfig<any>;
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
@@ -64,9 +65,8 @@ export interface QueryFactory {
  *   const todos = createQuery({ effect: fetchTodosFx }); // polls + retries by default
  */
 export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFactory {
-  // mutations ignore query-only policies (cache / refetchInterval / enabled)
+  // mutations ignore query-only policies (retry / cache / refetchInterval / enabled)
   const mutationDefaults = {
-    retry: defaults.retry,
     concurrency: defaults.concurrency,
     debug: defaults.debug,
     barrier: defaults.barrier,

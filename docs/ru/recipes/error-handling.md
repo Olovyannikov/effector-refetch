@@ -89,27 +89,25 @@ const message = (e: unknown) => {
 
 ## Что ретраить
 
-По умолчанию `retry` повторяет при любом сбое. `filter` оставляет только временные (пропуская
-4xx), а `suppressIntermediateErrors` держит `$error` чистым до финальной попытки:
+Обычно достаточно числа повторов. [Стандартный фильтр](/ru/api/operators#retry) уже
+пропускает временные HTTP-ошибки. Если для конкретного запроса нужно повторять
+только ответы 429 и 503, замените фильтр. `Retry-After` продолжит действовать.
 
 ```ts
-import { isHttpError, isTimeoutError } from 'effector-refetch';
+import { isHttpError } from 'effector-refetch';
 
 const query = createQuery({
   effect: fetchUserFx,
   retry: {
     times: 3,
-    delay: (attempt) => 2 ** attempt * 200, // backoff
-    // сетевые ошибки, таймауты и 5xx — никогда 4xx
-    filter: ({ error }) =>
-      isTimeoutError(error) || isHttpError(error, (s) => s >= 500) || !isHttpError(error),
-    suppressIntermediateErrors: true, // $error остаётся null во время ретраев
+    delay: (attempt) => 2 ** attempt * 200,
+    filter: ({ error }) => isHttpError(error, 429) || isHttpError(error, 503),
   },
 });
 ```
 
-Провал валидации ([контракты](/ru/api/http)) бросает `ValidationError`, который идёт тем же
-путём и **ретраится** — удобно, когда нестабильный апстрим иногда отдаёт битые данные.
+Ошибка [валидации](/ru/api/http) завершает чтение, пока вы явно не разрешите
+повтор через `filter`, например с помощью `isValidationError(error)`.
 
 ## Глобальная реакция
 

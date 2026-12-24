@@ -247,7 +247,7 @@ describe('stable JSON snapshots', () => {
     const q = createQuery({
       name: 'http',
       handler: () => {
-        throw new RequestError('missing', { status: 404, data: secret, reason: secret });
+        throw new RequestError('missing', { status: 404, data: secret, reason: secret, retryAfterMs: 2000 });
       },
     });
     const m = createMutation({

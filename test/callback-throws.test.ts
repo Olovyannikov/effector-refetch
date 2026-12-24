@@ -108,7 +108,7 @@ describe('throwing user callbacks are contained (audit #46)', () => {
     expect((scope.getState(query.$error) as Error).message).toBe('request failed');
   });
 
-  it('validate throw -> retryable validation failure', async () => {
+  it('validate throw -> terminal validation failure by default', async () => {
     let calls = 0;
     const fx = createEffect(async () => {
       calls++;
@@ -125,7 +125,7 @@ describe('throwing user callbacks are contained (audit #46)', () => {
 
     await allSettled(query.start, { scope, params: undefined });
 
-    expect(calls).toBe(2); // the thrown validate counted as a retryable failure
+    expect(calls).toBe(1);
     expect(scope.getState(query.$status)).toBe('fail');
   });
 

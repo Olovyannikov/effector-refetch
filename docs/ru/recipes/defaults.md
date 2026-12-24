@@ -32,8 +32,8 @@ const feed = createQuery({ effect: fetchFeedFx, refetchInterval: 5_000 }); // п
 ## Что несёт фабрика
 
 Дефолты для query: `retry`, `cache`, `concurrency`, `refetchInterval`, `structuralSharing`,
-`enabled`, `debug`. Мутации наследуют только `retry`, `concurrency`, `debug` (cache и
-поллинг к записям не применяются).
+`enabled`, `debug` и `barrier`. Мутации наследуют только `concurrency`, `debug` и `barrier`.
+Для мутации задайте `retry` явно. Это правило действует и для `$queryDefaults.retry`.
 
 Нужны разные политики по областям (например, `shared/api` и `internal/api`)? Просто создайте
 несколько фабрик.

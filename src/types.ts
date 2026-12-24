@@ -62,9 +62,9 @@ export type DelayFn = (attempt: number) => number;
 export interface RetryConfig<Error = unknown> {
   /** Max retries after the first failure. */
   times: number | Store<number>;
-  /** Pause before a retry, ms. A number, f(attempt), or linearDelay/exponentialDelay. */
+  /** Pause in ms before each retry. A longer Retry-After takes precedence. */
   delay?: number | DelayFn;
-  /** Whether to retry this particular failure. Default: always. */
+  /** Override the default filter for HTTP and validation failures. Decoding errors and confirmed writes are never replayed. */
   filter?: (ctx: { error: Error; attempt: number }) => boolean;
   /** Hide intermediate failures from $error/$status until the final one. Default: true. */
   suppressIntermediateErrors?: boolean;

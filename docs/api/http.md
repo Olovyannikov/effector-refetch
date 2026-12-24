@@ -20,6 +20,49 @@ Errors are normalized to `RequestError` (`status`, `data`). It returns an `Abort
 (exported, if you need to annotate it); pass it to `createQuery` / `createMutation` / etc. just
 like a plain `Effect`.
 
+### Request error kinds {#request-error-kinds}
+
+After `isRequestError(error)`, use `error.kind` to identify the failure stage.
+The exported `RequestErrorKind` type covers six values.
+
+| `kind`    | When it applies                                                                                                 |
+| --------- | --------------------------------------------------------------------------------------------------------------- |
+| `http`    | The HTTP client reported a numeric status. A non-2xx response keeps this kind even if its body is invalid JSON. |
+| `network` | The JSON helper's `fetch` call failed before returning a response. An invalid URL can also cause this.          |
+| `timeout` | A request exceeded its configured timeout or a server barrier wait timed out.                                   |
+| `parse`   | A successful response contained malformed or empty JSON where JSON was expected.                                |
+| `body`    | Reading a successful response body failed, for example because the stream closed.                               |
+| `request` | Request setup failed, or a custom `createRequestFx` handler threw an unclassified error without a status.       |
+
+```ts
+import { isHttpError, isRequestError, isTimeoutError } from 'effector-refetch';
+
+function describeFailure(error: unknown) {
+  if (isHttpError(error, 404)) return 'Not found';
+  if (isHttpError(error)) return `HTTP ${error.status}`;
+  if (isTimeoutError(error)) return 'Timed out';
+  if (!isRequestError(error)) return 'Operation failed';
+  if (error.kind === 'network') return 'Fetch failed';
+  if (error.kind === 'parse') return 'Invalid JSON';
+  return error.message;
+}
+```
+
+`isHttpError(error)` narrows `status` to `number`. Passing a literal such as `404` narrows
+it to that exact value. `isTimeoutError(error)` narrows both `kind` and `reason` to
+`'timeout'`. Throwing a plain string such as `'timeout'` in a handler produces a
+`request` error. To mark a timeout explicitly, throw `new RequestError(message, { reason: 'timeout' })`.
+
+When available, `cause` holds the original exception, including the decoding exception
+for a non-JSON error body. A JSON error response can supply `data` instead.
+SSR restores the classification and status while omitting `data` and `cause`.
+Keep sensitive details out of the message, which travels in the snapshot.
+Validation errors and discarded calls have their own guards, `isValidationError` and `isAbortError`.
+
+For HTTP errors, `RequestError.retryAfterMs` reports the server's minimum delay in
+milliseconds when a valid `Retry-After` is available. SSR snapshots omit this field.
+See the [retry policy](/api/operators#retry).
+
 ### Error guards
 
 Narrow `$error` / `finished.fail` payloads with typed guards instead of `instanceof` + casts:
@@ -200,7 +243,7 @@ const feed = createInfiniteQuery({
 
 ## Validation (contracts)
 
-A failed contract or `validate` produces a `ValidationError`. Ordinary queries can retry validation failures. JSON writes stop after a successful HTTP response fails validation.
+A failed contract or `validate` produces a `ValidationError`. Retrying a read after validation fails requires an explicit `retry.filter`. JSON writes stop after a successful HTTP response fails validation.
 
 ```ts
 import {

@@ -6,6 +6,10 @@ A mutation is a write-flavored query: the same effect-first engine (status, retr
 concurrency, lifecycle) without cache/refresh/stale, plus a `mutate` alias.
 Concurrency defaults to `TAKE_EVERY` so independent writes don't cancel each other.
 
+Mutations ignore factory and scope retry defaults. For a write that is safe to repeat,
+set `retry` on the mutation or call [`retry(save, 1)`](/api/operators#retry).
+If the server supports idempotency keys, reuse one key across all attempts of the same write.
+
 ```ts
 import { createMutation } from 'effector-refetch';
 

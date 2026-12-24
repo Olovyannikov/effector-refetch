@@ -98,7 +98,8 @@ describe('createJsonQuery', () => {
     stub(200, { user: { id: 1, name: 'ada' }, ok: false });
     await allSettled(q.refresh, { scope });
     expect(scope.getState(q.$status)).toBe('fail');
-    expect((scope.getState(q.$error) as ValidationError).validationErrors).toEqual(['not ok']);
+    expect(scope.getState(q.$error)).toBeInstanceOf(ValidationError);
+    expect(scope.getState(q.$error)).toMatchObject({ validationErrors: ['not ok'] });
   });
 
   it('validates the response with a contract', async () => {
@@ -115,6 +116,7 @@ describe('createJsonQuery', () => {
     const scope = fork();
     await allSettled(q.start, { scope });
     expect(scope.getState(q.$status)).toBe('fail');
-    expect((scope.getState(q.$error) as ValidationError).validationErrors).toEqual(['id must be a number']);
+    expect(scope.getState(q.$error)).toBeInstanceOf(ValidationError);
+    expect(scope.getState(q.$error)).toMatchObject({ validationErrors: ['id must be a number'] });
   });
 });
