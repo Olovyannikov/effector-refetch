@@ -110,9 +110,9 @@ export class RequestError extends Error {
 }
 
 /** @internal A 2xx response already arrived. Retrying could repeat a write. */
-export class JsonResponseError extends RequestError {
-  constructor(cause: unknown) {
-    const malformed = cause instanceof SyntaxError;
+export class ResponseBodyError extends RequestError {
+  constructor(cause: unknown, json: boolean) {
+    const malformed = json && cause instanceof SyntaxError;
     super(malformed ? 'Invalid JSON response' : 'Failed to read response body', {
       reason: malformed ? 'parse' : 'body',
       cause,

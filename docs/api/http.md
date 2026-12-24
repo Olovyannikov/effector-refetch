@@ -164,6 +164,48 @@ const userNameQuery = createJsonQuery<{ id: number }, { user: User }, string>({
 });
 ```
 
+### Response formats
+
+Choose `response.format` on a query or mutation. For a reusable request effect, pass
+`format` in the second argument. The selected reader runs on successful responses
+before the contract, `validate` and `mapData`. The response's `Content-Type` does
+not switch readers.
+
+| `ResponseFormat` | Decoded value    | Empty body on HTTP 200 |
+| ---------------- | ---------------- | ---------------------- |
+| `json` (default) | JSON result type | Parse error            |
+| `text`           | `string`         | `''`                   |
+| `blob`           | `Blob`           | Zero-byte blob         |
+| `arrayBuffer`    | `ArrayBuffer`    | Zero-length buffer     |
+
+HTTP 204 and 205 yield `null` for every format. TypeScript includes it in the inferred
+text and binary results. If you supply an explicit result type, include `null` for
+these formats, for example `createJsonQuery<number, string | null>`.
+
+```ts
+import { createJsonQuery, createJsonMutation, createJsonRequestFx } from 'effector-refetch';
+
+const notes = createJsonQuery({
+  request: { url: '/release-notes' },
+  response: { format: 'text' },
+  mapData: ({ result }) => result?.trim() ?? '',
+});
+
+const invoice = createJsonMutation({
+  request: { url: '/invoices', body: (orderId: number) => ({ orderId }) },
+  response: { format: 'blob' },
+});
+
+const downloadFx = createJsonRequestFx({ url: '/export' }, { format: 'arrayBuffer' });
+```
+
+The invoice request still sends JSON. On an HTTP error, all formats attempt to read
+JSON into `RequestError.data` and preserve the status even if that read fails.
+
+Keep binary values in memory or convert them to a JSON-safe representation before
+using JSON storage or transferring SSR state. JSON serialization loses the bytes
+of a raw `Blob` or `ArrayBuffer`.
+
 ### Sourced fields (reactive, fork-correct)
 
 Any request field can also be read from a `Store` — handy for an auth token or base URL that

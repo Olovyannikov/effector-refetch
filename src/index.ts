@@ -14,6 +14,7 @@ export {
   HTTP_METHODS,
   type HttpMethod,
   type JsonRequest,
+  type ResponseFormat,
   type Sourced,
   type CreateJsonQueryConfig,
   type CreateJsonMutationConfig,

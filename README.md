@@ -390,6 +390,12 @@ export const createUser = createJsonMutation<NewUser, User>({
 `createJsonRequestFx(request)` exposes the same declarative request as a reusable
 **effect** you can drop into `createQuery` / `createMutation` / `createInfiniteQuery`.
 
+The default success format is `json`. For text or binary endpoints, set
+`response: { format: 'text' }` on a query or mutation, or pass
+`{ format: 'arrayBuffer' }` as the second argument to `createJsonRequestFx`.
+[`blob` is also supported](https://olovyannikov.github.io/effector-refetch/api/http#response-formats).
+All formats return `null` for HTTP 204 and 205.
+
 ## Framework bindings
 
 A query implements effector's `@@unitShape` protocol, so you can pass it straight
