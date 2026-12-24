@@ -95,9 +95,13 @@ For a regular query, `update` evicts the raw response for the
 
 ## optimisticUpdate
 
-An accepted mutation immediately adds an edit to the current record’s `$data`.
-If the server echoes a client ID, use it to recognize an insert that already
-appears in a refreshed list.
+`applyOn` controls when the optimistic edit appears in `$data`.
+
+- `'accept'` (default) shows it as soon as the mutation is accepted, even behind a barrier or in a queue.
+- `'execute'` waits for the first effect attempt. Retries reuse the edit. If the run is cancelled before execution, no edit appears, even with `rollbackOnFailure: false`.
+
+Both modes capture the displayed record and the edit order at acceptance.
+Use `isApplied` to recognize an insert that already appears in a refreshed list.
 
 ```ts
 import { optimisticUpdate } from 'effector-refetch';

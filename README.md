@@ -214,7 +214,9 @@ import { update, optimisticUpdate } from 'effector-refetch';
 update({ query: todosQuery, on: addTodo, fn: ({ data, result }) => [...(data ?? []), result] });
 ```
 
-Optimistic update: apply immediately on `start`, roll back on failure, optionally reconcile on success:
+By default, `optimisticUpdate` shows the edit as soon as the mutation is accepted.
+Set `applyOn: 'execute'` to wait for the first effect attempt, for example when a
+write is queued or a barrier is locked.
 
 ```ts
 optimisticUpdate({

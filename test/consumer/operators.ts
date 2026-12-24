@@ -116,6 +116,16 @@ keepFresh(save, { source: createStore(false) });
 update({ query: name, on: save, fn: ({ data, result }) => data.toUpperCase() + result.name });
 optimisticUpdate({ query: user, on: save, update: ({ data, params }) => ({ name: data.name, id: params }) });
 
+optimisticUpdate({
+  query: user,
+  on: save,
+  applyOn: 'execute',
+  update: ({ data, params }) => ({ ...data, id: params }),
+});
+optimisticUpdate({ query: name, on: save, applyOn: 'accept', update: ({ data }) => data });
+// @ts-expect-error only acceptance and execution are supported
+optimisticUpdate({ query: name, on: save, applyOn: 'settle', update: ({ data }) => data });
+
 // @ts-expect-error a patch cannot clear seeded data
 update({ query: name, on: save, fn: () => null });
 // @ts-expect-error an optimistic patch cannot clear seeded data
