@@ -100,7 +100,7 @@ characterQuery.start(1); // origin loads automatically when the character resolv
 - **`structuralSharing`** — preserve referential identity of unchanged parts of the result (fewer re-renders).
 - **`barrier`** — gate execution on a [barrier](#barriers-auth--offline) (e.g. pause during a token refresh).
 - **`contract` / `validate`** — [validate the response](#validation-contracts) before it hits the stores.
-- **`mapData` / `mapError`** — normalize result / error before they hit the stores.
+- **`mapData` / `mapError`** — infer the public result and failure types. The effect keeps its original types. Retry filters and fallback callbacks receive raw failures.
 - **`source` / `mapParams`** — [map public params into the effect's params](#params-mapping-source--mapparams) before every run (the `attach` idiom, abort-safe).
 
 #### Params mapping (`source` / `mapParams`)

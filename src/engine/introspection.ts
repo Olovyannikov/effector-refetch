@@ -22,7 +22,7 @@ export interface IntrospectionContext<Params, Error> {
   runFx: Effect<
     { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
     any,
-    Error
+    any
   >;
   cacheHit: Event<{ params: Params; result: unknown }>;
   lookupDone: Event<{ fresh: boolean; params: Params; entry: unknown }>;

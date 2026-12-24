@@ -45,7 +45,7 @@ export interface UseQuerySolidResult<Params, Mapped, Error, Data = Mapped | null
  * query explicit and SSR-friendly.
  */
 export function useQuery<Params, Result, Error, Mapped, Data>(
-  query: Query<Params, Result, Error, Mapped, Data, any>,
+  query: Query<Params, Result, Error, Mapped, Data, any, any>,
   options?: UseQueryOptions,
 ): UseQuerySolidResult<Params, Mapped, Error, Data> {
   const state = useUnit({

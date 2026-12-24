@@ -27,7 +27,8 @@ import type {
   ConcurrencyStrategy,
   CreateQueryConfig,
   CreateQueryHandlerConfig,
-  Query,
+  QueryOutput,
+  ExposedError,
   QueryCache,
   QueryCacheEntry,
   SourcedConfig,
@@ -96,13 +97,14 @@ interface ExecDone<P, R> extends Run<P> {
  *
  * Effective value = sourced store ?? constant ?? query defaults ?? built-in.
  */
-export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result>(
+export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
   config:
-    | CreateQueryConfig<Params, Result, Error, Mapped>
-    | CreateQueryHandlerConfig<Params, Result, Error, Mapped>,
+    | CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError>
+    | CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError>,
   sourced: SourcedConfig = {},
   runtimeOnly = false,
-): Query<Params, Result, Error, Mapped> {
+): QueryOutput<Params, Result, Error, Mapped, MappedError> {
+  type PublicError = ExposedError<Error, MappedError>;
   const effectFx =
     'effect' in config ? config.effect : (createEffect(config.handler) as Effect<Params, Result, Error>);
 
@@ -132,14 +134,20 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   const parser = config.contract && 'parse' in config.contract ? config.contract : null;
   const mapData = config.mapData ?? (({ result }) => result as unknown as Mapped);
-  const mapError = config.mapError ?? (({ error }) => error);
-  // a throwing user mapError must not kill the failure flow — fall back to the raw error
-  const mapErrorSafe = (error: Error, params: Params): Error => {
+  // Keep policy decisions raw. Map each failure once at the observation boundary
+  // so stores, inspection, lifecycle events and joined callers share its identity.
+  const exposeFailure = <F extends { error: Error; params: Params }>(failure: F) => {
+    const { error, params, ...run } = failure;
+    let exposed: Error | MappedError = error;
     try {
-      return mapError({ error, params });
+      if (config.mapError) {
+        const value = config.mapError({ error, params });
+        if (value !== undefined) exposed = value;
+      }
     } catch {
-      return error;
+      // Preserve the original failure if user code throws.
     }
+    return { ...run, params, error: exposed as PublicError };
   };
 
   // Keep the existing public store sids independent of cache key migration.
@@ -938,9 +946,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   $latest.on(tagged, (_, { params }) => ({ params: params ?? null }));
 
   // ---- failure / retry ----
-  const finalFail = createEvent<Invocation & { params: Params; mapped: unknown; error: Error }>(
+  const terminalFailure = createEvent<Invocation & { params: Params; mapped: unknown; error: Error }>(
     evName('finalFail'),
   );
+  const finalFail = terminalFailure.map(exposeFailure);
   // unified failure stream: transport failures + validation failures
   const failed = createEvent<Run<Params> & { error: Error; confirmedWrite?: boolean }>(evName('failed'));
 
@@ -999,9 +1008,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       filter: (s, { params }) => !!params.recovered && currentIn(s, params),
       fn: (_, { params: { result: _result, ...run } }) => ({
         ...run,
-        error: mapErrorSafe(run.originalError as Error, run.params),
+        error: run.originalError as Error,
       }),
-      target: finalFail,
+      target: terminalFailure,
     });
   } else {
     sample({ clock: runFx.doneData, target: decoded });
@@ -1062,18 +1071,21 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clock: barrierWaitFx.fail,
     source: runState,
     filter: (s, { params }) => currentIn(s, params.run),
-    fn: (_, { params: { run }, error }) => ({ ...run, error: mapErrorSafe(error as Error, run.params) }),
-    target: finalFail,
+    fn: (_, { params: { run }, error }) => ({ ...run, error: error as Error }),
+    target: terminalFailure,
   });
 
-  sample({ clock: prepared.filterMap((a) => (a.kind === 'error' ? a.run : undefined)), target: finalFail });
+  sample({
+    clock: prepared.filterMap((a) => (a.kind === 'error' ? a.run : undefined)),
+    target: terminalFailure,
+  });
 
   // a run whose mapParams threw fails immediately (it never started executing)
   sample({
     clock: requested,
     filter: (r) => r.broken != null,
     fn: (r) => ({ ...r, error: r.broken as Error }),
-    target: finalFail,
+    target: terminalFailure,
   });
 
   const failSource = { ...runState, timesSrc: $retryTimesSrc };
@@ -1109,7 +1121,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           // A throwing fallback surfaces the original failure, even for silent SWR.
         }
       }
-      const failure = { runId, callers, params, mapped, error: mapErrorSafe(f.error, params) };
+      const failure = { runId, callers, params, mapped, error: f.error };
       return !fallback && f.swr && options.cache?.swrSilent ? { silent: failure } : { final: failure };
     },
   });
@@ -1123,9 +1135,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     .on(runFx, (active, run) => updateRun(active, run, { fetching: true }))
     .on(scheduleRetry, (active, run) => updateRun(active, run, { fetching: false }));
   sample({ clock: failVerdict.filterMap((v) => v.recovered), target: recovery });
-  sample({ clock: failVerdict.filterMap((v) => v.final), target: finalFail });
+  sample({ clock: failVerdict.filterMap((v) => v.final), target: terminalFailure });
   // Silent revalidation errors still reach observers and startAsync.
-  const silentFail = failVerdict.filterMap((v) => v.silent);
+  const silentFail = failVerdict.filterMap((v) => v.silent).map(exposeFailure);
   // Retry the same reserved run. Only terminal outcomes advance a queue.
   sample({
     clock: scheduleRetry,
@@ -1143,11 +1155,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     target: dispatch,
   });
 
+  const exposedRetry = scheduleRetry.map(exposeFailure);
   // surface intermediate (retried) failures only when suppression is off
   const intermediateFail = sample({
-    clock: scheduleRetry,
+    clock: exposedRetry,
     filter: () => options.retry?.suppress === false,
-    fn: ({ params, error }) => ({ params, error: mapErrorSafe(error, params) }),
+    fn: ({ params, error }) => ({ params, error }),
     name: evName('intermediateFail'),
   });
 
@@ -1172,7 +1185,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         return { fail: { ...run, error: error as Error } };
       }
     });
-    sample({ clock: outcome.filterMap((value) => value.fail), target: finalFail });
+    sample({ clock: outcome.filterMap((value) => value.fail), target: terminalFailure });
     return outcome.filterMap((value) => value.done);
   };
   const dataAccepted = mapDataSafe(acceptedDone);
@@ -1182,7 +1195,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // ---- state stores ----
   const snapshots = [dataAccepted, dataRecovered, dataCacheHit, dataStale];
-  const { $status, $error, $stable, $active } = lifecycle<Error, Params>(ser, {
+  const { $status, $error, $stable, $active } = lifecycle<PublicError, Params>(ser, {
     start: proceed,
     done: snapshots,
     fail: finalFail,
@@ -1351,7 +1364,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     dataParams: $dataParams,
     errorParams: $errorParams,
   };
-  const $state = combine(stateFields, (s) => s as QueryState<Params, Mapped, Error>);
+  const $state = combine(stateFields, (s) => s as QueryState<Params, Mapped, PublicError>);
 
   // ---- finished / lifecycle wiring ----
   // the mapped events carry the SAME object instance that landed in $data
@@ -1397,13 +1410,13 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // ---- introspection (devtools / logger) ----
   const inspect = {
-    ...setupIntrospection<Params, Error>({
+    ...setupIntrospection<Params, PublicError>({
       requested,
       runFx,
       cacheHit,
       lookupDone: lookupFx.doneData.filterMap((value) => value ?? undefined),
       lookupFail: lookupFx.fail,
-      scheduleRetry,
+      scheduleRetry: exposedRetry,
       evName,
     }),
     done: finishedDone,
@@ -1413,7 +1426,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // ---- imperative start (startAsync) ----
   // eslint-disable-next-line effector/enforce-effect-naming-convention -- public API name
-  const startAsync = createEffect<Params, Mapped, Error | AbortError>({
+  const startAsync = createEffect<Params, Mapped, PublicError | AbortError>({
     name: evName('startAsync'),
     handler: (params) =>
       new Promise<Mapped>((resolve, reject) => {
@@ -1426,10 +1439,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // A shared execution has one legacy finished event, but every public
   // caller gets its own params and id. Suspense listeners add no extra runs.
-  const settled = createEvent<RunSettled<Params, Mapped, Error>>(evName('settled'));
+  const settled = createEvent<RunSettled<Params, Mapped, PublicError>>(evName('settled'));
   type Terminal = Invocation & { params: Params } & (
       | { result: Mapped; recovered?: boolean }
-      | { error: Error }
+      | { error: PublicError }
       | { reason: AbortReason }
     );
   const settleFx = createEffect({
@@ -1446,7 +1459,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       const notify = (kind: Parameters<Caller>[0], value: unknown) => {
         for (const callback of callers?.splice(0) ?? []) callback(kind, value);
       };
-      let payload: RunOutcome<Mapped, Error>;
+      let payload: RunOutcome<Mapped, PublicError>;
       if ('reason' in outcome) {
         const { reason } = outcome;
         if (callers?.length) notify('discarded', new AbortError(reason));

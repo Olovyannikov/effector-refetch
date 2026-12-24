@@ -25,19 +25,45 @@ const { error, isFail } = useQuery(userQuery);
 
 ## Нормализация через `mapError`
 
-Приведите сырые сбои к форме, понятной вашему UI, ещё до попадания в `$error`:
+Верните из `mapError` ошибку в удобной для интерфейса форме. TypeScript выведет её тип
+для запросов, мутаций, HTTP-хелперов и пагинации. В `params` приходят публичные параметры,
+даже когда `mapParams` меняет аргумент эффекта.
 
 ```ts
-const userQuery = createQuery({
-  effect: fetchUserFx,
+import { createJsonQuery, isHttpError, type ErrorOf } from 'effector-refetch';
+
+const userQuery = createJsonQuery({
+  request: { url: (id: number) => `/users/${id}` },
   mapError: ({ error, params }) => ({
-    code: (error as RequestError).status ?? 0,
-    message: error instanceof Error ? error.message : 'Unknown error',
+    code: isHttpError(error) ? error.status : 0,
+    message: isHttpError(error, 404) ? 'Пользователь не найден' : 'Запрос не выполнен',
     userId: params,
   }),
 });
-// теперь userQuery.$error — Store<{ code; message; userId } | null>
+
+type UserFailure = ErrorOf<typeof userQuery>;
+// { code: number; message: string; userId: number }
 ```
+
+Одно и то же значение попадает в `$error`, ветку ошибки в `$state`, события
+`finished.fail`, `inspect.fail`, `settled` со статусом `fail` и в отклонённые промисы
+`startAsync` или `mutateAsync`. Отменённые вызовы по-прежнему получают `AbortError`.
+При пагинации преобразование действует для ошибок страниц, сторов по направлениям
+и `refetchAll`.
+
+Эффект, `retry.filter` и `fallback` работают с исходной ошибкой. При каждом запланированном
+повторе `inspect.retry` получает преобразованное значение, даже если промежуточные
+ошибки скрыты в `$error`. При тихом фоновом обновлении наблюдатели и асинхронные
+вызовы получают преобразованную ошибку, а на экране остаётся успешный результат.
+
+Используйте чистую синхронную функцию. В `mapError` могут попасть ошибки валидации
+и исключения из `mapParams` или `mapData`. Проверяйте вид ошибки перед чтением
+HTTP-полей. Если функция бросит исключение или вернёт `undefined`, библиотека
+передаст вызывающему коду исходную ошибку.
+
+При SSR передаются только поддерживаемые поля ошибки. Пользовательские поля вроде
+`userId` остаются локальными. После гидратации используйте `$errorParams` для получения
+параметров неудачного запроса. Удаляйте конфиденциальные данные из сообщений об ошибках.
 
 ## Типизированные транспортные ошибки
 

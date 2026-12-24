@@ -45,7 +45,7 @@ export interface UseQueryResult<Params, Mapped, Error, Data = Mapped | null> {
  * effect), keeping the query explicit and SSR-friendly.
  */
 export function useQuery<Params, Result, Error, Mapped, Data>(
-  query: Query<Params, Result, Error, Mapped, Data, any>,
+  query: Query<Params, Result, Error, Mapped, Data, any, any>,
   options?: UseQueryOptions,
 ): UseQueryResult<Params, Mapped, Error, Data> {
   const state = useUnit({
@@ -122,7 +122,7 @@ const readKey = (params: unknown, mapped: unknown) => stableStringify({ params, 
 
 /** Client Suspense reads share pending work within a fork and parameter key. */
 export function useSuspenseQuery<Params, Result, Error, Mapped>(
-  query: Query<Params, Result, Error, Mapped, any, any>,
+  query: Query<Params, Result, Error, Mapped, any, any, any>,
   ...args: [Params] extends [void] ? [] : [Params]
 ): Mapped {
   const scope = useProvidedScope();

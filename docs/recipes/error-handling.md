@@ -25,19 +25,43 @@ const { error, isFail } = useQuery(userQuery);
 
 ## Normalizing errors with `mapError`
 
-Turn raw failures into a shape your UI understands before they ever reach `$error`:
+Return the error shape your UI needs. TypeScript infers it from `mapError` on queries,
+mutations, JSON helpers and infinite queries. The mapper receives the public params,
+including when `mapParams` changes the input sent to the effect.
 
 ```ts
-const userQuery = createQuery({
-  effect: fetchUserFx,
+import { createJsonQuery, isHttpError, type ErrorOf } from 'effector-refetch';
+
+const userQuery = createJsonQuery({
+  request: { url: (id: number) => `/users/${id}` },
   mapError: ({ error, params }) => ({
-    code: (error as RequestError).status ?? 0,
-    message: error instanceof Error ? error.message : 'Unknown error',
+    code: isHttpError(error) ? error.status : 0,
+    message: isHttpError(error, 404) ? 'User not found' : 'Request failed',
     userId: params,
   }),
 });
-// userQuery.$error is now Store<{ code; message; userId } | null>
+
+type UserFailure = ErrorOf<typeof userQuery>;
+// { code: number; message: string; userId: number }
 ```
+
+The same mapped value reaches `$error`, the failed branch of `$state`, `finished.fail`,
+`inspect.fail`, failed `settled` events and callers of `startAsync` or `mutateAsync`.
+Discarded calls still reject with `AbortError`. Infinite queries use the mapped error
+for page failures, directional error stores and `refetchAll`.
+
+The effect, `retry.filter` and `fallback` receive the original failure. Each scheduled
+retry emits a mapped `inspect.retry`, even if the operation hides intermediate failures
+from `$error`. A silent background refresh still reports its mapped failure to observers
+and async callers while keeping the previous successful state visible.
+
+Keep `mapError` synchronous and pure. Validation errors and exceptions from `mapParams`
+and `mapData` can also reach it. Use guards before reading transport-specific fields.
+If the mapper throws or returns `undefined`, callers receive the original failure.
+
+SSR still transfers only the supported error fields. A custom property such as
+`userId` stays local. Use `$errorParams` for the failed input after hydration and
+keep sensitive data out of error messages.
 
 ## Typed transport errors
 

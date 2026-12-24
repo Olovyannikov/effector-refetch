@@ -45,7 +45,7 @@ to observe attempts and cache reads.
 - **`structuralSharing`** — preserve referential identity of unchanged parts of the result (fewer re-renders).
 - **`placeholderData`** — a value or `(prev) => …` shown while there's no real data; `$isPlaceholderData` is `true` until the first real result. Unlike `initialData`, it's not treated as cached.
 - **`initialData`** sets the starting `$data` value. The store keeps the result type after `mapData`, even with `mapParams`. If the result itself includes `null`, it stays nullable. `setData`, `updateData`, `getQueryData`, `setQueryData`, `update` and `optimisticUpdate` use the store's data type.
-- **`mapData` / `mapError`** — normalize result / error before the stores.
+- **`mapData` / `mapError`** — change the public result and error types. The original effect keeps its own types. See [error handling](/recipes/error-handling).
 - **`source` / `mapParams`** — map public params (+ `source` store values, read fork-correctly) into the effect's params before every run (see [Params mapping](#params-mapping-source-mapparams)).
 - **`tags`** — invalidation tags: a matching [`invalidateTag(...)`](/api/mutations#invalidatetag) purges the query's cache namespace and refetches it with its last params.
 

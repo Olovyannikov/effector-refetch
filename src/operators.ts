@@ -4,6 +4,7 @@ import {
   merge,
   sample,
   type Event,
+  type EffectError,
   type EffectParams,
   type EffectResult,
   type Unit,
@@ -20,7 +21,6 @@ import type {
   CacheConfig,
   ConcurrencyStrategy,
   DelayFn,
-  ErrorOf,
   Mutation,
   ParamsOf,
   Query,
@@ -60,7 +60,10 @@ export function concurrency<Q extends Operation>(
  * fork/SSR-correct. For per-scope reactive retry use the inline `createQuery({ retry })`
  * option, which wires the store through the engine's sourced layer at creation.
  */
-export function retry<Q extends Operation>(query: Q, opts: number | RetryConfig<ErrorOf<Q>>): Q {
+export function retry<Q extends Operation>(
+  query: Q,
+  opts: number | RetryConfig<EffectError<Q['effect']>>,
+): Q {
   const cfg = typeof opts === 'number' ? { times: opts } : opts;
   const times = typeof cfg.times === 'number' ? cfg.times : (cfg.times as Store<number>).getState();
   const delay: DelayFn =
@@ -165,7 +168,7 @@ export function fallback<Q extends AnyQuery>(
   query: Q,
   value:
     | EffectResult<Q['effect']>
-    | ((ctx: { error: ErrorOf<Q>; params: ParamsOf<Q> }) => EffectResult<Q['effect']>)
+    | ((ctx: { error: EffectError<Q['effect']>; params: ParamsOf<Q> }) => EffectResult<Q['effect']>)
     | null,
 ): Q {
   const config = configOf(query);
