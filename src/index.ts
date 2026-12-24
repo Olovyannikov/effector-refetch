@@ -94,6 +94,7 @@ export {
   superstructContract,
   typedContract,
   type Contract,
+  type ParserContract,
 } from './validation';
 export { attachQueryLogger, type QueryLogEntry, type QueryLogType, type QueryLoggerOptions } from './inspect';
 export { stableStringify } from './utils';

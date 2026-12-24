@@ -1,3 +1,4 @@
+import type { ParserContract } from './validation';
 import { is } from 'effector';
 import { createBaseQuery } from './base-query';
 import { wireTagInvalidation } from './invalidate';
@@ -45,6 +46,34 @@ interface MappedWithInitial<P, EP, S extends QuerySource | undefined, R, E> exte
   mapData?: undefined;
 }
 
+type ParsedQuery<P, R, E, T, M> = (
+  | CreateQueryConfig<P, R, E, M, T>
+  | CreateQueryHandlerConfig<P, R, E, M, T>
+) & { contract: ParserContract<T> };
+interface ParsedMapped<P, EP, S extends QuerySource | undefined, R, E, T, M> extends CreateQueryMappedConfig<
+  P,
+  EP,
+  S,
+  R,
+  E,
+  M,
+  T
+> {
+  contract: ParserContract<T>;
+}
+interface ParsedMappedInitial<P, EP, S extends QuerySource | undefined, R, E, T, M> extends ParsedMapped<
+  P,
+  EP,
+  S,
+  R,
+  E,
+  T,
+  M
+> {
+  initialData: M;
+  mapData: (ctx: { result: T; params: P }) => M;
+}
+
 /**
  * Build a query on top of a real effect, then apply the inline `concurrency` /
  * `retry` / `cache` options. Constants go through the standalone operators
@@ -62,6 +91,24 @@ interface MappedWithInitial<P, EP, S extends QuerySource | undefined, R, E> exte
 // context-sensitive `mapData` inference intact, and the mapData/no-mapData split
 // gives `Mapped` the right inference candidates: a bare `initialData: null` types
 // against `Result` instead of collapsing the store type to `null`.
+export function createQuery<P, EP, R, T, E = unknown, M = T, S extends QuerySource | undefined = undefined>(
+  config: ParsedMappedInitial<P, EP, S, R, E, T, M>,
+): Query<P, R, E, M, M, EP>;
+export function createQuery<P, EP, R, T, E = unknown, M = T, S extends QuerySource | undefined = undefined>(
+  config: ParsedMapped<P, EP, S, R, E, T, M> & { initialData: NoInfer<M> },
+): Query<P, R, E, M, M, EP>;
+export function createQuery<P, EP, R, T, E = unknown, M = T, S extends QuerySource | undefined = undefined>(
+  config: ParsedMapped<P, EP, S, R, E, T, M>,
+): Query<P, R, E, M, M | null, EP>;
+export function createQuery<P, R, T, E = unknown, M = T>(
+  config: ParsedQuery<P, R, E, T, M> & { initialData: M; mapData: (ctx: { result: T; params: P }) => M },
+): Query<P, R, E, M, M>;
+export function createQuery<P, R, T, E = unknown, M = T>(
+  config: ParsedQuery<P, R, E, T, M> & { initialData: NoInfer<M> },
+): Query<P, R, E, M, M>;
+export function createQuery<P, R, T, E = unknown, M = T>(
+  config: ParsedQuery<P, R, E, T, M>,
+): Query<P, R, E, M>;
 export function createQuery<
   Params,
   EffectParams,
@@ -159,7 +206,7 @@ export function buildQuery<Params, Result, Error, Mapped = Result>(
   const { contract, validate } = config;
   if (contract || validate) {
     const checks: Array<(result: unknown, params: Params) => string[] | null> = [];
-    if (contract) {
+    if (contract && !('parse' in contract)) {
       checks.push((result) => (contract.isData(result) ? null : contract.getErrorMessages(result)));
     }
     if (validate) {

@@ -33,7 +33,7 @@ import type {
   SourcedConfig,
 } from './types';
 import { AbortError } from './abort';
-import { ValidationError } from './validation';
+import { ValidationError, parseResponse, asValidationError } from './validation';
 import { confirmedWrites, provideAbortSignal, RequestError, takeAbortSignal } from './request';
 import { $queryCache } from './cache';
 import { $queryDefaults, type QueryDefaults } from './defaults';
@@ -81,6 +81,7 @@ interface Run<P> extends Invocation {
 }
 interface ExecDone<P, R> extends Run<P> {
   confirmedWrite: boolean;
+  raw?: R;
   result: R;
 }
 
@@ -129,6 +130,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     : createStore(null);
   const mapOf = (params: Params, src: unknown): unknown => (mapFn ? mapFn(params, src) : params);
 
+  const parser = config.contract && 'parse' in config.contract ? config.contract : null;
   const mapData = config.mapData ?? (({ result }) => result as unknown as Mapped);
   const mapError = config.mapError ?? (({ error }) => error);
   // a throwing user mapError must not kill the failure flow — fall back to the raw error
@@ -591,14 +593,15 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const staleServe = createEvent<{ params: Params; mapped: unknown; result: Result }>(evName('staleServe'));
   // Invalid cache candidates are misses. Only a foreground request reports
   // validation failures through the public query lifecycle.
-  const validationErrors = (result: unknown, params: Params) => {
+  const validationError = (result: unknown, params: Params) => {
     try {
-      return options.validate?.(result, params) ?? null;
+      const messages = options.validate?.(result, params);
+      return messages ? new ValidationError(messages, result) : null;
     } catch (e) {
-      return [e instanceof globalThis.Error ? e.message : String(e)];
+      return asValidationError(e, result);
     }
   };
-  const validForCache = (result: unknown, params: Params) => validationErrors(result, params) === null;
+  const validForCache = (result: unknown, params: Params) => validationError(result, params) === null;
 
   // The fork override and explicit adapters own their entries exclusively.
   // Read the automatic store inside the scoped effect before its first await.
@@ -613,7 +616,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     cacheVersion?: CacheVersion;
   };
   const cacheInputs = { stale: $staleAfterSrc, defs: $queryDefaults };
-  const lookup = async ({ params, mapped, staleAfter, cacheVersion: version }: Lookup) => {
+  const lookup = async (
+    { params, mapped, staleAfter, cacheVersion: version }: Lookup,
+    signal = NEVER_ABORTED,
+  ) => {
     const miss = { params, entry: null, fresh: false, key: undefined };
     const cfg = options.cache;
     const storage = storageOf();
@@ -634,7 +640,18 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     const entry = storage ? await storage.get(key) : (local ?? null);
     if (state && !sameVersion(version, state.version, key)) return miss;
     const trusted = local && !local.restored;
-    const hit = entry && (trusted || validForCache(entry.value, params)) ? entry : null;
+    if (!entry) return miss;
+    // Keep storage and explicit reads raw. Each visible hit decodes the wire
+    // value, including trusted local entries that have already been validated.
+    let decoded = entry.value;
+    if (parser) {
+      try {
+        decoded = await parseResponse(parser, entry.value, signal);
+      } catch {
+        return miss;
+      }
+    }
+    const hit = (trusted && !parser) || validForCache(decoded, params) ? { ...entry, decoded } : null;
     return {
       params,
       key,
@@ -644,7 +661,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   };
   const lookupFx = createEffect({
     name: evName('lookupFx'),
-    handler: (request: Lookup & { run: Scheduled }) => lookup(request),
+    handler: (request: Lookup & { run: Scheduled }) => {
+      if (!parser) return lookup(request);
+      const { controller, release } = occupy($runRegistry.getState(), request.run.runId);
+      return lookup(request, controller.signal).finally(release);
+    },
   });
   sample({ clock: ready, filter: (r) => !options.cache || r.skipLookup, target: toExec });
   sample({
@@ -696,13 +717,13 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({
     clock: lookedUp,
     filter: ({ fresh }) => fresh,
-    fn: ({ run, entry }) => ({ ...run, result: entry!.value as Result, storedAt: entry!.storedAt }),
+    fn: ({ run, entry }) => ({ ...run, result: entry!.decoded as Result, storedAt: entry!.storedAt }),
     target: cacheHit,
   });
   sample({
     clock: lookedUp,
     filter: ({ swr }) => swr,
-    fn: ({ run, entry }) => ({ params: run.params, mapped: run.mapped, result: entry!.value as Result }),
+    fn: ({ run, entry }) => ({ params: run.params, mapped: run.mapped, result: entry!.decoded as Result }),
     target: staleServe,
   });
   sample({
@@ -732,10 +753,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   };
   const setFx = createEffect({
     name: evName('setFx'),
-    handler: (p: { mapped: unknown; result: Result; cacheVersion?: CacheVersion }) => {
+    handler: (p: { mapped: unknown; result: Result; raw?: Result; cacheVersion?: CacheVersion }) => {
       if (!options.cache) return;
       const key = cacheKeyOf(options.cache, p.mapped);
-      if (sameVersion(p.cacheVersion, cacheVersion(), key)) return writeKey(key, p.result);
+      if (sameVersion(p.cacheVersion, cacheVersion(), key))
+        return writeKey(key, 'raw' in p ? (p.raw as Result) : p.result);
     },
   });
   sample({
@@ -782,9 +804,29 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     const readFx = createEffect<Params, Hit, unknown>(read);
     const writeFx = createEffect<{ params: Params; value: Result }, void, unknown>(({ params, value }) => {
       const key = keyOf(params);
-      const errors = validationErrors(value, params);
-      if (errors) throw new ValidationError(errors, value);
-      return writeKey(key, value, true);
+      const commit = (decoded: Result) => {
+        const error = validationError(decoded, params);
+        if (error) throw error;
+        return writeKey(key, value, true);
+      };
+      if (!parser) return commit(value);
+      const version = cacheVersion();
+      const source = $mapSrc.getState();
+      const token = epoch();
+      const finish = scopeBind(
+        (decoded: Result) => {
+          if (
+            cacheLocked() ||
+            token !== epoch() ||
+            !Object.is(source, $mapSrc.getState()) ||
+            !sameVersion(version, cacheVersion(), key)
+          )
+            throw new Error('Cache write invalidated');
+          return commit(decoded);
+        },
+        { safe: true },
+      );
+      return parseResponse(parser, value, NEVER_ABORTED).then(finish);
     });
     const removeFx = createEffect<Params, void, unknown>((params) => removeKey(keyOf(params)));
     return { read: readFx, write: writeFx, remove: removeFx };
@@ -812,13 +854,17 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({ clock: prefetchWaitFx.done, fn: ({ params }) => params, target: warm });
   const currentWarm = warm.filter({ fn: currentCache });
   sample({ clock: currentWarm, filter: cacheLocked, target: prefetchWaitFx });
-  const prefetchLookupFx = createEffect({ name: evName('prefetchLookupFx'), handler: lookup });
+  const prefetchLookupFx = createEffect({
+    name: evName('prefetchLookupFx'),
+    handler: (req: Lookup) => lookup(req),
+  });
   const prefetchRunFx = createEffect({
     name: evName('prefetchRunFx'),
-    handler: async (req: Lookup) => ({
-      ...req,
-      result: await callEffect(req.mapped, NEVER_ABORTED),
-    }),
+    handler: async (req: Lookup) => {
+      const raw = await callEffect(req.mapped, NEVER_ABORTED);
+      const result = parser ? await parseResponse(parser, raw, NEVER_ABORTED) : raw;
+      return { ...req, raw, result };
+    },
   });
   sample({
     clock: currentWarm,
@@ -891,28 +937,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // `undefined`, and `null` is a DIFFERENT cache key).
   $latest.on(tagged, (_, { params }) => ({ params: params ?? null }));
 
-  // ---- result acceptance (concurrency) ----
-  sample({
-    clock: runFx.done,
-    source: runState,
-    filter: (s, { result }) => currentIn(s, result),
-    fn: (_s, { result }) => result,
-    target: rawDone,
-  });
-  // fillOnAbort: a superseded run that was allowed to finish still warms the cache
-  // (validation permitting) — only its connection to $data/status was severed
-  sample({
-    clock: runFx.done,
-    source: runState,
-    filter: (s, { result }) =>
-      !!options.cache?.fillOnAbort &&
-      !currentIn(s, result) &&
-      result.runId > s.cancelledThrough &&
-      validForCache(result.result, result.params),
-    fn: (_, { result }) => result,
-    target: setFx,
-  });
-
   // ---- failure / retry ----
   const finalFail = createEvent<Invocation & { params: Params; mapped: unknown; error: Error }>(
     evName('finalFail'),
@@ -920,25 +944,109 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   // unified failure stream: transport failures + validation failures
   const failed = createEvent<Run<Params> & { error: Error; confirmedWrite?: boolean }>(evName('failed'));
 
+  // ---- result acceptance (concurrency) ----
+  // Parsing holds the run's queue slot but is no longer a transport attempt.
+  // Keep the original value alongside the decoded result for cache writes.
+  type Candidate = ExecDone<Params, Result> & { recovered?: boolean; originalError?: Error };
+  const recovery = createEvent<Candidate>();
+  const recovered = createEvent<Candidate>();
+  const decoded = createEvent<ExecDone<Params, Result>>(evName('decoded'));
+  if (parser) {
+    const parseFx = attach({
+      source: $runRegistry,
+      name: evName('parseFx'),
+      effect: async (reg, run: Candidate) => {
+        const { controller, release } = occupy(reg, run.runId);
+        try {
+          const result = await parseResponse(parser, run.result, controller.signal);
+          return { ...run, raw: run.result, result };
+        } finally {
+          release();
+        }
+      },
+    });
+    $activeRuns.on(parseFx, (active, run) => updateRun(active, run, { fetching: false }));
+    sample({
+      clock: runFx.doneData,
+      source: runState,
+      filter: (s, run) =>
+        currentIn(s, run) || (!!options.cache?.fillOnAbort && run.runId > s.cancelledThrough),
+      fn: (_, run) => run,
+      target: parseFx,
+    });
+    sample({ clock: recovery, target: parseFx });
+    sample({ clock: parseFx.doneData, filter: (run) => !run.recovered, target: decoded });
+    sample({
+      clock: parseFx.doneData,
+      source: runState,
+      filter: (s, run) => !!run.recovered && currentIn(s, run),
+      fn: (_, run) => run,
+      target: recovered,
+    });
+    sample({
+      clock: parseFx.fail,
+      filter: ({ params }) => !params.recovered,
+      fn: ({ params: { result, ...run }, error }) => ({
+        ...run,
+        error: asValidationError(error, result) as unknown as Error,
+      }),
+      target: failed,
+    });
+    // A bad fallback must not recursively trigger the retry/fallback policy.
+    sample({
+      clock: parseFx.fail,
+      source: runState,
+      filter: (s, { params }) => !!params.recovered && currentIn(s, params),
+      fn: (_, { params: { result: _result, ...run } }) => ({
+        ...run,
+        error: mapErrorSafe(run.originalError as Error, run.params),
+      }),
+      target: finalFail,
+    });
+  } else {
+    sample({ clock: runFx.doneData, target: decoded });
+    sample({ clock: recovery, target: recovered });
+  }
+
+  sample({
+    clock: decoded,
+    source: runState,
+    filter: (s, result) => currentIn(s, result),
+    fn: (_s, result) => result,
+    target: rawDone,
+  });
+  // fillOnAbort: a superseded run that was allowed to finish still warms the cache
+  // (validation permitting) — only its connection to $data/status was severed
+  sample({
+    clock: decoded,
+    source: runState,
+    filter: (s, result) =>
+      !!options.cache?.fillOnAbort &&
+      !currentIn(s, result) &&
+      result.runId > s.cancelledThrough &&
+      validForCache(result.result, result.params),
+    fn: (_, result) => result,
+    target: setFx,
+  });
+
   // validation gate: a current-run success must pass the contract / validate fn,
   // otherwise it becomes a ValidationError. Run the check ONCE
-  // per result and carry its messages (null = ok), so the contract/schema isn't
-  // re-evaluated across the two branches (and the error-message build).
+  // per result and carry the error so neither branch repeats user callbacks.
   const checked = sample({
     clock: rawDone,
-    fn: (r) => ({ ...r, errors: validationErrors(r.result, r.params) }),
+    fn: (r) => ({ ...r, invalid: validationError(r.result, r.params) }),
   });
   sample({
     clock: checked,
-    filter: ({ errors }) => errors === null,
+    filter: ({ invalid }) => invalid === null,
     target: acceptedDone,
   });
   sample({
     clock: checked,
-    filter: ({ errors }) => errors !== null,
-    fn: ({ result, errors, ...run }) => ({
+    filter: ({ invalid }) => invalid !== null,
+    fn: ({ result: _result, invalid, ...run }) => ({
       ...run,
-      error: new ValidationError(errors ?? [], result) as unknown as Error,
+      error: invalid as unknown as Error,
     }),
     target: failed,
   });
@@ -987,7 +1095,16 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       if (fallback) {
         try {
           const result = fallback({ error: f.error, params });
-          return { recovered: { runId, callers, params, mapped, result, recovered: true } };
+          const { error: originalError, ...rest } = f;
+          return {
+            recovered: {
+              ...rest,
+              confirmedWrite: !!f.confirmedWrite,
+              result,
+              recovered: true,
+              originalError,
+            },
+          };
         } catch {
           // A throwing fallback surfaces the original failure, even for silent SWR.
         }
@@ -1005,7 +1122,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   $activeRuns
     .on(runFx, (active, run) => updateRun(active, run, { fetching: true }))
     .on(scheduleRetry, (active, run) => updateRun(active, run, { fetching: false }));
-  const recovered = failVerdict.filterMap((v) => v.recovered);
+  sample({ clock: failVerdict.filterMap((v) => v.recovered), target: recovery });
   sample({ clock: failVerdict.filterMap((v) => v.final), target: finalFail });
   // Silent revalidation errors still reach observers and startAsync.
   const silentFail = failVerdict.filterMap((v) => v.silent);

@@ -327,6 +327,11 @@ createQuery({ effect: getUserFx, contract: createContract({ isData: (r) => isUse
 createQuery({ effect: getPriceFx, validate: ({ result }) => result >= 0 || ['negative price'] }); // ad-hoc
 ```
 
+Use `createContract({ parse: (raw) => Number(raw) })` for typed transformations.
+A parser can return a promise and receives `{ signal }` as its second argument.
+Schema adapters now pass their decoded output to `validate` and `mapData`.
+The effect and cache keep the raw response. See [contract parsing](https://olovyannikov.github.io/effector-refetch/api/http#parsing-and-transforming-a-response).
+
 Contracts are **structural** — the schema libraries aren't imported, you pass your
 own schema. On failure, `$error` is a `ValidationError` with `.validationErrors`.
 

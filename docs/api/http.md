@@ -308,9 +308,51 @@ createQuery({ effect: getPriceFx, validate: ({ result }) => result >= 0 || ['neg
 Contracts are **structural** — the schema libraries are not imported; you pass your own
 schema/validator. On failure, `$error` is a `ValidationError` with `.validationErrors`.
 
-`contract` and `validate` are **two fields that compose**: if both are given, the `contract` runs
-first, then `validate`, and the first failure wins. This is the intended, final design — they stay
-separate (a schema check vs. an ad-hoc predicate), not a single merged field.
+### Parsing and transforming a response
+
+Use `createContract({ parse })` to return a typed value or a promise. The parser runs
+before `validate` and `mapData`. The first failure stops the pipeline. For a query or
+mutation over an effect or handler, pass `contract` at the top level. For HTTP helpers,
+pass it in `response.contract`.
+
+```ts
+import { createContract, createJsonQuery } from 'effector-refetch';
+
+const count = createContract({
+  parse(raw) {
+    if (typeof raw !== 'string' || raw.trim() === '') throw new Error('Expected a count');
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value)) throw new Error('Expected an integer');
+    return value;
+  },
+});
+
+const stock = createJsonQuery({
+  request: { url: '/stock' },
+  response: { format: 'text', contract: count },
+  validate: ({ result }) => result >= 0 || ['Negative stock'],
+  mapData: ({ result }) => ({ available: result > 0, count: result }),
+});
+```
+
+For a response of `"42"`, the effect returns a string, `validate` receives the number
+`42`, and `stock.startAsync()` resolves to `{ available: true, count: 42 }`.
+Without `mapData`, the parsed value becomes the result.
+
+- **Async parsing.** Use `async parse(raw, { signal })` for asynchronous work. During parsing
+  the run stays pending and retains its queue position. The transport has finished.
+  Cancellation, reset or supersession discards the result even if the parser ignores
+  the signal. Pass the signal to cancellable work to stop it early.
+- **Failures.** Throw an error or reject the promise. A `ValidationError` carries
+  `validationErrors`, the rejected `value` and the original `cause` when available.
+  Use `null` to represent an empty result. Returning `undefined` fails validation.
+- **Cache and fallback.** Cache entries and `query.cache.read/write` use the raw effect
+  result. A cache hit runs the parser again on that raw value. A rejected cache entry
+  counts as a miss. A raw fallback also passes through the parser before mapping.
+- **Migration.** Zod, Standard Schema, runtypes, io-ts, superstruct and typed-contracts
+  adapters now use the value returned by the schema. Remove duplicate transformations
+  from `mapData`. Zod and Standard Schema support asynchronous schemas. A legacy
+  `{ isData, getErrorMessages }` contract preserves the original response.
 
 ::: tip @withease/contracts — no adapter needed
 
