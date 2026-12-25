@@ -18,6 +18,43 @@ const todos = createQuery({ effect: fetchTodosFx }); // retry 2 + cache by defau
 const search = createQuery({ effect: searchFx, retry: 0 }); // override: no retry
 ```
 
+## JSON queries and mutations {#json-factory}
+
+Use `factory.createJsonQuery` and `factory.createJsonMutation` with the same options
+as the [standalone JSON constructors](/api/http#createjsonquery). Per-operation options
+override factory defaults.
+
+```ts
+import { createEvent, createStore } from 'effector';
+import { createBarrier, createQueryFactory } from 'effector-refetch';
+
+type Todo = { id: number; title: string };
+const authorized = createEvent();
+const $unauthorized = createStore(true).on(authorized, () => false);
+const api = createQueryFactory({
+  barrier: createBarrier({ active: $unauthorized }),
+  cache: { staleAfter: 30_000 },
+  retry: 2,
+});
+
+const todos = api.createJsonQuery<void, Todo[]>({
+  request: { url: '/api/todos' },
+});
+const addTodo = api.createJsonMutation<string, Todo>({
+  request: { url: '/api/todos', body: (title) => ({ title }) },
+});
+```
+
+Both operations wait while `$unauthorized` is true. Firing `authorized` opens the
+barrier in the current scope. The `todos` query uses the cache and allows up to two
+retries. The `addTodo` mutation sends one POST. Set `retry` on the mutation itself
+only when the write is safe to repeat.
+
+The `api.queries` registry contains regular and JSON reads. The `api.invalidate`,
+`api.cancel` and `api.reset` events act on that group in the current scope.
+For example, calling `api.cancel()` before login cancels the waiting list request.
+The mutation still waits for login. Call `addTodo.cancel()` to cancel the write too.
+
 ## Make every query poll
 
 The motivating case — one place to give all queries a polling interval:

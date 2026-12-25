@@ -135,23 +135,24 @@ const postsQuery = createQuery({ effect: getPostsForUserFx, cache: true });
 Декларативный эндпоинт поверх глобального `fetch` (без зависимости от HTTP-клиента):
 
 ```ts
-import { createJsonQuery, HTTP_METHODS, zodContract } from 'effector-refetch';
+import { createJsonQuery, zodContract } from 'effector-refetch';
 
 export const getProductsQuery = createJsonQuery({
-  request: { url: 'https://api/products', query: ({ search }) => ({ search, limit: 20 }) },
+  request: {
+    url: 'https://api/products',
+    query: ({ search }: { search: string }) => ({ search, limit: 20 }),
+  },
   response: { contract: zodContract(ProductList) },
   concurrency: 'TAKE_LATEST',
   cache: { staleAfter: 30_000 },
 });
-
-export const createUser = createJsonQuery<NewUser, User>({
-  request: { url: 'https://api/users', method: HTTP_METHODS.POST, body: (u) => u },
-});
 ```
 
-`request`: `{ url, method?, query?, body?, headers? }`. Каждое поле — функция от параметров
-(или, для `url`, статическая строка). Abort-aware, нормализованный `RequestError`,
-опциональный контракт и все обычные опции запроса.
+В `request` задайте `url` и при необходимости `method`, `query`, `body` и `headers`.
+Запрос поддерживает `barrier`, `debug`, `refetchInterval` и `structuralSharing`.
+Через [фабрику](/ru/recipes/defaults#json-factory) можно задать общие настройки и
+управлять группой запросов. Политику чтения определяет конструктор, поэтому
+для записи используйте [createJsonMutation](#createjsonmutation), даже если явно указываете `POST`.
 
 `mapData` / `validate` тоже работают инлайном (семантика — как у `createQuery`: `mapData`
 преобразует провалидированный ответ перед `$data`, `validate` компонуется после контракта):
@@ -231,6 +232,9 @@ const userQuery = createJsonQuery<{ id: number }>({
 
 Зеркало `createJsonQuery` для записей: та же форма `request` (включая sourced-поля), по умолчанию
 `POST`, возвращает `Mutation` (без cache / refresh / stale).
+
+[Фабричная мутация](/ru/recipes/defaults#json-factory) наследует только `barrier`,
+`debug` и `concurrency`. Эти опции также доступны при прямом вызове `createJsonMutation`.
 
 ```ts
 import { createJsonMutation, HTTP_METHODS, invalidate } from 'effector-refetch';

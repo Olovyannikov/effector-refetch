@@ -2,6 +2,12 @@ import { createEvent, sample, type EventCallable, type Store } from 'effector';
 import { wireInvalidation, type InvalidationPolicy } from './invalidate';
 import { createQuery } from './create-query';
 import { createMutation } from './create-mutation';
+import {
+  createJsonQuery,
+  createJsonMutation,
+  type CreateJsonQueryConfig,
+  type CreateJsonMutationConfig,
+} from './json-query';
 import type {
   CacheConfig,
   ConcurrencyStrategy,
@@ -37,6 +43,8 @@ export interface InvalidatePayload extends InvalidationPolicy {
 export interface QueryFactory {
   createQuery: typeof createQuery;
   createMutation: typeof createMutation;
+  createJsonQuery: typeof createJsonQuery;
+  createJsonMutation: typeof createJsonMutation;
   /** Invalidate all matching queries and revalidate those that have run by default. */
   invalidate: EventCallable<InvalidatePayload | void>;
   /**
@@ -58,7 +66,7 @@ export interface QueryFactory {
 }
 
 /**
- * Bake shared defaults into `createQuery` / `createMutation`. Per-call options
+ * Share defaults across regular and JSON operations. Per-call options
  * override the defaults. This is the effector-flavored alternative to a global
  * `QueryClient` — e.g. make every query poll, or retry, by default:
  *
@@ -78,17 +86,7 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
   const reset = createEvent<void>();
   const registry: Array<Query<any, any, any, any>> = [];
 
-  function factoryQuery<Params, Result, Error = unknown, Mapped = Result>(
-    config:
-      | CreateQueryConfig<Params, Result, Error, Mapped>
-      | CreateQueryHandlerConfig<Params, Result, Error, Mapped>,
-  ): Query<Params, Result, Error, Mapped> {
-    // branch so each call hits the matching createQuery overload with full type
-    // checking (a factory config is structurally a subset of a query config)
-    const query =
-      'effect' in config
-        ? createQuery<Params, Result, Error, Mapped>({ ...defaults, ...config })
-        : createQuery<Params, Result, Error, Mapped>({ ...defaults, ...config });
+  function register<Q extends Query<any, any, any, any>>(query: Q): Q {
     registry.push(query);
     wireInvalidation(query, invalidate, (payload) =>
       payload && payload.predicate && !payload.predicate(query) ? undefined : payload || {},
@@ -101,6 +99,20 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
     return query;
   }
 
+  function factoryQuery<Params, Result, Error = unknown, Mapped = Result>(
+    config:
+      | CreateQueryConfig<Params, Result, Error, Mapped>
+      | CreateQueryHandlerConfig<Params, Result, Error, Mapped>,
+  ): Query<Params, Result, Error, Mapped> {
+    // branch so each call hits the matching createQuery overload with full type
+    // checking (a factory config is structurally a subset of a query config)
+    const query =
+      'effect' in config
+        ? createQuery<Params, Result, Error, Mapped>({ ...defaults, ...config })
+        : createQuery<Params, Result, Error, Mapped>({ ...defaults, ...config });
+    return register(query);
+  }
+
   function factoryMutation<Params, Result, Error = unknown, Mapped = Result>(
     config:
       | CreateMutationConfig<Params, Result, Error, Mapped>
@@ -111,9 +123,19 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
       : createMutation<Params, Result, Error, Mapped>({ ...mutationDefaults, ...config });
   }
 
+  function factoryJsonQuery<P, R, M, E>(config: CreateJsonQueryConfig<P, R, M, R, E>) {
+    return register(createJsonQuery<P, R, M, E>({ ...defaults, ...config }));
+  }
+
+  function factoryJsonMutation<P, R, M, E>(config: CreateJsonMutationConfig<P, R, M, R, E>) {
+    return createJsonMutation<P, R, M, E>({ ...mutationDefaults, ...config });
+  }
+
   return {
     createQuery: factoryQuery as typeof createQuery,
     createMutation: factoryMutation as typeof createMutation,
+    createJsonQuery: factoryJsonQuery as typeof createJsonQuery,
+    createJsonMutation: factoryJsonMutation as typeof createJsonMutation,
     invalidate,
     cancel,
     reset,
