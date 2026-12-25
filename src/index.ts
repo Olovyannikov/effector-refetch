@@ -136,8 +136,13 @@ export type {
   CreateMutationHandlerConfig,
   DelayFn,
   ParamsOf,
+  RawResultOf,
   ResultOf,
+  DataOf,
   ErrorOf,
+  PageOf,
+  PageParamOf,
+  ItemOf,
   Json,
   ParamsSerialize,
 } from './types';

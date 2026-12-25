@@ -100,6 +100,43 @@ const query = createQuery({
 `connectQuery` и `invalidate` исключение равносильно `false`.
 :::
 
+## Типы операций {#operation-types}
+
+Импортируйте типы из `effector-refetch` и передавайте им `typeof` операции.
+Тогда при изменении конфигурации типы обновятся вместе с ней.
+
+```ts
+import { createEffect } from 'effector';
+import { createQuery, type ParamsOf, type RawResultOf, type ResultOf, type DataOf } from 'effector-refetch';
+
+const getUserFx = createEffect((id: number) => ({ id, name: 'Ada' }));
+const user = createQuery({
+  effect: getUserFx,
+  mapParams: (key: string) => Number(key),
+  mapData: ({ result }) => result.name,
+});
+
+type Input = ParamsOf<typeof user>; // string
+type Response = RawResultOf<typeof user>; // { id: number; name: string }
+type Name = ResultOf<typeof user>; // string
+type DisplayName = DataOf<typeof user>; // string | null
+```
+
+| Тип              | Что он извлекает                                                                                          |
+| ---------------- | --------------------------------------------------------------------------------------------------------- |
+| `ParamsOf<Q>`    | Публичный параметр `start` до `mapParams`                                                                 |
+| `RawResultOf<Q>` | Результат эффекта до разбора по контракту и `mapData`, для ленты — одну страницу                          |
+| `ResultOf<Q>`    | Успешный результат `startAsync`, для ленты — весь массив страниц                                          |
+| `DataOf<Q>`      | Точный тип значения `$data`, включая кортеж из `combineQueries`                                           |
+| `ErrorOf<Q>`     | Публичную ошибку `finished.fail` после `mapError`. Отмена не добавляет `AbortError`                       |
+| `PageOf<Q>`      | Одну страницу бесконечного запроса                                                                        |
+| `PageParamOf<Q>` | Курсор или офсет одной страницы                                                                           |
+| `ItemOf<Q>`      | Элемент массива или поля `items` в результате или странице, а также элемент массива из производного стора |
+
+Если добавить в пример `initialData: ''`, тип `DisplayName` станет `string`.
+Если успешный результат сам может быть `null`, эта возможность сохранится.
+Для нестандартных страниц используйте [стор элементов](/ru/api/pagination#item-types).
+
 ## Всё состояние одним объектом: `$state`
 
 `$state` — **дискриминированный union**: матчинг по `status` сужает остальные поля,

@@ -98,6 +98,43 @@ produces a `ValidationError`. A throwing lane `key` selects the single lane.
 The `connectQuery` and `invalidate` predicates treat exceptions as `false`.
 :::
 
+## Operation types {#operation-types}
+
+Import the helpers as types from `effector-refetch`. Use `typeof user` to derive
+the input and output types directly from the query definition.
+
+```ts
+import { createEffect } from 'effector';
+import { createQuery, type ParamsOf, type RawResultOf, type ResultOf, type DataOf } from 'effector-refetch';
+
+const getUserFx = createEffect((id: number) => ({ id, name: 'Ada' }));
+const user = createQuery({
+  effect: getUserFx,
+  mapParams: (key: string) => Number(key),
+  mapData: ({ result }) => result.name,
+});
+
+type Input = ParamsOf<typeof user>; // string
+type Response = RawResultOf<typeof user>; // { id: number; name: string }
+type Name = ResultOf<typeof user>; // string
+type DisplayName = DataOf<typeof user>; // string | null
+```
+
+| Helper           | What it extracts                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------ |
+| `ParamsOf<Q>`    | Public input to `start`, before `mapParams`                                                |
+| `RawResultOf<Q>` | Effect result before contract parsing and `mapData`, or one page of a feed                 |
+| `ResultOf<Q>`    | Successful `startAsync` value, including the full page array for a feed                    |
+| `DataOf<Q>`      | Exact `$data` value, including the tuple from `combineQueries`                             |
+| `ErrorOf<Q>`     | Public `finished.fail` error after `mapError`. Discards do not add `AbortError`            |
+| `PageOf<Q>`      | One page of an infinite query                                                              |
+| `PageParamOf<Q>` | Cursor or offset of one page                                                               |
+| `ItemOf<Q>`      | Element of an array or an `items` array in a result or page, or of a projected array store |
+
+Adding `initialData: ''` to the example changes `DisplayName` to `string`. If a
+successful result can itself be `null`, that possibility remains. For custom
+page shapes, use [the projected item store](/api/pagination#item-types).
+
 ## The whole state as one object: `$state`
 
 `$state` is a **discriminated union** — matching on `status` narrows the other fields,

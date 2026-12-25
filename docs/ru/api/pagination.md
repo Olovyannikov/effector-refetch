@@ -79,6 +79,24 @@ const $unique = feed.selectItems((page) => page.items, {
 в список попадают элементы только последней сохранённой страницы. Курсоры,
 результаты асинхронных вызовов и SSR-снимки остаются прежними.
 
+### Типы страниц и элементов {#item-types}
+
+Если страница — массив или содержит массив `items`, то `ItemOf<typeof feed>`
+возвращает тип одного элемента. Для других форм страниц он возвращает `never`.
+Передайте стор из `selectItems`, чтобы получить тип отображаемого элемента.
+
+```ts
+import type { InfiniteQuery, ItemOf, PageOf, PageParamOf } from 'effector-refetch';
+
+type Post = { id: string };
+declare const posts: InfiniteQuery<string, number, { rows: readonly Post[] }>;
+const $posts = posts.selectItems((page) => page.rows);
+
+type Page = PageOf<typeof posts>; // { rows: readonly Post[] }
+type Offset = PageParamOf<typeof posts>; // number
+type Item = ItemOf<typeof $posts>; // Post
+```
+
 ### Как дождаться конкретной загрузки
 
 Вызывайте эффекты напрямую или получите привязанные к скоупу функции через
