@@ -1,22 +1,50 @@
 # Shared defaults (query factory)
 
-effector-refetch has no global `QueryClient`. Two mechanisms cover shared policy:
-a **factory** (creation-time, explicit) and **`$queryDefaults`** (run-time, per-scope).
-Bake shared policy into a factory with `createQueryFactory` — per-call options always
-override the defaults.
+Use `createQueryFactory` to apply settings when creating operations. Use
+`$queryDefaults` for settings that can change in each scope at run time.
+
+## Separate read and write policies {#factory-policies}
+
+Set `read` and `write` to give queries and mutations different behavior in one
+factory. For example, each new search supersedes the previous search while edits
+are saved in order.
 
 ```ts
-import { createQueryFactory } from 'effector-refetch';
+import { createBarrier, createQueryFactory } from 'effector-refetch';
 
-const { createQuery, createMutation } = createQueryFactory({
+type Todo = { id: number; title: string };
+const api = createQueryFactory({
+  barrier: createBarrier(),
   retry: 2,
-  cache: { staleAfter: 30_000 },
-  concurrency: 'TAKE_LATEST',
+  read: { concurrency: 'TAKE_LATEST', cache: { staleAfter: 30_000 } },
+  write: { concurrency: 'QUEUE' },
 });
 
-const todos = createQuery({ effect: fetchTodosFx }); // retry 2 + cache by default
-const search = createQuery({ effect: searchFx, retry: 0 }); // override: no retry
+const search = api.createJsonQuery<string, Todo[]>({
+  request: { url: '/api/todos', query: (text) => ({ q: text }) },
+  retry: 0,
+});
+const save = api.createJsonMutation<Todo, Todo>({
+  request: { method: 'PUT', url: ({ id }) => '/api/todos/' + id, body: (todo) => todo },
+});
 ```
+
+Both operations share the barrier. Search results stay fresh for 30 seconds and
+`retry: 0` disables retries for this query. The `save` mutation has its own queue.
+Other queries can retry twice. Enable retries explicitly on each mutation only
+when the write is safe to repeat.
+
+The first applicable value wins in the following order.
+
+1. Options on the individual operation.
+2. `read` for `createQuery` and `createJsonQuery`, or `write` for `createMutation` and `createJsonMutation`.
+3. Top-level factory defaults.
+
+Existing flat options keep working. For example, top-level `concurrency` applies
+to reads and writes. Move `TAKE_LATEST` to `read.concurrency` to limit cancellation
+to reads. Inside `read` and `write`, `undefined` keeps the shared setting while
+`false` and `0` override it. The `cache` and `retry` objects are replaced as a whole.
+Include `purge` in a replacement `cache` object to keep clearing that cache on logout.
 
 ## JSON queries and mutations {#json-factory}
 
@@ -82,9 +110,11 @@ factory.invalidate({ predicate: (query) => query === list, keys: 'current', reva
 
 ## What a factory carries
 
-Query defaults: `retry`, `cache`, `concurrency`, `refetchInterval`, `structuralSharing`,
-`enabled`, `debug` and `barrier`. Mutations inherit only `concurrency`, `debug` and `barrier`.
-Configure retries on each mutation explicitly. This also applies to `$queryDefaults.retry`.
+| Where to set it                            | Options                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------- |
+| Top level, `read` or `write`               | `concurrency`, `debug`, `barrier`                                   |
+| Top level or `read`, applies to reads only | `retry`, `cache`, `refetchInterval`, `structuralSharing`, `enabled` |
+| Top level only                             | `resetOn`                                                           |
 
 Set [`resetOn`](/recipes/groups-and-cache#group-reset) on the factory itself.
 For example, `createQueryFactory({ resetOn: loggedOut })` resets regular and JSON

@@ -1,20 +1,50 @@
 # Общие дефолты (фабрика запросов)
 
-В effector-refetch нет глобального `QueryClient`. Вместо этого общую политику закладывают в
-фабрику через `createQueryFactory` — опции конкретного вызова всегда переопределяют дефолты.
+Фабрика `createQueryFactory` задаёт настройки при создании операций. Стор
+`$queryDefaults` хранит настройки, которые можно менять в каждом скоупе.
+
+## Настройки чтения и записи {#factory-policies}
+
+Через `read` и `write` можно задать разные правила для запросов и мутаций в одной
+фабрике. Например, новый поиск отменяет предыдущий, а изменения сохраняются по очереди.
 
 ```ts
-import { createQueryFactory } from 'effector-refetch';
+import { createBarrier, createQueryFactory } from 'effector-refetch';
 
-const { createQuery, createMutation } = createQueryFactory({
+type Todo = { id: number; title: string };
+const api = createQueryFactory({
+  barrier: createBarrier(),
   retry: 2,
-  cache: { staleAfter: 30_000 },
-  concurrency: 'TAKE_LATEST',
+  read: { concurrency: 'TAKE_LATEST', cache: { staleAfter: 30_000 } },
+  write: { concurrency: 'QUEUE' },
 });
 
-const todos = createQuery({ effect: fetchTodosFx }); // по умолчанию retry 2 + cache
-const search = createQuery({ effect: searchFx, retry: 0 }); // переопределение: без ретраев
+const search = api.createJsonQuery<string, Todo[]>({
+  request: { url: '/api/todos', query: (text) => ({ q: text }) },
+  retry: 0,
+});
+const save = api.createJsonMutation<Todo, Todo>({
+  request: { method: 'PUT', url: ({ id }) => '/api/todos/' + id, body: (todo) => todo },
+});
 ```
+
+Обе операции используют общий барьер. Поиск хранит результаты в кеше 30 секунд
+до устаревания и отключает повторы через `retry: 0`. У `save` своя очередь.
+Для остальных запросов действует `retry: 2`. Повторы мутаций включайте явно
+в самой мутации, только если запись можно безопасно повторить.
+
+Настройки применяются в следующем порядке приоритета, начиная с самого высокого.
+
+1. Опции конкретной операции.
+2. `read` для `createQuery` и `createJsonQuery` либо `write` для `createMutation` и `createJsonMutation`.
+3. Настройки верхнего уровня фабрики.
+
+Настройки верхнего уровня продолжают работать. Например, `concurrency` на верхнем
+уровне действует и на чтение, и на запись. Если нужно отменять только предыдущие
+запросы на чтение, перенесите `TAKE_LATEST` в `read.concurrency`.
+Внутри `read` и `write` значение `undefined` сохраняет общую настройку, а `false` и
+`0` её заменяют. Объекты `cache` и `retry` заменяются целиком. Если хотите сохранить
+очистку кеша при выходе, укажите `purge` и в новом объекте `cache`.
 
 ## JSON-запросы и мутации {#json-factory}
 
@@ -80,9 +110,11 @@ factory.invalidate({ predicate: (query) => query === list, keys: 'current', reva
 
 ## Что несёт фабрика
 
-Дефолты для query: `retry`, `cache`, `concurrency`, `refetchInterval`, `structuralSharing`,
-`enabled`, `debug` и `barrier`. Мутации наследуют только `concurrency`, `debug` и `barrier`.
-Для мутации задайте `retry` явно. Это правило действует и для `$queryDefaults.retry`.
+| Где задавать                                  | Настройки                                                           |
+| --------------------------------------------- | ------------------------------------------------------------------- |
+| Верхний уровень, `read` или `write`           | `concurrency`, `debug`, `barrier`                                   |
+| Верхний уровень или `read`, только для чтения | `retry`, `cache`, `refetchInterval`, `structuralSharing`, `enabled` |
+| Только верхний уровень                        | `resetOn`                                                           |
 
 Опция [`resetOn`](/ru/recipes/groups-and-cache#group-reset) задаётся для всей фабрики.
 Например, `createQueryFactory({ resetOn: loggedOut })` сбрасывает обычные и JSON-запросы
