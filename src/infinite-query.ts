@@ -14,6 +14,7 @@ import {
 import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { configOf } from './engine/config';
 import { stableStringify } from './utils';
+import { createWindowCache } from './engine/window-cache';
 import { createLayers } from './engine/layers';
 import { buildQuery } from './create-query';
 import { invalidateTag, tagPolicy } from './invalidate';
@@ -47,6 +48,8 @@ interface BaseInfiniteConfig<Params, PageParam, Page, Error = unknown, MappedErr
    * Use 'stored' to replay the original page params, e.g. for fixed offsets.
    */
   refetchPageParams?: 'fresh' | 'stored';
+  /** Opt into a per-scope LRU of confirmed filter windows. A positive integer includes the active window. */
+  cache?: { maxEntries: number };
   /** Cap the window. Evicting a boundary invalidates an outstanding load from it. */
   maxPages?: number;
   /**
@@ -104,7 +107,7 @@ export interface CreateInfiniteQueryHandlerConfig<
 }
 
 export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> {
-  /** An accepted start clears the window and loads the first page. */
+  /** Select a filter, restoring its cached window or loading the first page. */
   start: EventCallable<Params>;
   /** Append the next page. A different previous cursor can load concurrently. */
   fetchNext: EventCallable<void>;
@@ -113,7 +116,7 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> {
   /** Reload up to the retained page count and replace pages and params together. */
   refetchAll: EventCallable<void>;
   /**
-   * Load the first page in the background, for a feed that is not on screen yet. On success
+   * Restore a cached window or load the first page in the background. On success
    * the window is filled as `start` would fill it; on failure nothing is touched — no
    * `$error`, no `fail` status — so the next real `start` is still a cold first load.
    * A no-op once the feed has pages or while it is busy.
@@ -121,7 +124,7 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> {
   prefetch: EventCallable<Params>;
   /** Stop all feed loads in this scope and retain the selected window. */
   cancel: EventCallable<void>;
-  /** Cancel loads and clear the selected window, params and errors. */
+  /** Cancel loads and clear all filter windows, params and errors in this scope. */
   reset: EventCallable<void>;
 
   $pages: Store<Page[]>;
@@ -248,21 +251,34 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   const ns = config.name ?? (config.debug ? 'infinite' : undefined);
   const { evName, ign, ser } = storeOptions(ns, config.name ?? `inf${++infiniteCounter}`);
 
+  type Window = InfiniteState<PageParam, Page>;
+  type Load = { page: Page } | { restored: Window };
+  const cache = config.cache && createWindowCache<Window>(config.cache.maxEntries);
   type Request = PageReq<Params, PageParam>;
   type Cursor = Pick<Request, 'params' | 'pageParam'>;
   type Reload = Cursor & { retained: PageParam[]; pages: Page[]; pageParams: PageParam[] };
   const call = ({ params, pageParam }: Cursor) =>
     ('effect' in config ? config.effect : config.handler)({ params, pageParam });
+  const load = async (req: Cursor): Promise<Load> => ({ page: await call(req) });
+  const readWindow =
+    cache &&
+    ((req: Cursor & { mode?: Request['mode'] }): Load | undefined => {
+      if (req.mode && req.mode !== 'reset') return;
+      const restored = cache.read(req.params);
+      if (restored) return { restored };
+    });
   // Independent admission lets a real start interrupt either background path,
   // even when a foreground TAKE_FIRST or QUEUE strategy is configured.
-  const worker = <Req extends Cursor>(
+  const worker = <Req extends Cursor, Result>(
     suffix: string,
+    handler: (req: Req) => Result | Promise<Result>,
     retry: typeof config.retry,
+    readWindow?: (req: Req) => Result | undefined,
     concurrency: ConcurrencyStrategy = 'TAKE_LATEST',
   ) =>
-    buildQuery<Req, Page, Error, Page, MappedError>(
+    buildQuery<Req, Result, Error, Result, MappedError>(
       {
-        effect: createEffect<Req, Page, Error>({ name: evName(suffix + 'Fx'), handler: call }),
+        effect: createEffect<Req, Result, Error>({ name: evName(suffix + 'Fx'), handler }),
         mapError:
           mapError && suffix !== 'warm'
             ? ({ error, params }) => mapError({ error, params: params.params })
@@ -274,14 +290,14 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
         retry,
         timeout: config.timeout,
       },
-      { runtimeOnly: true },
+      { runtimeOnly: true, readWindow },
     );
-  const pageQuery = worker<Request>('page', config.retry, config.concurrency);
+  const pageQuery = worker<Request, Load>('page', load, config.retry, readWindow, config.concurrency);
   // Keep the same scheduler lane so a competing start can cancel, wait
   // for or be dropped by all outstanding pages, regardless of direction.
   configOf(pageQuery).parallel = (req) => req.mode !== 'reset';
-  const reload = worker<Reload>('reload', config.retry ?? 0);
-  const warm = worker<Cursor>('warm', 0);
+  const reload = worker<Reload, Page>('reload', call, config.retry ?? 0);
+  const warm = worker<Cursor, Load>('warm', load, 0, readWindow);
 
   const start = createEvent<Params>(evName('start'));
   const fetchNext = createEvent<void>(evName('fetchNext'));
@@ -318,6 +334,8 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
 
   // write seam for update()/optimisticUpdate(): patch the accumulated pages
   const setData = createEvent<Page[] | null>(evName('setData'));
+  const commit = cache ? createEvent<Page[] | null>() : setData;
+  if (cache) sample({ clock: setData, target: commit });
 
   // rederive the window cursors from a pages/pageParams pair (shared by the
   // page-settle reducer and refetchAll)
@@ -407,7 +425,9 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   const pageDone = anchored(completed);
   const pageFailed = anchored(failed);
   $infinite
-    .on(pageDone, (state, { params: req, result: page }) => {
+    .on(pageDone, (state, { params: req, result }) => {
+      if ('restored' in result) return result.restored;
+      const { page } = result;
       // not accumulating: the window IS the last page — the consumer keeps the rest
       if (!accumulate) return deriveState([page], [req.pageParam]);
 
@@ -438,7 +458,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     })
     // rederive cursors and trim pageParams so update()/optimisticUpdate() patches
     // can't desync pages from their params (a later refetchAll reloads the REAL window)
-    .on(setData, (state, pages) => {
+    .on(commit, (state, pages) => {
       const next = pages ?? [];
       return deriveState(next, state.pageParams.slice(0, next.length));
     })
@@ -464,7 +484,9 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   const reloaded = step.filterMap((s) => s.state);
   $infinite
     .on(reloaded, (_, state) => state)
-    .on(warm.finished.done, (_, { result }) => deriveState([result], [initialPageParam]));
+    .on(warm.finished.done, (_, { result }) =>
+      'restored' in result ? result.restored : deriveState([result.page], [initialPageParam]),
+    );
   $params.on(warm.finished.done, (_, { params }) => params.params ?? null);
 
   // The public state belongs to the selected window only. Keep the existing
@@ -503,6 +525,8 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     $params,
     setData,
     reset,
+    stableStringify,
+    cache && { commit, evict: cache.evict, namespace: () => undefined },
   );
   const $pages = layers.$data.map((pages) => pages ?? []);
   const $pageParams = $infinite.map((s) => s.pageParams);
@@ -514,7 +538,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     .reset([reloaded, reload.finished.fail, reload.reset]);
   const $pending = combine($pagePending, $isRefetching, (page, all) => page || all);
 
-  sample({
+  const reloadWindow = sample({
     clock: refetchAll,
     source: { params: $params, pageParams: $pageParams, pending: $pending },
     filter: ({ pageParams, pending }) => !pending && pageParams.length > 0,
@@ -525,8 +549,8 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
       pageParam: pageParams[0],
       pages: [],
     }),
-    target: reload.start,
   });
+  sample({ clock: reloadWindow, target: reload.start });
   sample({
     clock: prefetch,
     source: { pages: $pages, pending: $pending, warming: $isPrefetching },
@@ -583,13 +607,17 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     error: ExposedError<Error, MappedError>;
     direction: InfiniteFailDirection;
   }>(evName('finished.fail'));
+  // Restoring an accumulated window is atomic, like refetchAll. A stream
+  // still needs its single retained page to initialize the external list.
   sample({
-    clock: pageDone,
-    fn: ({ params: req, result: page }) => ({
-      params: req.params,
-      page,
-      pageParam: req.pageParam,
-      direction: DIRECTION_OF[req.mode],
+    clock: pageDone.filterMap(({ params: req, result }) => {
+      if ('restored' in result && accumulate) return;
+      return {
+        params: req.params,
+        page: 'page' in result ? result.page : result.restored.pages[0],
+        pageParam: 'page' in result ? req.pageParam : result.restored.pageParams[0],
+        direction: DIRECTION_OF[req.mode],
+      };
     }),
     target: finishedDone,
   });
@@ -613,19 +641,36 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     target: finishedFail,
   });
 
-  // tag invalidation: a matching invalidateTag re-fetches the whole window
+  const invalidateCurrent: Event<unknown>[] = [setData];
   if (config.tags?.length) {
     const tags = config.tags;
+    const invalidated = invalidateTag.filterMap((payload) => tagPolicy(payload, tags));
+    if (cache) {
+      invalidateCurrent.push(invalidated.filter({ fn: (policy) => policy.keys === 'current' }));
+      sample({
+        clock: invalidated,
+        filter: (policy) => policy.keys !== 'current',
+        fn: () => undefined,
+        target: cache.clear,
+      });
+    }
     sample({
-      clock: invalidateTag,
-      filter: (payload) => {
-        const policy = tagPolicy(payload, tags);
-        return !!policy && policy.revalidate !== false;
-      },
+      clock: invalidated,
+      filter: (policy) => policy.revalidate !== false,
       fn: () => undefined,
       target: refetchAll,
     });
   }
+  cache?.connect({
+    params: $params,
+    window: $infinite,
+    reset,
+    invalidateCurrent,
+    begin: [selected, warm.start],
+    complete: [pageDone, warm.finished.done],
+    reload: reloadWindow,
+    reloaded,
+  });
 
   return {
     start,

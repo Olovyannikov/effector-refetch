@@ -92,8 +92,10 @@ invalidateTag({ tags: 'todos', keys: 'current', revalidate: false });
 ```
 
 String and array calls use the defaults. Listeners typed with `InvalidateTagPayload`
-also handle the object form. A matching infinite query reloads its accumulated window
-with `refetchAll`. It has no separate cache keys, so `revalidate: false` leaves it alone.
+also handle the object form. A matching infinite query clears its
+[window cache](/api/pagination#caching-windows-by-filter) and calls `refetchAll` for the
+selected filter. Set `keys: 'current'` to evict just that window from the cache.
+With `revalidate: false`, the visible pages stay in place until the next start.
 
 ## update
 

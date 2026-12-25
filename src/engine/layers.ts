@@ -3,7 +3,7 @@ import {
   createEvent,
   createStore,
   sample,
-  type Effect,
+  type UnitTargetable,
   type Event,
   type EventCallable,
   type Store,
@@ -40,7 +40,7 @@ export function createLayers<T>(
   keyOf: (value: unknown) => unknown = stableStringify,
   cache?: {
     commit: EventCallable<T | null>;
-    evict: Effect<{ key: unknown; namespace?: symbol }, void, Error>;
+    evict: UnitTargetable<{ key: unknown; namespace?: symbol }>;
     namespace: () => symbol | undefined;
   },
 ) {
