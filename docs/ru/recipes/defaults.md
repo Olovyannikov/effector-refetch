@@ -84,6 +84,10 @@ factory.invalidate({ predicate: (query) => query === list, keys: 'current', reva
 `enabled`, `debug` и `barrier`. Мутации наследуют только `concurrency`, `debug` и `barrier`.
 Для мутации задайте `retry` явно. Это правило действует и для `$queryDefaults.retry`.
 
+Опция [`resetOn`](/ru/recipes/groups-and-cache#group-reset) задаётся для всей фабрики.
+Например, `createQueryFactory({ resetOn: loggedOut })` сбрасывает обычные и JSON-запросы
+при выходе пользователя. Мутации сохраняют своё состояние.
+
 Нужны разные политики по областям (например, `shared/api` и `internal/api`)? Просто создайте
 несколько фабрик.
 

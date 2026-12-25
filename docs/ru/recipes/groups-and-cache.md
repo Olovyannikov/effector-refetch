@@ -54,19 +54,22 @@ await allSettled(cancel, { scope }); // SSR и тесты
 
 ## Сброс группы при выходе из аккаунта {#group-reset}
 
-Соберите запросы с данными пользователя в одной фабрике. При выходе или смене аккаунта
-вызовите событие `reset` до загрузки данных следующего пользователя.
+Соберите обычные и JSON-запросы с данными пользователя в одной фабрике. Передайте
+в `resetOn` событие выхода из аккаунта или список событий. Каждое из них вызывает
+`session.reset` в текущем скоупе. Дождитесь сброса перед загрузкой данных нового пользователя.
 
 ```ts
-import { allSettled, createEvent, fork, sample } from 'effector';
+import { allSettled, createEvent, fork } from 'effector';
 import { createQueryFactory } from 'effector-refetch';
 
 const loggedOut = createEvent();
-const session = createQueryFactory({ cache: true });
+const accountChanged = createEvent<number>();
+const session = createQueryFactory({
+  cache: true,
+  resetOn: [loggedOut, accountChanged],
+});
 const profile = session.createQuery({ handler: (id: number) => ({ id }) });
 const orders = session.createQuery({ handler: (id: number) => [id] });
-
-sample({ clock: loggedOut, target: session.reset });
 
 const scope = fork();
 await allSettled(profile.start, { scope, params: 7 });
@@ -80,6 +83,15 @@ await allSettled(loggedOut, { scope });
 `initialData`. Ошибки и параметры очищаются. Мутации сохраняют своё состояние.
 Сброс не запускает новые запросы. Запоздалые ответы, в том числе от `prefetch`,
 не заполнят кэш снова.
+
+Для одного события достаточно `resetOn: loggedOut`. Фабрика игнорирует данные события,
+поэтому `accountChanged(8)` очищает всю группу и не запускает запросы для аккаунта 8.
+Стор вызывает сброс при изменении значения. Если передать эффект, сброс произойдёт при
+его вызове, даже если операция завершится ошибкой. Для сброса только после успешного
+выхода используйте `resetOn: logoutFx.done`.
+
+Если вы уже связали событие выхода с `session.reset` через `sample`, при переходе на
+`resetOn` удалите эту связь, чтобы избежать повторной очистки.
 
 Чтобы вызвать сброс напрямую и дождаться асинхронной очистки, используйте
 `await allSettled(session.reset, { scope })`. У каждого форка свой автоматический кэш.

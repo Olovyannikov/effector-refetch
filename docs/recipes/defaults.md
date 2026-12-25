@@ -86,6 +86,10 @@ Query defaults: `retry`, `cache`, `concurrency`, `refetchInterval`, `structuralS
 `enabled`, `debug` and `barrier`. Mutations inherit only `concurrency`, `debug` and `barrier`.
 Configure retries on each mutation explicitly. This also applies to `$queryDefaults.retry`.
 
+Set [`resetOn`](/recipes/groups-and-cache#group-reset) on the factory itself.
+For example, `createQueryFactory({ resetOn: loggedOut })` resets regular and JSON
+queries on logout. Mutations keep their state.
+
 Need different policies per area (e.g. `shared/api` vs `internal/api`)? Just create
 multiple factories.
 

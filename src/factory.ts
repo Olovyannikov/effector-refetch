@@ -1,4 +1,4 @@
-import { createEvent, sample, type EventCallable, type Store } from 'effector';
+import { createEvent, is, sample, type EventCallable, type Store, type Unit } from 'effector';
 import { wireInvalidation, type InvalidationPolicy } from './invalidate';
 import { createQuery } from './create-query';
 import { createMutation } from './create-mutation';
@@ -21,8 +21,10 @@ import type {
 } from './types';
 import type { Barrier } from './barrier';
 
-/** Policy options applied to every query/mutation built by a factory. */
+/** Group settings and defaults for operations created by a factory. */
 export interface QueryFactoryDefaults {
+  /** Reset all reads on an event, store update or effect call. Use effect.done to require success. */
+  resetOn?: Unit<unknown> | readonly Unit<unknown>[];
   /** Query-only. Configure retries explicitly on each mutation. */
   retry?: number | RetryConfig<any>;
   cache?: boolean | CacheConfig<any>;
@@ -85,6 +87,13 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
   const cancel = createEvent<void>();
   const reset = createEvent<void>();
   const registry: Array<Query<any, any, any, any>> = [];
+
+  // Wire the factory event once so manual and automatic resets always share the same scope and targets.
+  const { resetOn } = defaults;
+  if (resetOn) {
+    const clocks = is.unit(resetOn) ? [resetOn] : [...new Set(resetOn)];
+    if (clocks.length) sample({ clock: clocks, fn: () => undefined, target: reset });
+  }
 
   function register<Q extends Query<any, any, any, any>>(query: Q): Q {
     registry.push(query);
