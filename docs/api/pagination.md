@@ -16,7 +16,7 @@ const feed = createInfiniteQuery({
 
 feed.start({ tag: 'cats' });
 feed.fetchNext(); // appends; no-op when $hasNextPage is false or already loading
-feed.refetchAll(); // re-fetches EVERY accumulated page (same pageParams), keeping the window
+feed.refetchAll(); // refreshes the window using fresh cursors
 ```
 
 Exposes `$pages` (= `$data`), `$pageParams`, `$hasNextPage`, `$hasPreviousPage`, `$status`,
@@ -31,6 +31,24 @@ returns the next page param, or `null`/`undefined` when there are no more pages.
 
 Offset feeds need a little more care than cursor feeds — local inserts and reorders shift the
 offsets of the pages you have not loaded yet. See [Offset pagination](/recipes/offset-pagination).
+
+### Refreshing pages with `refetchAll`
+
+The default is `refetchPageParams: 'fresh'`. The feed starts with the first retained
+param, even when `maxPages` has evicted the initial page. After each response,
+`getNextPageParam` sees only the pages and params fetched during this refresh.
+The feed requests at most as many pages as the window held when the refresh began.
+
+For example, suppose `$pageParams` holds `[0, 1, 2]`. If the first page now points to
+`42` and that page returns `null` or `undefined` for its next cursor, the feed requests
+`[0, 42]` and drops the obsolete tail. The old pages stay visible until the refresh
+succeeds. The feed then replaces `$pages` and `$pageParams` together. A failed request
+or cancellation leaves the whole window intact.
+
+**Migrating from the previous behavior.** If your API needs the same offsets on every
+refresh, set `refetchPageParams: 'stored'` on `createInfiniteQuery`. The example above
+would request `[0, 1, 2]` again. The same policy applies to tag invalidation. In both
+modes, `fetchNext` uses the cursor from the refreshed window.
 
 ### Changing filters and resetting the feed
 

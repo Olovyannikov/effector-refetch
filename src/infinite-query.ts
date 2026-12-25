@@ -40,6 +40,11 @@ interface BaseInfiniteConfig<Params, PageParam, Page, Error = unknown, MappedErr
   getNextPageParam: (ctx: GetNextPageParamCtx<PageParam, Page>) => PageParam | null | undefined;
   /** Enable `fetchPrevious`: return the previous page param, or `null`/`undefined` at the start. */
   getPreviousPageParam?: (ctx: GetPreviousPageParamCtx<PageParam, Page>) => PageParam | null | undefined;
+  /**
+   * Reload from the first retained param and follow fresh cursors (default).
+   * Use 'stored' to replay the original page params, e.g. for fixed offsets.
+   */
+  refetchPageParams?: 'fresh' | 'stored';
   /** Cap accumulated pages — drops from the opposite end when exceeded. */
   maxPages?: number;
   /**
@@ -103,7 +108,7 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> {
   fetchNext: EventCallable<void>;
   /** Load and prepend the previous page (needs `getPreviousPageParam`). */
   fetchPrevious: EventCallable<void>;
-  /** Re-fetch every accumulated page with its stored pageParam, keeping the window (unlike `start`). */
+  /** Reload up to the retained page count and replace pages and params together. */
   refetchAll: EventCallable<void>;
   /**
    * Load the first page in the background, for a feed that is not on screen yet. On success
@@ -242,7 +247,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
 
   type Request = PageReq<Params, PageParam>;
   type Cursor = Pick<Request, 'params' | 'pageParam'>;
-  type Reload = Cursor & { pages: Page[]; pageParams: PageParam[] };
+  type Reload = Cursor & { retained: PageParam[]; pages: Page[]; pageParams: PageParam[] };
   const call = ({ params, pageParam }: Cursor) =>
     ('effect' in config ? config.effect : config.handler)({ params, pageParam });
   // Independent admission lets a real start interrupt either background path,
@@ -280,14 +285,15 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   const cancel = createEvent<void>(evName('cancel'));
   const reset = createEvent<void>(evName('reset'));
   const stop = merge([cancel, reset]);
-  sample({ clock: cancel, target: [pageQuery.cancel, reload.cancel, warm.cancel] });
 
   // The scheduler may reject a start (TAKE_FIRST) or accept it before
   // dispatch (QUEUE). Only an accepted first page selects a new window.
   const accepted = pageQuery.__.runs.accepted.map(({ params }) => params);
   const selected = sample({ clock: accepted, filter: (req) => req.mode === 'reset' });
-  sample({ clock: reset, target: pageQuery.reset });
-  sample({ clock: [reset, selected], fn: () => undefined, target: [reload.reset, warm.reset] });
+  // The public window lives outside the workers. Drop their private results
+  // and any partially rebuilt chain on both cancel and reset.
+  sample({ clock: stop, target: pageQuery.reset });
+  sample({ clock: [stop, selected], fn: () => undefined, target: [reload.reset, warm.reset] });
 
   // Each request is a fresh object, even across A -> B -> A. Earlier
   // TAKE_EVERY/QUEUE runs may finish, but no longer own the public feed.
@@ -315,15 +321,20 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
       return undefined;
     }
   };
-  const deriveState = (pages: Page[], pageParams: PageParam[]): InfiniteState<PageParam, Page> => {
-    const next = guardCursor(() =>
+  const nextCursor = (pages: Page[], pageParams: PageParam[]) =>
+    guardCursor(() =>
       getNextPageParam({
         lastPage: pages[pages.length - 1],
         allPages: pages,
         lastPageParam: pageParams[pageParams.length - 1],
         allPageParams: pageParams,
       }),
-    );
+    ) ?? null;
+  const deriveState = (
+    pages: Page[],
+    pageParams: PageParam[],
+    next = nextCursor(pages, pageParams),
+  ): InfiniteState<PageParam, Page> => {
     const prev = getPreviousPageParam
       ? guardCursor(() =>
           getPreviousPageParam!({
@@ -337,7 +348,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     return {
       pages,
       pageParams,
-      nextPageParam: next ?? null,
+      nextPageParam: next,
       hasNextPage: next != null,
       previousPageParam: prev ?? null,
       hasPreviousPage: prev != null,
@@ -396,24 +407,26 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     })
     .reset([reset, selected]);
 
-  // Reload one page at a time through the ordinary retry/barrier machinery.
-  // A reset invalidates the active step, so it cannot enqueue the next cursor.
-  const step = reload.finished.done.map(({ params: req, result }) => ({
-    ...req,
-    pages: [...req.pages, result],
-  }));
-  sample({
-    clock: step,
-    filter: ({ pages, pageParams }) => pages.length < pageParams.length,
-    fn: (req) => ({ ...req, pageParam: req.pageParams[req.pages.length] }),
-    target: reload.start,
+  // Keep the new chain private to the worker until the whole window is ready.
+  // A cancelled or failed step cannot publish a prefix or schedule another page.
+  type ReloadStep =
+    | { request: Reload; state?: never }
+    | { request?: never; state: InfiniteState<PageParam, Page> };
+  const replayStored = config.refetchPageParams === 'stored';
+  const step = reload.finished.done.map<ReloadStep>(({ params: req, result }) => {
+    const pages = [...req.pages, result];
+    const pageParams = [...req.pageParams, req.pageParam];
+    const more = pages.length < req.retained.length;
+    const follow = (pageParam: PageParam) => ({ request: { ...req, pages, pageParams, pageParam } });
+    if (more && replayStored) return follow(req.retained[pages.length]);
+    const next = nextCursor(pages, pageParams);
+    if (more && next != null) return follow(next);
+    return { state: deriveState(pages, pageParams, next) };
   });
-  const reloaded = sample({
-    clock: step,
-    filter: ({ pages, pageParams }) => pages.length === pageParams.length,
-  });
+  sample({ clock: step.filterMap((s) => s.request), target: reload.start });
+  const reloaded = step.filterMap((s) => s.state);
   $infinite
-    .on(reloaded, (_, { pages, pageParams }) => deriveState(pages, pageParams))
+    .on(reloaded, (_, state) => state)
     .on(warm.finished.done, (_, { result }) => deriveState([result], [initialPageParam]));
   $params.on(warm.finished.done, (_, { params }) => params.params ?? null);
 
@@ -457,7 +470,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   const $isPrefetching = warm.$pending;
   const $isRefetching = createStore(false, ign('$isRefetching'))
     .on(reload.start, () => true)
-    .reset([reloaded, reload.finished.fail, reload.reset, cancel]);
+    .reset([reloaded, reload.finished.fail, reload.reset]);
   const $pending = combine($loading, $isRefetching, (mode, all) => !!mode || all);
   const $isInitialLoading = $loading.map((mode) => mode === 'reset');
   const $isFetchingNextPage = $loading.map((mode) => mode === 'append');
@@ -469,7 +482,8 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     filter: ({ pageParams, pending }) => !pending && pageParams.length > 0,
     fn: ({ params, pageParams }): Reload => ({
       params: params as Params,
-      pageParams,
+      retained: pageParams,
+      pageParams: [],
       pageParam: pageParams[0],
       pages: [],
     }),

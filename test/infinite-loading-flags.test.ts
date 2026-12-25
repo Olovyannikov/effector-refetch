@@ -70,10 +70,12 @@ describe('infinite query loading flags', () => {
     // whole-window reload (pages are re-fetched sequentially)
     const p4 = allSettled(feed.refetchAll, { scope });
     expect(flags(feed, scope)).toEqual({ initial: false, next: false, prev: false, refetch: true });
-    resolve(-1);
+    resolve(-1, 0);
     await tick();
-    resolve(0);
+    expect(flags(feed, scope).refetch).toBe(true);
+    resolve(0, 1);
     await tick();
+    expect(flags(feed, scope).refetch).toBe(true);
     resolve(1);
     await p4;
     expect(flags(feed, scope)).toEqual({ initial: false, next: false, prev: false, refetch: false });

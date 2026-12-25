@@ -100,8 +100,10 @@ expect the window to shrink with it.
 
 ## `refetchAll` versus `start` on a reordered window
 
-`refetchAll` re-requests the **stored** `pageParams` and replaces the window with what comes
-back. For a locally reordered feed that means the local order is gone:
+By default `refetchAll` computes subsequent offsets from fresh responses. To replay
+the same offsets on each refresh, set `refetchPageParams: 'stored'` on
+`createInfiniteQuery`. Both modes restore server order after a local reorder.
+Here is an example with stored offsets 0 and 2.
 
 ```
 local window:      MOVED, i0, i1, i2, i3

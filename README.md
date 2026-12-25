@@ -363,8 +363,12 @@ const feed = createInfiniteQuery({
 
 feed.start({ tag: 'cats' });
 feed.fetchNext(); // appends; no-op when $hasNextPage is false or already loading
-feed.refetchAll(); // re-fetches every accumulated page, keeping the window
+feed.refetchAll(); // refreshes from the first retained page, following fresh cursors
 ```
+
+`refetchAll()` replaces pages and params together. By default it follows fresh cursors
+up to the current page count. Set `refetchPageParams: 'stored'` on `createInfiniteQuery`
+to keep replaying the original offsets.
 
 Exposes `$pages` (= `$data`), `$pageParams`, `$hasNextPage`, `$hasPreviousPage`, `$status`, `$pending`,
 `$isInitialLoading` / `$isFetchingNextPage` / `$isFetchingPreviousPage` / `$isRefetching`,
