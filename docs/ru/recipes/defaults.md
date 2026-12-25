@@ -16,6 +16,43 @@ const todos = createQuery({ effect: fetchTodosFx }); // по умолчанию 
 const search = createQuery({ effect: searchFx, retry: 0 }); // переопределение: без ретраев
 ```
 
+## JSON-запросы и мутации {#json-factory}
+
+Методы `factory.createJsonQuery` и `factory.createJsonMutation` принимают те же опции,
+что и [отдельные JSON-конструкторы](/ru/api/http#createjsonquery). Настройки конкретной
+операции имеют приоритет над настройками фабрики.
+
+```ts
+import { createEvent, createStore } from 'effector';
+import { createBarrier, createQueryFactory } from 'effector-refetch';
+
+type Todo = { id: number; title: string };
+const authorized = createEvent();
+const $unauthorized = createStore(true).on(authorized, () => false);
+const api = createQueryFactory({
+  barrier: createBarrier({ active: $unauthorized }),
+  cache: { staleAfter: 30_000 },
+  retry: 2,
+});
+
+const todos = api.createJsonQuery<void, Todo[]>({
+  request: { url: '/api/todos' },
+});
+const addTodo = api.createJsonMutation<string, Todo>({
+  request: { url: '/api/todos', body: (title) => ({ title }) },
+});
+```
+
+Пока `$unauthorized` равен `true`, обе операции ждут. Событие `authorized` открывает
+барьер в текущем скоупе. Запрос `todos` использует кеш и допускает до двух повторов.
+Мутация `addTodo` отправляет один POST. Для безопасного повтора записи задайте
+`retry` в самой мутации.
+
+В `api.queries` попадают обычные и JSON-запросы на чтение. События `api.invalidate`,
+`api.cancel` и `api.reset` действуют на эту группу в текущем скоупе. Например,
+если вызвать `api.cancel()` до авторизации, ожидающий запрос списка отменится,
+а мутация останется в очереди. Чтобы отменить и запись, вызовите `addTodo.cancel()`.
+
 ## Чтобы все запросы поллились
 
 Тот самый кейс — одно место, где всем запросам задаётся интервал поллинга:

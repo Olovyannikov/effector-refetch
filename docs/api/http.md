@@ -135,23 +135,24 @@ Runnable demo: [`examples/map-params.ts`](https://github.com/Olovyannikov/effect
 Declarative endpoint over the global `fetch` (no HTTP-client dependency):
 
 ```ts
-import { createJsonQuery, HTTP_METHODS, zodContract } from 'effector-refetch';
+import { createJsonQuery, zodContract } from 'effector-refetch';
 
 export const getProductsQuery = createJsonQuery({
-  request: { url: 'https://api/products', query: ({ search }) => ({ search, limit: 20 }) },
+  request: {
+    url: 'https://api/products',
+    query: ({ search }: { search: string }) => ({ search, limit: 20 }),
+  },
   response: { contract: zodContract(ProductList) },
   concurrency: 'TAKE_LATEST',
   cache: { staleAfter: 30_000 },
 });
-
-export const createUser = createJsonQuery<NewUser, User>({
-  request: { url: 'https://api/users', method: HTTP_METHODS.POST, body: (u) => u },
-});
 ```
 
-`request`: `{ url, method?, query?, body?, headers? }`. Each field is a function of params
-(or, for `url`, a static string). Abort-aware, normalized `RequestError`, optional contract,
-plus all the usual query options.
+Set `url` in `request` and supply `method`, `query`, `body` and `headers` as needed.
+Queries support `barrier`, `debug`, `refetchInterval` and `structuralSharing`.
+Use a [factory](/recipes/defaults#json-factory) to share defaults and manage a group
+of reads. The constructor determines the read policy, so use [createJsonMutation](#createjsonmutation)
+for writes even if you specify `POST` explicitly.
 
 `mapData` / `validate` work inline too (same semantics as `createQuery`'s — `mapData` reshapes
 the validated response before `$data`, `validate` composes after the contract):
@@ -229,6 +230,9 @@ Stores are resolved per scope at request time — no global mutable client.
 
 The write-side mirror of `createJsonQuery`: same `request` shape (sourced fields included),
 defaults to `POST`, returns a `Mutation` (no cache / refresh / stale).
+
+A [factory mutation](/recipes/defaults#json-factory) inherits only `barrier`, `debug`
+and `concurrency`. You can also set these options directly on `createJsonMutation`.
 
 ```ts
 import { createJsonMutation, HTTP_METHODS, invalidate } from 'effector-refetch';

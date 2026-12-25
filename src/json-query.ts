@@ -8,6 +8,7 @@ import {
   RequestError,
 } from './request';
 import { createQuery } from './create-query';
+import type { Barrier } from './barrier';
 import { createMutation } from './create-mutation';
 import type {
   AbortableEffect,
@@ -107,11 +108,15 @@ export interface CreateJsonQueryConfig<
   /** Custom validation: return true/void = ok, false or string[] = invalid — same as `createQuery`'s. */
   validate?: (ctx: { result: Parsed; params: Params }) => boolean | string[] | void;
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
+  barrier?: Barrier;
+  debug?: boolean;
   /** Transform an exposed failure without changing the request effect. */
   mapError?: (ctx: { error: RequestError; params: Params }) => MappedError;
   retry?: number | RetryConfig<RequestError>;
   cache?: boolean | CacheConfig<Params>;
   enabled?: Store<boolean>;
+  refetchInterval?: number | Store<number>;
+  structuralSharing?: boolean;
   initialData?: NoInfer<Mapped>;
   /** Devtools label and SSR identity. Use a unique, stable name to hydrate across bundles. */
   name?: string;
@@ -422,9 +427,13 @@ export function createJsonQuery<
     mapError: config.mapError,
     validate: config.validate,
     concurrency: config.concurrency,
+    barrier: config.barrier,
+    debug: config.debug,
     retry: config.retry,
     cache: config.cache,
     enabled: config.enabled,
+    refetchInterval: config.refetchInterval,
+    structuralSharing: config.structuralSharing,
     initialData: config.initialData,
     name: config.name,
   });
@@ -445,6 +454,8 @@ export interface CreateJsonMutationConfig<
   /** Custom validation: return true/void = ok, false or string[] = invalid — same as `createMutation`'s. */
   validate?: (ctx: { result: Parsed; params: Params }) => boolean | string[] | void;
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
+  barrier?: Barrier;
+  debug?: boolean;
   /** Transform an exposed failure without changing the request effect. */
   mapError?: (ctx: { error: RequestError; params: Params }) => MappedError;
   retry?: number | RetryConfig<RequestError>;
@@ -522,6 +533,8 @@ export function createJsonMutation<
     mapError: config.mapError,
     validate: config.validate,
     concurrency: config.concurrency,
+    barrier: config.barrier,
+    debug: config.debug,
     retry: config.retry,
     name: config.name,
   });
