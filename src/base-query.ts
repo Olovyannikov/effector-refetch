@@ -59,6 +59,12 @@ import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { setupPolling } from './engine/polling';
 import { setupIntrospection } from './engine/introspection';
 
+/** Private feed workers keep their runtime state out of snapshots. */
+export interface WorkerOptions<P, R> {
+  runtimeOnly?: boolean;
+  readWindow?: (params: P) => R | undefined;
+}
+
 /** A never-aborted signal for runs that are not cancellable by design (prefetch). */
 const NEVER_ABORTED = new AbortController().signal;
 
@@ -104,7 +110,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     | CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError>
     | CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError>,
   sourced: SourcedConfig = {},
-  runtimeOnly = false,
+  { runtimeOnly = false, readWindow }: WorkerOptions<Params, Result> = {},
 ): QueryOutput<Params, Result, Error, Mapped, MappedError> {
   type PublicError = ExposedError<Error, MappedError>;
   const effectFx =
@@ -570,7 +576,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     fn: ({ run }): Wait => ({ run, phase: 'lookup' }),
     target: barrierWaitFx,
   });
-  const ready = prepared.filterMap((a) => (a.kind === 'ready' ? a.run : undefined));
 
   // The key may be known on admission or only after a barrier wait.
   const decisions = merge([admission, prepared]);
@@ -679,6 +684,19 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       return lookup(request, controller.signal).finally(release);
     },
   });
+  // The cache barrier has admitted this run. A local window can settle
+  // synchronously here, while a miss still passes through the transport gate.
+  let ready = prepared.filterMap((a) => (a.kind === 'ready' ? a.run : undefined));
+  if (readWindow) {
+    const checked = ready.map((run) => ({ run, result: readWindow(run.params) }));
+    sample({
+      clock: checked.filterMap(({ run, result }) =>
+        result === undefined ? undefined : { ...run, result, storedAt: Date.now() },
+      ),
+      target: cacheHit,
+    });
+    ready = checked.filterMap(({ run, result }) => (result === undefined ? run : undefined));
+  }
   sample({ clock: ready, filter: (r) => !options.cache || r.skipLookup, target: toExec });
   sample({
     clock: ready,

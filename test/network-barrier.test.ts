@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect } from 'vitest';
 import { allSettled, createEffect, fork } from 'effector';
-import { createQuery, createNetworkBarrier } from '../src';
+import { createQuery, createInfiniteQuery, createNetworkBarrier } from '../src';
 
 const goOffline = () => window.dispatchEvent(new Event('offline'));
 const goOnline = () => window.dispatchEvent(new Event('online'));
@@ -66,6 +66,40 @@ describe('createNetworkBarrier', () => {
         await Promise.all([cached, miss]);
         expect(calls).toEqual([1, 2]);
       } finally {
+        net.stop();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'applies allowOfflineCache=%s to retained feed windows',
+    async (allowOfflineCache) => {
+      const scope = fork();
+      const net = createNetworkBarrier({ scope, allowOfflineCache });
+      const calls: string[] = [];
+      const feed = createInfiniteQuery<string, number, string>({
+        barrier: net,
+        cache: { maxEntries: 2 },
+        initialPageParam: 0,
+        getNextPageParam: () => null,
+        handler: ({ params }) => {
+          calls.push(params);
+          return params;
+        },
+      });
+      try {
+        await allSettled(feed.start, { scope, params: 'A' });
+        await allSettled(feed.start, { scope, params: 'B' });
+        goOffline();
+        const hit = allSettled(feed.start, { scope, params: 'A' });
+        await tick();
+        expect(scope.getState(feed.$pages)).toEqual(allowOfflineCache ? ['A'] : []);
+        goOnline();
+        await hit;
+        expect(scope.getState(feed.$pages)).toEqual(['A']);
+        expect(calls).toEqual(['A', 'B']);
+      } finally {
+        goOnline();
         net.stop();
       }
     },

@@ -349,7 +349,7 @@ createQuery({ effect: getUserFx, contract: obj({ id: num, name: str }) });
 
 ## `createInfiniteQuery` — pagination
 
-Cursor/offset pagination that accumulates pages. `start` loads the first page
+Cursor/offset pagination that accumulates pages. By default, `start` loads the first page
 (resetting), `fetchNext` appends the next one — driven by `getNextPageParam`:
 
 ```ts
@@ -365,6 +365,10 @@ feed.start({ tag: 'cats' });
 feed.fetchNext(); // appends; skips a busy direction or duplicate cursor
 feed.refetchAll(); // refreshes from the first retained page, following fresh cursors
 ```
+
+Set `cache: { maxEntries: 3 }` to keep the three most recently used filter windows per scope.
+Returning to a filter restores its pages and cursors without fetching. `maxPages` caps pages
+within each window. `refetchAll()` refreshes the selected window and `reset()` clears all windows.
 
 `fetchNext()` and `fetchPrevious()` can run concurrently for different cursors.
 The feed skips cursors already loading or present in the retained window. Use

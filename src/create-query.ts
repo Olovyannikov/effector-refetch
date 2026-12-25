@@ -1,6 +1,6 @@
 import type { ParserContract } from './validation';
 import { is } from 'effector';
-import { createBaseQuery } from './base-query';
+import { createBaseQuery, type WorkerOptions } from './base-query';
 import { wireTagInvalidation } from './invalidate';
 import { configOf } from './engine/config';
 import { cache, concurrency, debounce, fallback, retry, timeout } from './operators';
@@ -201,7 +201,7 @@ export function createQuery<Params, Result, Error = unknown, Mapped = Result, Ma
 /** @internal Infinite queries transfer their public window, never private page attempts. */
 export function buildQuery<Params, Result, Error, Mapped = Result, MappedError = Error>(
   config: QueryDefinition<Params, Result, Error, Mapped, MappedError>,
-  { runtimeOnly = false } = {},
+  worker: WorkerOptions<Params, Result> = {},
 ): QueryOutput<Params, Result, Error, Mapped, MappedError> {
   // concurrency: a strategy (string | Store) or the object form { strategy?, key? }
   const cRaw = config.concurrency;
@@ -225,7 +225,7 @@ export function buildQuery<Params, Result, Error, Mapped = Result, MappedError =
   const query = createBaseQuery<Params, Result, Error, Mapped, MappedError>(
     config as CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError>,
     sourced,
-    runtimeOnly,
+    worker,
   );
 
   // constants via the standalone operators; sourced stores already wired above.

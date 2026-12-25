@@ -2,7 +2,7 @@
 
 ## createInfiniteQuery
 
-Cursor/offset pagination that accumulates pages. `start` loads the first page
+Cursor/offset pagination that accumulates pages. By default, `start` loads the first page
 (resetting), `fetchNext` appends the next — driven by `getNextPageParam`.
 
 ```ts
@@ -32,6 +32,45 @@ returns the next page param, or `null`/`undefined` when there are no more pages.
 Offset feeds need a little more care than cursor feeds — local inserts and reorders shift the
 offsets of the pages you have not loaded yet. See [Offset pagination](/recipes/offset-pagination).
 
+### Caching windows by filter
+
+By default, `start` loads the first page again. Enable caching to restore pages
+and cursors together when the user returns to a filter, without a network request.
+
+```ts
+const feed = createInfiniteQuery({
+  effect: fetchPageFx,
+  initialPageParam: 0,
+  getNextPageParam: ({ lastPage }) => lastPage.nextCursor,
+  maxPages: 2,
+  cache: { maxEntries: 3 },
+});
+```
+
+Suppose filter A retains pages `[1, 2]` after `maxPages` evicts page `0`.
+Switch to B and back. Calling `feed.start(A)` restores `[1, 2]` and pagination
+continues from the boundaries of that window.
+
+- `maxPages` limits pages **per filter**.
+- `cache.maxEntries` limits **filters**, including the selected one. Adding a fourth
+  window evicts the least recently used one. Use a positive safe integer. Invalid
+  limits disable caching.
+
+The key comes from the public start params via `stableStringify`. Use JSON-safe
+filters. Object property order does not affect the key. Each feed has its own cache
+within each scope. SSR transfers only the selected window.
+
+Entries have no time-based expiry. Use `refetchAll()` to refresh the selected window
+from the server. Successful prefetches populate the same cache. `cancel()` keeps
+entries and `reset()` clears them all. Call `reset()` on account changes. A locked
+barrier also gates cache reads. A network barrier with `allowOfflineCache: true`
+allows retained windows to load offline.
+
+Restoring a window does not replay per-page `finished.done` events. With
+`accumulate: false`, the single retained page is delivered as `initial` with its
+actual `pageParam`. Optimistic edits stay separate from cached pages. A confirmed
+edit evicts the affected filter’s entry.
+
 ### Refreshing pages with `refetchAll`
 
 The default is `refetchPageParams: 'fresh'`. The feed starts with the first retained
@@ -52,8 +91,8 @@ modes, `fetchNext` uses the cursor from the refreshed window.
 
 ### Changing filters and resetting the feed
 
-When the feed accepts `start(B)`, it sets `$params` to B and clears the previous
-window. Only the selected request can update pages, errors and loading flags or emit
+When the feed accepts `start(B)`, it sets `$params` to B and switches away from the
+previous window. Only the selected request can update pages, errors and loading flags or emit
 `finished.done` and `finished.fail`. This also applies when switching back to the
 original filter in a sequence such as A → B → A.
 
@@ -88,7 +127,7 @@ that — if it fails, a list the user never opened renders as broken. `prefetch`
 background flavour:
 
 ```ts
-feed.prefetch(params); // loads the first page quietly
+feed.prefetch(params); // restores a window or loads the first page quietly
 ```
 
 - **Success** fills the window exactly as `start` would: `$pages`, the cursors, `$params`
