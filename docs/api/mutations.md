@@ -46,6 +46,25 @@ See [Cancelling](/api/queries#cancelling-cancel-reset) for the full semantics an
 [Cancelling requests](/recipes/cancellation) for wiring an outside abort (a router, a closing
 dialog) to it.
 
+### Inline effect types
+
+Both `createMutation` and `factory.createMutation` infer callback types from
+an inline effect. Here `result` has type `{ title: string }`, `params` is a string
+and `mutateAsync` returns `Promise<string>`.
+
+```ts
+import { createEffect } from 'effector';
+import { createQueryFactory } from 'effector-refetch';
+
+const factory = createQueryFactory();
+const rename = factory.createMutation({
+  effect: createEffect(async (title: string) => ({ title: title.trim() })),
+  validate: ({ result }) => result.title.length > 0,
+  mapData: ({ result }) => result.title,
+  mapError: ({ error, params }) => ({ title: params, message: error.message }),
+});
+```
+
 ## invalidate
 
 Invalidate a query after a successful mutation, query or effect, or when an event fires.

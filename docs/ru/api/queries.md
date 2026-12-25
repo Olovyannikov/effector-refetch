@@ -109,9 +109,8 @@ const query = createQuery({
 import { createEffect } from 'effector';
 import { createQuery, type ParamsOf, type RawResultOf, type ResultOf, type DataOf } from 'effector-refetch';
 
-const getUserFx = createEffect((id: number) => ({ id, name: 'Ada' }));
 const user = createQuery({
-  effect: getUserFx,
+  effect: createEffect((id: number) => ({ id, name: 'Ada' })),
   mapParams: (key: string) => Number(key),
   mapData: ({ result }) => result.name,
 });
@@ -121,6 +120,10 @@ type Response = RawResultOf<typeof user>; // { id: number; name: string }
 type Name = ResultOf<typeof user>; // string
 type DisplayName = DataOf<typeof user>; // string | null
 ```
+
+Типы колбэков одинаковы для встроенного и заранее объявленного эффекта.
+Здесь `mapData` получает объект пользователя в `result` и исходный строковый
+ключ в `params`. То же правило действует для `factory.createQuery`.
 
 | Тип              | Что он извлекает                                                                                          |
 | ---------------- | --------------------------------------------------------------------------------------------------------- |

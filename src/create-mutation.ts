@@ -3,6 +3,14 @@ import { is, type EventCallable } from 'effector';
 import { createQuery } from './create-query';
 import type { CreateMutationConfig, CreateMutationHandlerConfig, MutationOutput } from './types';
 
+// Keep the same inference-only first overload as createQuery for inline effects.
+export function createMutation(
+  config: (
+    | CreateMutationConfig<unknown, unknown, unknown>
+    | CreateMutationHandlerConfig<unknown, unknown, unknown>
+  ) & { effect: never },
+): never;
+
 /**
  * A Mutation is a write-flavored Query: same effect-first engine (status,
  * retry, concurrency, lifecycle) but without cache / refresh / stale, and with
