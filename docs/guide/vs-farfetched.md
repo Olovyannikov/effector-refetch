@@ -116,12 +116,11 @@ for store state (`$data` / `$status` restore without a loading flash). The diffe
   scope, and the adapter contract (`get` / `set` / `purge` / `unset`) can't enumerate entries,
   so there is no built-in server→client cache transfer. Keys are namespaced by the query's sid
   (the effector babel/SWC plugin is required for caching).
-- **effector-refetch** has one switch for the whole app: `fork({ values: [[$queryCache,
-inMemoryCache()]] })` isolates every query's cache in that scope. Entries are namespaced per
-  query (`name` ?? effect sid ?? counter, no plugin required), `dehydrate(cache)` /
-  `hydrate(cache, snapshot)` transfer exactly one request's entries with `storedAt` preserved
-  (so `staleAfter` ages from the server fetch), and `$queryCache` is excluded from
-  `serialize(scope)` automatically. See the [SSR recipe](/recipes/ssr-and-testing).
+- **effector-refetch** isolates each query's automatic cache by fork. Give the query a
+  stable `name` and set `cache: { serialize: true }` to transfer entries with their
+  original `storedAt`. For a shared adapter, supply a fresh instance per request through
+  `$queryCache` and transfer entries with `dehydrate` and `hydrate`. See the
+  [SSR recipe](/recipes/ssr-and-testing).
 
 ## Which should you use?
 

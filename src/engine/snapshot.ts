@@ -7,12 +7,19 @@ import type { Json, ParamsSerialize, QueryStatus } from '../types';
 type Options = { name?: string; sid?: string; serialize?: 'ignore' };
 const local = { serialize: 'ignore' as const };
 
-// A page worker has no id. Only its parent window crosses the wire.
-export function storeOptions(ns: string | undefined, id?: string) {
+// Creation order only identifies an operation inside this copy of the library.
+// An effect SID can belong to several queries with different result shapes.
+const runtime = Math.random().toString(36);
+let nextId = 0;
+
+export function storeOptions(ns: string | undefined, name: string | undefined, runtimeOnly = false) {
   const evName = (suffix: string) => (ns ? ns + '.' + suffix : undefined);
   const nm = (suffix: string) => ({ name: evName(suffix) });
   const ign = (suffix: string) => ({ ...nm(suffix), ...local });
-  const ser = id == null ? ign : (suffix: string) => ({ ...nm(suffix), sid: `er/${id}/${suffix}` });
+  // Private page workers never serialize. Keep anonymous keys outside er/<name>/...
+  // so even names like "q1" cannot collide with generated identifiers.
+  const prefix = runtimeOnly ? null : name ? `er/${name}` : `er-local/${runtime}/${++nextId}`;
+  const ser = prefix == null ? ign : (suffix: string) => ({ ...nm(suffix), sid: `${prefix}/${suffix}` });
   return { nm, evName, ign, ser };
 }
 

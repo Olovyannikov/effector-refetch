@@ -113,6 +113,7 @@ export interface CreateJsonQueryConfig<
   cache?: boolean | CacheConfig<Params>;
   enabled?: Store<boolean>;
   initialData?: NoInfer<Mapped>;
+  /** Devtools label and SSR identity. Use a unique, stable name to hydrate across bundles. */
   name?: string;
 }
 
@@ -447,6 +448,7 @@ export interface CreateJsonMutationConfig<
   /** Transform an exposed failure without changing the request effect. */
   mapError?: (ctx: { error: RequestError; params: Params }) => MappedError;
   retry?: number | RetryConfig<RequestError>;
+  /** Devtools label and SSR identity. Use a unique, stable name to hydrate across bundles. */
   name?: string;
 }
 

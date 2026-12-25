@@ -218,7 +218,7 @@ export interface CreateQueryConfig<
    */
   paramsSerialize?: ParamsSerialize<Params>;
 
-  /** Prefix for unit names (devtools). */
+  /** Devtools label and SSR identity. Use a unique, stable name to hydrate across bundles. */
   name?: string;
   /** Label units for the effector inspector even without a `name` (uses `query`). */
   debug?: boolean;
@@ -637,6 +637,7 @@ export interface CreateMutationConfig<
   barrier?: Barrier;
   /** How data and error params cross the SSR boundary, as on `createQuery`. */
   paramsSerialize?: ParamsSerialize<Params>;
+  /** Devtools label and SSR identity. Use a unique, stable name to hydrate across bundles. */
   name?: string;
   debug?: boolean;
 }

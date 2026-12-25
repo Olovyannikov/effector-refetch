@@ -66,16 +66,16 @@ describe('SSR: serialize(scope) carries query state', () => {
     expect(sidComplaints).toEqual([]);
   });
 
-  it('anonymous queries still serialize (counter sids) within one bundle', async () => {
+  it('anonymous queries restore in another fork of the same definition', async () => {
     const fx = createEffect(async () => 'anon');
     const query = createQuery({ effect: fx });
     const scope = fork();
     await allSettled(query.start, { scope, params: undefined });
 
     const values = serialize(scope);
-    const key = Object.keys(values).find((k) => /^er\/q\d+\/\$data$/.test(k));
-    expect(key).toBeDefined();
-    expect(values[key!]).toBe('anon');
+    const client = fork({ values: JSON.parse(JSON.stringify(values)) });
+    expect(client.getState(query.$data)).toBe('anon');
+    expect(client.getState(query.$status)).toBe('done');
   });
 
   it('infinite query: $infinite window and $params transfer', async () => {

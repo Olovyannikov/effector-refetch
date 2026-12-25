@@ -35,6 +35,28 @@ A deadline failure matches `isTimeoutError`. The barrier stays locked and the op
 never reaches the transport. Configure `timeout` separately for network attempts.
 `allSettled` still waits for user effects, so pass the abort signal through to the transport.
 
+### Operation identity {#operation-identity}
+
+Give each query, mutation and infinite query a unique, non-empty `name`. Use the same
+name on the server and client. Public stores then have stable keys such as
+`er/profile/$data` even when the bundles create operations in different orders.
+No Effector plugin is required.
+
+```ts
+const profile = createQuery({ name: 'profile', effect: loadUserFx });
+const author = createQuery({ name: 'author', effect: loadUserFx });
+```
+
+Several operations can share one effect. Neither the effect's `sid` nor `debug`
+identifies an operation. For unnamed operations, `serialize(scope)` still includes
+public state in the payload. Another fork of the same operation instance can restore
+it. A different bundle or a browser reload starts unnamed operations from their
+initial state. Internal execution stores and `$queryCache` stay out of the snapshot.
+
+When upgrading, add names to operations that relied on an effect SID or creation
+order. Discard persisted snapshots that used implicit keys. Explicitly named
+operations retain their existing keys.
+
 ### What the client restores
 
 - A first load in progress restores as `initial`. During a refetch the client gets the last
@@ -115,11 +137,6 @@ const clientScope = fork({ values: payload.values }); // $data restored — no l
 await allSettled($queryCache, { scope: clientScope, params: clientCache }); // stores are callable
 // cached keys now hit instead of refetching
 ```
-
-`serialize(scope)` works without an Effector plugin. Public stores have explicit sids
-(`er/<name>/$data`). Internal execution state and `$queryCache` are excluded from serialization.
-Give each query a unique, stable `name` on both server and client. Anonymous queries
-have runtime-only cache identities.
 
 `dehydrate` requires an adapter with `dump()`, such as `inMemoryCache`. Web storage adapters
 persist their own entries. See [cache key migration](/api/queries#cache-key-migration) when upgrading.

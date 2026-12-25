@@ -50,7 +50,7 @@ export function createEntryStore(name?: string) {
   const clear = createEvent<boolean>();
   const remove = createEvent<string>();
   const $entries = createStore<Entries, Snapshot>(new Entries(), {
-    ...storeOptions(name, name).ser('$cache'),
+    ...(name && storeOptions(name, name).ser('$cache')),
     serialize: name ? { write: (entries) => entries.toJSON(), read: restoreEntries } : 'ignore',
   })
     .on(put, (entries, { key, value, storedAt }) => new Entries(entries).set(key, { value, storedAt }))
