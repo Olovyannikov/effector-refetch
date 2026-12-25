@@ -42,23 +42,20 @@ The difference, on a feed of 2-item pages after one optimistic insert at the top
 The counting form is only safe while `$pages` holds exactly what the server returned, which
 stops being true the first time you patch it locally.
 
-## Dedupe on append
+## Deduplicating overlapping pages
 
-With a stable cursor you can still receive an item you already show — the server shifted under
-you between two requests. Since the appended page lands in `$pages` as-is, dedupe where you
-read the feed, by id:
+Even with a stable cursor, a server-side insert can move the last item of one
+page to the start of the next. Create a list keyed by ID for display.
 
 ```ts
-const $items = feed.$pages.map((pages) => {
-  const seen = new Set<string>();
-  return pages
-    .flatMap((p) => p.items)
-    .filter((item) => (seen.has(item.id) ? false : (seen.add(item.id), true)));
+const $items = feed.selectItems((page) => page.items, {
+  dedupeBy: (item) => item.id,
 });
 ```
 
-Keeping the dedupe in a derived store (rather than mutating `$pages`) means the page bodies
-still match their `pageParams`, so `refetchAll` keeps working.
+The store keeps the first copy in page order. Use `lastPageParam` to calculate
+the next offset. The length of `$items` can shrink as duplicates disappear,
+while the original pages and page params stay available for `refetchAll`.
 
 ## After a local insert or delete
 

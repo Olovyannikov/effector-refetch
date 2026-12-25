@@ -32,6 +32,29 @@ returns the next page param, or `null`/`undefined` when there are no more pages.
 Offset feeds need a little more care than cursor feeds — local inserts and reorders shift the
 offsets of the pages you have not loaded yet. See [Offset pagination](/recipes/offset-pagination).
 
+### Reading items across pages
+
+Call `selectItems` once when defining the model. The selector receives a page and
+returns an array, which may be readonly. For pages that are arrays, use
+`feed.selectItems(page => page)`.
+
+```ts
+const $all = feed.selectItems((page) => page.items);
+const $unique = feed.selectItems((page) => page.items, {
+  dedupeBy: (item) => item.id,
+});
+```
+
+For pages with IDs `[1, 2]` and `[2, 3]`, `$all` contains IDs `[1, 2, 2, 3]`
+and `$unique` contains `[1, 2, 3]`. Read either store with `useUnit($unique)` or
+`useUnit($all)`. The key returned by `dedupeBy` must be a string, number or symbol.
+
+The first occurrence in current page order wins, even within a page. If `maxPages`
+evicts that page, the remaining copy becomes visible. Each store follows the
+visible `$pages`, including optimistic edits and rollbacks. With `accumulate: false`
+only the last retained page contributes. The projection leaves cursors, async
+results and SSR snapshots unchanged.
+
 ### Waiting for a specific load
 
 Use the async effects directly or get scope-bound functions from `useUnit(feed)`.

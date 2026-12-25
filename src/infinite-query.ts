@@ -108,6 +108,8 @@ export interface CreateInfiniteQueryHandlerConfig<
   handler: (ctx: { params: Params; pageParam: PageParam }) => Promise<Page> | Page;
 }
 
+type ItemOptions<Item> = { dedupeBy: (item: Item) => PropertyKey };
+
 type InfiniteAsync<Params, Page, Error> = {
   /** Resolve with the committed window, including cache restores. */
   startAsync: Effect<Params, Page[], Error | AbortError>;
@@ -144,6 +146,8 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> extends
   reset: EventCallable<void>;
 
   $pages: Store<Page[]>;
+  /** Flatten visible pages into a derived store. For duplicate keys, keep the first item in page order. */
+  selectItems<Item>(getItems: (page: Page) => readonly Item[], options?: ItemOptions<Item>): Store<Item[]>;
   /** Alias of `$pages`. */
   $data: Store<Page[]>;
   $pageParams: Store<PageParam[]>;
@@ -775,6 +779,24 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     reset,
 
     $pages,
+    selectItems<Item>(getItems: (page: Page) => readonly Item[], options?: ItemOptions<Item>) {
+      const dedupeBy = options?.dedupeBy;
+      return $pages.map((pages) => {
+        if (!dedupeBy) return pages.flatMap((page) => getItems(page));
+        // A prepend, eviction or rollback can change which copy wins.
+        const seen = new Set<PropertyKey>();
+        const items: Item[] = [];
+        for (const page of pages) {
+          for (const item of getItems(page)) {
+            const key = dedupeBy(item);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            items.push(item);
+          }
+        }
+        return items;
+      });
+    },
     $data: $pages,
     $pageParams,
     $hasNextPage,
