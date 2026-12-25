@@ -1,4 +1,4 @@
-import { combine, createStore, setStoreName, type Event } from 'effector';
+import { combine, createStore, sample, setStoreName, type Event, type Store } from 'effector';
 import { RequestError, requestReason } from '../request';
 import { MappingError } from '../mapping-error';
 import { ValidationError } from '../validation';
@@ -71,6 +71,8 @@ export function lifecycle<E, P = unknown>(
   options: (suffix: string) => Options,
   events: {
     start: Event<unknown>;
+    /** For overlapping pages the feed tracks all active requests itself. */
+    pending?: Store<boolean>;
     done: Event<unknown>[];
     fail: Event<{ error: E }>;
     intermediate: Event<{ error: E; params: P }>;
@@ -93,10 +95,12 @@ export function lifecycle<E, P = unknown>(
     .reset([...clear, ...done]);
   const $active = createStore<{ error: E | null; params?: P } | null>(null, local)
     .on(start, () => ({ error: null }))
-    // A cached result may already have settled this view during silent SWR.
-    .on(intermediate, (active, { error, params }) => active && { error, params })
     .reset([...done, fail, stop]);
-  const $status = combine($stable, $active, (status, active): QueryStatus => (active ? 'pending' : status));
+  // Silent SWR can outlive its view. Conversely, an opposite page may
+  // still be retrying after one page has already settled.
+  const $busy = events.pending ?? $active.map(Boolean);
+  sample({ clock: intermediate, filter: $busy, target: $active });
+  const $status = combine($stable, $busy, (status, active): QueryStatus => (active ? 'pending' : status));
   const $error = combine($failure, $active, (error, active) => (active ? active.error : error));
   if (statusOptions.name) setStoreName($status, statusOptions.name);
   if (errorOptions.name) setStoreName($error, errorOptions.name);

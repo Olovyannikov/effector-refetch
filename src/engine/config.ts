@@ -12,6 +12,8 @@ export interface EngineConfig<P, R, E, EP = P> {
   readonly invalidate: (policy: InvalidationPolicy) => void;
   readonly $record: Store<{ mapped: unknown; key?: string } | null>;
   strategy?: ConcurrencyStrategy;
+  /** A private worker can admit parallel page loads without changing how starts compete. */
+  parallel?: (params: P) => boolean;
   laneKey?: ((params: P) => string) | null;
   retry?: RetryPolicy<E>;
   cache?: {

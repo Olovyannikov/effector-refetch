@@ -362,9 +362,13 @@ const feed = createInfiniteQuery({
 });
 
 feed.start({ tag: 'cats' });
-feed.fetchNext(); // appends; no-op when $hasNextPage is false or already loading
+feed.fetchNext(); // appends; skips a busy direction or duplicate cursor
 feed.refetchAll(); // refreshes from the first retained page, following fresh cursors
 ```
+
+`fetchNext()` and `fetchPrevious()` can run concurrently for different cursors.
+The feed skips cursors already loading or present in the retained window. Use
+`$isFetchingNextPage` and `$isFetchingPreviousPage` to disable each control independently.
 
 `refetchAll()` replaces pages and params together. By default it follows fresh cursors
 up to the current page count. Set `refetchPageParams: 'stored'` on `createInfiniteQuery`
