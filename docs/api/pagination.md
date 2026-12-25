@@ -15,7 +15,7 @@ const feed = createInfiniteQuery({
 });
 
 feed.start({ tag: 'cats' });
-feed.fetchNext(); // appends; no-op when $hasNextPage is false or already loading
+feed.fetchNext(); // appends; skips a busy direction or duplicate cursor
 feed.refetchAll(); // refreshes the window using fresh cursors
 ```
 
@@ -165,10 +165,10 @@ so calling `feed.fetchNext()` again re-requests the same page.
 feed.finished.fail; // { params, error, direction: 'initial' | 'next' | 'previous' | 'refetchAll' }
 ```
 
-::: tip `$status` stays feed-wide
-A failed `fetchNext` still flips `$status` to `'fail'` — it is the status of the last run, not
-of the list. Drive the UI from the direction stores (plus `$pages.length`) and keep `$status`
-for the simple "did anything fail" check.
+::: tip Feed status
+`$status` stays `'pending'` while either direction is loading. Once both settle, it
+reflects the last result. Success in one direction leaves the other direction’s
+error intact. Use `$nextPageError` and `$previousPageError` for separate retry buttons.
 :::
 
 ### Bidirectional + windowing
@@ -188,7 +188,21 @@ const feed = createInfiniteQuery({
 feed.fetchPrevious(); // prepend; gated by $hasPreviousPage
 ```
 
-Exposes `$hasPreviousPage` alongside `$hasNextPage`.
+Check `$hasPreviousPage` and `$hasNextPage` separately. For distinct cursors,
+`fetchNext()` and `fetchPrevious()` can run together under every `concurrency` strategy.
+Both `$isFetchingNextPage` and `$isFetchingPreviousPage` can be true. The shared
+`$pending` stays true until both loads finish. The feed skips `refetchAll()` during a page load.
+
+Each direction accepts one request at a time, including barrier waits and retries.
+If both directions request the same cursor, the first request wins. Equivalent JSON
+objects count as the same cursor regardless of key order. A cursor already in the
+window ends that direction while the page is retained. Failed requests can be retried.
+
+With `maxPages: 2`, a window of `[5, 6]` can request `4` and `7` together. If `7`
+arrives first, the window becomes `[6, 7]`. Page `5` was evicted, so a late success or
+failure for `4` cannot change the feed or emit a `finished` event. The next
+`fetchPrevious()` requests `5`. With `accumulate: false`, each successful page emits
+`finished.done` and the feed keeps the last page to finish.
 
 ## `combineQueries` — parallel queries
 

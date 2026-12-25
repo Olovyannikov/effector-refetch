@@ -504,7 +504,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       defs: $queryDefaults,
     },
     fn: ({ active, strat, timeout, defs }, r) => {
-      const strategy = stratOf(strat, defs);
+      const strategy = options.parallel?.(r.params) ? 'TAKE_EVERY' : stratOf(strat, defs);
       // A mapped dedupe key cannot be compared until login. Reserve all
       // candidates in start order and resolve their lane policy on wake.
       const deferred =
