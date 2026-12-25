@@ -32,6 +32,28 @@ feed.refetchAll(); // обновляет окно по новым курсора
 Ленты на офсетах требуют больше внимания, чем курсорные: локальные вставки и перестановки
 сдвигают офсеты ещё не загруженных страниц. См. [Offset-пагинацию](/ru/recipes/offset-pagination).
 
+### Вывод типа страницы
+
+Эффект можно создать прямо в конфигурации или передать готовый. TypeScript выводит
+тип страницы из результата эффекта, а тип курсора — из `pageParam`. В этом примере
+`lastPage.next` имеет тип `number | null`, а `feed.start` принимает строку.
+
+```ts
+import { createEffect } from 'effector';
+import { createInfiniteQuery } from 'effector-refetch';
+
+const feed = createInfiniteQuery({
+  effect: createEffect(({ params, pageParam }: { params: string; pageParam: number }) => ({
+    items: [params + pageParam],
+    next: pageParam < 2 ? pageParam + 1 : null,
+  })),
+  initialPageParam: 0,
+  getNextPageParam: ({ lastPage }) => lastPage.next,
+});
+
+feed.start('cats');
+```
+
 ### Общий список элементов
 
 Вызовите `selectItems` один раз при создании модели. Селектор получает страницу
