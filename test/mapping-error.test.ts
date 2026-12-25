@@ -165,7 +165,7 @@ describe('mapping errors', () => {
     async (success) => {
       const offline = new Error('offline');
       const query = createQuery({
-        effect: createEffect(() => {
+        effect: createEffect((): number => {
           if (!success) throw offline;
           return 2;
         }),

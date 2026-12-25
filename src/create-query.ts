@@ -77,6 +77,13 @@ interface ParsedMappedInitial<
   mapData: (ctx: { result: T; params: P }) => M;
 }
 
+// Like createInfiniteQuery, resolve inline createEffect calls before contextual
+// typing of callbacks. This first candidate cannot match a real effect, but
+// keeps the config keys available for editor completion.
+export function createQuery(
+  config: QueryDefinition<unknown, unknown, unknown, unknown, unknown> & { effect: never },
+): never;
+
 /**
  * Build a query on top of a real effect, then apply the inline `concurrency` /
  * `retry` / `cache` options. Constants go through the standalone operators

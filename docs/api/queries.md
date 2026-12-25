@@ -107,9 +107,8 @@ the input and output types directly from the query definition.
 import { createEffect } from 'effector';
 import { createQuery, type ParamsOf, type RawResultOf, type ResultOf, type DataOf } from 'effector-refetch';
 
-const getUserFx = createEffect((id: number) => ({ id, name: 'Ada' }));
 const user = createQuery({
-  effect: getUserFx,
+  effect: createEffect((id: number) => ({ id, name: 'Ada' })),
   mapParams: (key: string) => Number(key),
   mapData: ({ result }) => result.name,
 });
@@ -119,6 +118,10 @@ type Response = RawResultOf<typeof user>; // { id: number; name: string }
 type Name = ResultOf<typeof user>; // string
 type DisplayName = DataOf<typeof user>; // string | null
 ```
+
+Inline and separately declared effects give callbacks the same types.
+Here `mapData` receives the user object in `result` and the original string key
+in `params`. This also works with `factory.createQuery`.
 
 | Helper           | What it extracts                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------ |

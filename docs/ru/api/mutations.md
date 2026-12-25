@@ -47,6 +47,25 @@ $dataParams, $errorParams, started, settled, finished, aborted }` и работ�
 ней внешний аборт (роутер, закрывающийся диалог) — в
 [Отмене запросов](/ru/recipes/cancellation).
 
+### Типы встроенного эффекта
+
+В `createMutation` и `factory.createMutation` можно создать эффект прямо
+в конфигурации. В этом примере TypeScript выводит для `result` тип
+`{ title: string }`, для `params` — `string`, а для результата `mutateAsync` — `Promise<string>`.
+
+```ts
+import { createEffect } from 'effector';
+import { createQueryFactory } from 'effector-refetch';
+
+const factory = createQueryFactory();
+const rename = factory.createMutation({
+  effect: createEffect(async (title: string) => ({ title: title.trim() })),
+  validate: ({ result }) => result.title.length > 0,
+  mapData: ({ result }) => result.title,
+  mapError: ({ error, params }) => ({ title: params, message: error.message }),
+});
+```
+
 ## invalidate
 
 Инвалидация срабатывает после успешной мутации, запроса или эффекта, а также по событию.
