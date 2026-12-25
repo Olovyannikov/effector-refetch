@@ -32,6 +32,29 @@ returns the next page param, or `null`/`undefined` when there are no more pages.
 Offset feeds need a little more care than cursor feeds — local inserts and reorders shift the
 offsets of the pages you have not loaded yet. See [Offset pagination](/recipes/offset-pagination).
 
+### Waiting for a specific load
+
+Use the async effects directly or get scope-bound functions from `useUnit(feed)`.
+Each effect fires its matching event and resolves with the pages visible when that
+call commits. Parallel loads at opposite ends each return their own snapshot.
+
+```ts
+const initial = await feed.startAsync({ tag: 'cats' }); // Page[], including cache hits
+const updated = await feed.fetchNextAsync(); // Page[] | null
+if (updated !== null) console.log(updated.length);
+```
+
+`fetchNextAsync()`, `fetchPreviousAsync()`, `refetchAllAsync()` and `prefetchAsync(params)`
+resolve with `null` when skipped, for example if the direction is busy, the cursor
+is missing or the feed is already warm. `refetchAllAsync()` waits for the entire
+replacement window.
+
+A failure rejects with the public error after retries and `mapError`.
+`prefetchAsync` reports the error to the caller while keeping the feed's error and
+status unchanged. Use `isAbortError(error)` to identify a discarded call.
+The reason is `cancelled` on cancel or reset, `take-first-busy` for a dropped start,
+or `superseded` when a new start is accepted or a late page has lost its boundary.
+
 ### Caching windows by filter
 
 By default, `start` loads the first page again. Enable caching to restore pages

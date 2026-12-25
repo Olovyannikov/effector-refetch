@@ -11,6 +11,8 @@ import {
   type Event,
   type Store,
 } from 'effector';
+import type { AbortError } from './abort';
+import { createWindowCalls, type Skipped, type WithCaller } from './engine/infinite-async';
 import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { configOf } from './engine/config';
 import { stableStringify } from './utils';
@@ -106,7 +108,21 @@ export interface CreateInfiniteQueryHandlerConfig<
   handler: (ctx: { params: Params; pageParam: PageParam }) => Promise<Page> | Page;
 }
 
-export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> {
+type InfiniteAsync<Params, Page, Error> = {
+  /** Resolve with the committed window, including cache restores. */
+  startAsync: Effect<Params, Page[], Error | AbortError>;
+  /** Optional triggers resolve with null when skipped. */
+  fetchNextAsync: Effect<void, Page[] | null, Error | AbortError>;
+  fetchPreviousAsync: Effect<void, Page[] | null, Error | AbortError>;
+  refetchAllAsync: Effect<void, Page[] | null, Error | AbortError>;
+  prefetchAsync: Effect<Params, Page[] | null, Error | AbortError>;
+};
+
+export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> extends InfiniteAsync<
+  Params,
+  Page,
+  Error
+> {
   /** Select a filter, restoring its cached window or loading the first page. */
   start: EventCallable<Params>;
   /** Append the next page. A different previous cursor can load concurrently. */
@@ -165,7 +181,7 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> {
   /** Write seam for `update`/`optimisticUpdate` — patches the accumulated pages. */
   __: { setData: EventCallable<Page[] | null> };
 
-  '@@unitShape': () => {
+  '@@unitShape': () => InfiniteAsync<Params, Page, Error> & {
     pages: Store<Page[]>;
     data: Store<Page[]>;
     hasNextPage: Store<boolean>;
@@ -191,7 +207,7 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> {
   };
 }
 
-interface PageReq<Params, PageParam> {
+interface PageReq<Params, PageParam> extends WithCaller {
   params: Params;
   pageParam: PageParam;
   mode: 'reset' | 'append' | 'prepend';
@@ -225,7 +241,7 @@ interface InfiniteState<PageParam, Page> {
 /** Fallback sid namespace for infinite queries without a `name`. */
 let infiniteCounter = 0;
 
-// Infer the raw failure from the page effect when mapping. The legacy
+// Infer the raw failure from the page effect with or without a mapper. The legacy
 // overload also accepts an explicit error type on loosely typed effects.
 export function createInfiniteQuery<Params, PageParam, Page, Error, MappedError>(
   config: BaseInfiniteConfig<Params, PageParam, Page, Error, MappedError> & {
@@ -233,6 +249,12 @@ export function createInfiniteQuery<Params, PageParam, Page, Error, MappedError>
     mapError: (ctx: { error: Error; params: Params }) => MappedError;
   },
 ): InfiniteQuery<Params, PageParam, Page, ExposedError<Error, MappedError>>;
+export function createInfiniteQuery<Params, PageParam, Page, Error>(
+  config: BaseInfiniteConfig<Params, PageParam, Page, Error> & {
+    effect: Effect<{ params: Params; pageParam: PageParam }, Page, Error>;
+    mapError?: never;
+  },
+): InfiniteQuery<Params, PageParam, Page, Error>;
 export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, MappedError = Error>(
   config:
     | CreateInfiniteQueryConfig<Params, PageParam, Page, Error, MappedError>
@@ -255,7 +277,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   type Load = { page: Page } | { restored: Window };
   const cache = config.cache && createWindowCache<Window>(config.cache.maxEntries);
   type Request = PageReq<Params, PageParam>;
-  type Cursor = Pick<Request, 'params' | 'pageParam'>;
+  type Cursor = Pick<Request, 'params' | 'pageParam' | 'caller'>;
   type Reload = Cursor & { retained: PageParam[]; pages: Page[]; pageParams: PageParam[] };
   const call = ({ params, pageParam }: Cursor) =>
     ('effect' in config ? config.effect : config.handler)({ params, pageParam });
@@ -279,10 +301,13 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     buildQuery<Req, Result, Error, Result, MappedError>(
       {
         effect: createEffect<Req, Result, Error>({ name: evName(suffix + 'Fx'), handler }),
-        mapError:
-          mapError && suffix !== 'warm'
-            ? ({ error, params }) => mapError({ error, params: params.params })
-            : undefined,
+        // Event-only prefetch has no failure observer. Preserve its silent behavior.
+        mapError: mapError
+          ? ({ error, params }) =>
+              suffix === 'warm' && !params.caller
+                ? (undefined as MappedError)
+                : mapError({ error, params: params.params })
+          : undefined,
         concurrency,
         name: config.name ? `${config.name}.${suffix}` : undefined,
         debug: config.debug,
@@ -308,10 +333,36 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   const reset = createEvent<void>(evName('reset'));
   const stop = merge([cancel, reset]);
 
+  const calls = createWindowCalls<Page, ExposedError<Error, MappedError>>(evName);
+  const first = calls.bind<Params, Page[]>(start, 'startAsync');
+  const next = calls.bind(fetchNext, 'fetchNextAsync');
+  const previous = calls.bind(fetchPrevious, 'fetchPreviousAsync');
+  const refresh = calls.bind(refetchAll, 'refetchAllAsync');
+  const background = calls.bind(prefetch, 'prefetchAsync');
+  const asyncEffects = {
+    startAsync: first.fx,
+    fetchNextAsync: next.fx,
+    fetchPreviousAsync: previous.fx,
+    refetchAllAsync: refresh.fx,
+    prefetchAsync: background.fx,
+  };
+
   // The scheduler may reject a start (TAKE_FIRST) or accept it before
   // dispatch (QUEUE). Only an accepted first page selects a new window.
   const accepted = pageQuery.__.runs.accepted.map(({ params }) => params);
   const selected = sample({ clock: accepted, filter: (req) => req.mode === 'reset' });
+  sample({ clock: stop, fn: () => ({ reason: 'cancelled' as const }), target: calls.discard });
+  sample({
+    clock: selected,
+    fn: ({ caller }) => ({ reason: 'superseded' as const, keep: caller }),
+    target: calls.discard,
+  });
+  calls.reject(
+    pageQuery.aborted.filterMap(({ params, reason }) =>
+      reason === 'take-first-busy' ? (params.caller ?? undefined) : undefined,
+    ),
+    'take-first-busy',
+  );
   // The public window lives outside the workers. Drop their private results
   // and any partially rebuilt chain on both cancel and reset.
   sample({ clock: stop, target: pageQuery.reset });
@@ -414,14 +465,25 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   // Its late sibling must then release its flag without creating a gap.
   const boundary = (params: PageParam[], mode: Request['mode']) =>
     params[mode === 'append' ? params.length - 1 : 0];
-  const anchored = <T extends { params: Request }>(clock: Event<T>) =>
-    sample({
+  const anchored = <T extends { params: Request }>(clock: Event<T>, terminal = true) => {
+    const checked = sample({
       clock,
       source: $infinite,
-      filter: ({ pageParams }, { params: req }) =>
-        !accumulate || req.mode === 'reset' || Object.is(req.anchor, boundary(pageParams, req.mode)),
-      fn: (_, event) => event,
+      fn: ({ pageParams }, event) => {
+        const req = event.params;
+        const valid =
+          !accumulate || req.mode === 'reset' || Object.is(req.anchor, boundary(pageParams, req.mode));
+        return { valid, event };
+      },
     });
+    if (terminal) {
+      calls.reject(
+        checked.filterMap(({ valid, event }) => (valid ? undefined : (event.params.caller ?? undefined))),
+        'superseded',
+      );
+    }
+    return checked.filterMap(({ valid, event }) => (valid ? event : undefined));
+  };
   const pageDone = anchored(completed);
   const pageFailed = anchored(failed);
   $infinite
@@ -468,7 +530,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   // A cancelled or failed step cannot publish a prefix or schedule another page.
   type ReloadStep =
     | { request: Reload; state?: never }
-    | { request?: never; state: InfiniteState<PageParam, Page> };
+    | { request?: never; state: InfiniteState<PageParam, Page>; caller: WithCaller['caller'] };
   const replayStored = config.refetchPageParams === 'stored';
   const step = reload.finished.done.map<ReloadStep>(({ params: req, result }) => {
     const pages = [...req.pages, result];
@@ -478,7 +540,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     if (more && replayStored) return follow(req.retained[pages.length]);
     const next = nextCursor(pages, pageParams);
     if (more && next != null) return follow(next);
-    return { state: deriveState(pages, pageParams, next) };
+    return { state: deriveState(pages, pageParams, next), caller: req.caller };
   });
   sample({ clock: step.filterMap((s) => s.request), target: reload.start });
   const reloaded = step.filterMap((s) => s.state);
@@ -497,7 +559,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     pending: $pagePending,
     done: [pageDone, warm.finished.done, reloaded],
     fail: merge([pageFailed, reload.finished.fail]),
-    intermediate: anchored(current(pageQuery.__.runs.intermediateFail)),
+    intermediate: anchored(current(pageQuery.__.runs.intermediateFail), false),
     clear: [reset, selected],
     stop,
   });
@@ -538,63 +600,93 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     .reset([reloaded, reload.finished.fail, reload.reset]);
   const $pending = combine($pagePending, $isRefetching, (page, all) => page || all);
 
-  const reloadWindow = sample({
-    clock: refetchAll,
-    source: { params: $params, pageParams: $pageParams, pending: $pending },
-    filter: ({ pageParams, pending }) => !pending && pageParams.length > 0,
-    fn: ({ params, pageParams }): Reload => ({
-      params: params as Params,
-      retained: pageParams,
-      pageParams: [],
-      pageParam: pageParams[0],
-      pages: [],
-    }),
-  });
-  sample({ clock: reloadWindow, target: reload.start });
+  const committed = merge([
+    pageDone.map(({ params }) => params.caller),
+    warm.finished.done.map(({ params }) => params.caller),
+    step.filterMap((s) => (s.state ? s.caller : undefined)),
+  ]);
   sample({
-    clock: prefetch,
-    source: { pages: $pages, pending: $pending, warming: $isPrefetching },
-    filter: ({ pages, pending, warming }) => pages.length === 0 && !pending && !warming,
-    fn: (_, params) => ({ params, pageParam: initialPageParam }),
-    target: warm.start,
+    clock: committed.filterMap((c) => c ?? undefined),
+    source: $pages,
+    fn: (pages, caller) => ({ caller, value: pages, outcome: 'done' as const }),
+    target: calls.settled,
+  });
+  sample({
+    clock: merge([pageFailed, reload.finished.fail, warm.finished.fail]).filterMap(({ params, error }) =>
+      params.caller ? { caller: params.caller, outcome: 'fail' as const, value: error } : undefined,
+    ),
+    target: calls.settled,
   });
 
-  // load first page
+  const reloadWindow = calls.admit<Reload>(
+    sample({
+      clock: refresh.input,
+      source: { params: $params, pageParams: $pageParams, pending: $pending },
+      fn: ({ params, pageParams, pending }, { caller }): Reload | Skipped =>
+        pending || !pageParams.length
+          ? { skip: true, caller }
+          : {
+              caller,
+              params: params as Params,
+              retained: pageParams,
+              pageParams: [],
+              pageParam: pageParams[0],
+              pages: [],
+            },
+    }),
+  );
+  sample({ clock: reloadWindow, target: reload.start });
+  const warming = calls.admit<Cursor>(
+    sample({
+      clock: background.input,
+      source: { pages: $pages, pending: $pending, warming: $isPrefetching },
+      fn: ({ pages, pending, warming }, { params, caller }): Cursor | Skipped =>
+        pages.length || pending || warming
+          ? { skip: true, caller }
+          : { caller, params, pageParam: initialPageParam },
+    }),
+  );
+  sample({ clock: warming, target: warm.start });
+
   sample({
-    clock: start,
-    fn: (params): PageReq<Params, PageParam> => ({ params, pageParam: initialPageParam, mode: 'reset' }),
+    clock: first.input,
+    fn: (input): Request => ({ ...input, pageParam: initialPageParam, mode: 'reset' }),
     target: pageQuery.start,
   });
 
   const loadEdge = (
-    clock: Event<void>,
+    clock: Event<WithCaller>,
     mode: 'append' | 'prepend',
     key: 'nextPageParam' | 'previousPageParam',
   ) => {
-    sample({
-      clock,
-      source: { params: $params, inf: $infinite, active: $loading, reloading: $isRefetching },
-      filter: ({ inf, active, reloading }) => {
-        const cursor = inf[key];
-        return (
-          !reloading &&
-          cursor != null &&
-          !active.some(
-            (req) => req.mode === 'reset' || req.mode === mode || sameCursor(req.pageParam, cursor),
+    const edge = calls.admit<Request>(
+      sample({
+        clock,
+        source: { params: $params, inf: $infinite, active: $loading, reloading: $isRefetching },
+        fn: ({ params, inf, active, reloading }, { caller }): Request | Skipped => {
+          const cursor = inf[key];
+          if (
+            reloading ||
+            cursor == null ||
+            active.some(
+              (req) => req.mode === 'reset' || req.mode === mode || sameCursor(req.pageParam, cursor),
+            )
           )
-        );
-      },
-      fn: ({ params, inf }): Request => ({
-        params: params as Params,
-        pageParam: inf[key]!,
-        anchor: boundary(inf.pageParams, mode),
-        mode,
+            return { skip: true, caller };
+          return {
+            caller,
+            params: params as Params,
+            pageParam: cursor,
+            anchor: boundary(inf.pageParams, mode),
+            mode,
+          };
+        },
       }),
-      target: pageQuery.start,
-    });
+    );
+    sample({ clock: edge, target: pageQuery.start });
   };
-  loadEdge(fetchNext, 'append', 'nextPageParam');
-  loadEdge(fetchPrevious, 'prepend', 'previousPageParam');
+  loadEdge(next.input, 'append', 'nextPageParam');
+  loadEdge(previous.input, 'prepend', 'previousPageParam');
 
   const finishedDone = createEvent<{
     params: Params;
@@ -673,6 +765,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   });
 
   return {
+    ...asyncEffects,
     start,
     fetchNext,
     fetchPrevious,
@@ -704,6 +797,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     __: { setData },
 
     '@@unitShape': () => ({
+      ...asyncEffects,
       pages: $pages,
       data: $pages,
       hasNextPage: $hasNextPage,

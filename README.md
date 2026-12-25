@@ -366,6 +366,11 @@ feed.fetchNext(); // appends; skips a busy direction or duplicate cursor
 feed.refetchAll(); // refreshes from the first retained page, following fresh cursors
 ```
 
+Use `await feed.startAsync(params)` to get the loaded pages, including a restored window.
+`fetchNextAsync()`, `fetchPreviousAsync()`, `refetchAllAsync()` and `prefetchAsync(params)`
+return the updated pages or `null` when skipped. All five effects are available through
+`useUnit(feed)` and reject with `AbortError` when discarded.
+
 Set `cache: { maxEntries: 3 }` to keep the three most recently used filter windows per scope.
 Returning to a filter restores its pages and cursors without fetching. `maxPages` caps pages
 within each window. `refetchAll()` refreshes the selected window and `reset()` clears all windows.
