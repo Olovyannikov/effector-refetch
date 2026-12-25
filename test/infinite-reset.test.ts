@@ -45,7 +45,7 @@ function setup(concurrency?: ConcurrencyStrategy, retry = 0, barrier?: ReturnTyp
     ),
   });
   const start = scopeBind(feed.start, { scope });
-  const run = (action: 'fetchNext' | 'fetchPrevious' | 'refetchAll' | 'reset') =>
+  const run = (action: 'fetchNext' | 'fetchPrevious' | 'refetchAll' | 'reset' | 'cancel') =>
     scopeBind(feed[action], { scope })();
   const load = async () => {
     start('A');
@@ -73,7 +73,7 @@ const loaded = (params: string) => ({
   status: 'done',
 });
 
-describe('infinite query selection and reset', () => {
+describe('infinite query selection, reset and cancellation', () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -82,27 +82,35 @@ describe('infinite query selection and reset', () => {
   });
 
   for (const action of ['start', 'fetchNext', 'fetchPrevious', 'refetchAll', 'prefetch'] as const) {
-    it.each(['resolve', 'reject'] as const)(
-      'reset during ' + action + ' detaches a late %s',
-      async (outcome) => {
-        const { load, calls, read, run, start, warm, events, scope } = setup();
-        if (action === 'start') start('A');
-        else if (action === 'prefetch') warm('A');
-        else {
-          await load();
-          run(action);
-        }
-        const index = calls.started.length - 1;
-        run('reset');
-        const immediate = read();
-        if (outcome === 'resolve') calls.resolve(index, 'stale');
-        else calls.reject(index);
-        await allSettled(scope);
-        expect(read()).toEqual(empty);
-        expect(events).toEqual([]);
-        expect(immediate).toEqual(empty);
-      },
-    );
+    for (const stop of ['cancel', 'reset'] as const) {
+      it.each(['resolve', 'reject'] as const)(
+        stop + ' during ' + action + ' detaches a late %s',
+        async (outcome) => {
+          const { load, calls, read, run, start, warm, events, scope } = setup();
+          if (action === 'start') start('A');
+          else if (action === 'prefetch') warm('A');
+          else {
+            await load();
+            run(action);
+          }
+          const index = calls.started.length - 1;
+          run(stop);
+          const expected =
+            stop === 'reset' || action === 'prefetch'
+              ? empty
+              : action === 'start'
+                ? { ...empty, params: 'A' }
+                : loaded('A');
+          const immediate = read();
+          if (outcome === 'resolve') calls.resolve(index, 'stale');
+          else calls.reject(index);
+          await allSettled(scope);
+          expect(read()).toEqual(expected);
+          expect(events).toEqual([]);
+          expect(immediate).toEqual(expected);
+        },
+      );
+    }
   }
 
   it.each(['fetchNext', 'fetchPrevious', 'refetchAll'] as const)(
@@ -189,32 +197,121 @@ describe('infinite query selection and reset', () => {
     expect(read()).toEqual(loaded('B'));
   });
 
-  it('releases the reload retry timer on reset', async () => {
+  it('cancelling a new selection never restores the old filter, including after hydration', async () => {
+    const { load, calls, start, read, run, scope, feed } = setup();
+    await load();
+    start('B');
+    run('cancel');
+    expect(read()).toEqual({ ...empty, params: 'B' });
+    calls.resolve(1, 'late');
+    await allSettled(scope);
+    const client = fork({ values: serialize(scope) });
+    expect(client.getState(feed.$params)).toBe('B');
+    expect(client.getState(feed.$pages)).toEqual([]);
+    expect(client.getState(feed.$status)).toBe('initial');
+    expect(client.getState(feed.$pending)).toBe(false);
+  });
+
+  it('cancel releases TAKE_FIRST immediately and a stale completion cannot end the retry', async () => {
+    const { load, calls, read, run, scope, events, feed } = setup('TAKE_FIRST');
+    await load();
+    run('fetchNext');
+    expect(feed['@@unitShape']().cancel).toBe(feed.cancel);
+    scopeBind(feed['@@unitShape']().cancel, { scope })();
+    run('fetchNext');
+    expect(calls.started[2]).toEqual({ params: 'A', pageParam: 1 });
+    calls.resolve(1, 'stale');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read()).toMatchObject({ pending: true, pages: ['A0'] });
+    calls.resolve(2, 'A1');
+    await allSettled(scope);
+    expect(read()).toEqual({ ...loaded('A'), pages: ['A0', 'A1'], cursors: [0, 1] });
+    expect(events).toEqual(['A next']);
+  });
+
+  it('cancel restores the settled error after retrying a failed direction', async () => {
+    const { load, calls, read, run, scope } = setup();
+    await load();
+    run('fetchPrevious');
+    calls.reject(1, Error('previous failed'));
+    await allSettled(scope);
+    const failed = read();
+    run('fetchPrevious');
+    expect(read().errors).toEqual(empty.errors);
+    run('cancel');
+    expect(read()).toEqual(failed);
+    calls.resolve(2, 'late');
+    await allSettled(scope);
+    expect(read()).toEqual(failed);
+  });
+
+  it('cancel drops a partial reload without scheduling the remaining cursors', async () => {
+    const { load, calls, read, run, scope } = setup();
+    await load();
+    for (const index of [1, 2]) {
+      run('fetchNext');
+      calls.resolve(index, 'A' + index);
+      await allSettled(scope);
+    }
+    const before = read();
+    run('refetchAll');
+    calls.resolve(3, 'replacement');
+    await vi.advanceTimersByTimeAsync(0);
+    run('cancel');
+    calls.resolve(4, 'late');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls.started).toHaveLength(5);
+    expect(read()).toEqual(before);
+  });
+
+  it('cancel aborts only transports in the calling scope', async () => {
+    const calls = abortableDeferred<{ params: string; pageParam: number }, string>();
+    const feed = createInfiniteQuery<string, number, string>({
+      effect: calls.fx,
+      initialPageParam: 0,
+      getNextPageParam: () => null,
+    });
+    const first = fork();
+    const second = fork();
+    scopeBind(feed.prefetch, { scope: first })('A');
+    scopeBind(feed.start, { scope: second })('B');
+    scopeBind(feed.cancel, { scope: first })();
+    expect(calls.signals.map((s) => s.aborted)).toEqual([true, false]);
+    calls.resolve(1, 'B0');
+    await Promise.all([allSettled(first), allSettled(second)]);
+    expect(first.getState(feed.$pages)).toEqual([]);
+    expect(second.getState(feed.$pages)).toEqual(['B0']);
+  });
+
+  it.each(['reset', 'cancel'] as const)('%s releases the reload retry timer', async (stop) => {
     const { load, calls, read, run, scope } = setup('QUEUE', 1);
     await load();
     run('refetchAll');
     calls.reject(1);
     await vi.advanceTimersByTimeAsync(0);
     expect(vi.getTimerCount()).toBe(1);
-    run('reset');
+    run(stop);
     expect(vi.getTimerCount()).toBe(0);
     await allSettled(scope);
     expect(calls.started).toHaveLength(2);
-    expect(read()).toEqual(empty);
+    expect(read()).toEqual(stop === 'reset' ? empty : loaded('A'));
   });
 
-  it('reset detaches barrier waiters before they reach the transport', async () => {
-    const barrier = createBarrier({ active: true });
-    const { calls, read, run, start, warm, scope } = setup('TAKE_FIRST', 0, barrier);
-    warm('A');
-    run('reset');
-    start('B');
-    run('reset');
-    scopeBind(barrier.unlock, { scope })();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(calls.started).toEqual([]);
-    expect(read()).toEqual(empty);
-  });
+  it.each(['reset', 'cancel'] as const)(
+    '%s detaches barrier waiters before they reach the transport',
+    async (stop) => {
+      const barrier = createBarrier({ active: true });
+      const { calls, read, run, start, warm, scope } = setup('TAKE_FIRST', 0, barrier);
+      warm('A');
+      run(stop);
+      start('B');
+      run(stop);
+      scopeBind(barrier.unlock, { scope })();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls.started).toEqual([]);
+      expect(read()).toEqual(stop === 'reset' ? empty : { ...empty, params: 'B' });
+    },
+  );
 
   it('only serializes the selected result when an older TAKE_EVERY request settles last', async () => {
     const { calls, read, start, feed, scope } = setup('TAKE_EVERY');
@@ -269,19 +366,22 @@ describe('infinite query selection and reset', () => {
     expect(events).toEqual([]);
   });
 
-  it('clears queued starts on reset and runs the next filter immediately', async () => {
-    const { calls, read, start, run, scope, events } = setup('QUEUE');
-    start('A');
-    start('B');
-    run('reset');
-    start('C');
-    expect(calls.started.map(({ params }) => params)).toEqual(['A', 'C']);
-    calls.resolve(1, 'C0');
-    calls.reject(0);
-    await allSettled(scope);
-    expect(events).toEqual(['C initial']);
-    expect(read()).toEqual(loaded('C'));
-  });
+  it.each(['reset', 'cancel'] as const)(
+    '%s clears queued starts and runs the next filter immediately',
+    async (stop) => {
+      const { calls, read, start, run, scope, events } = setup('QUEUE');
+      start('A');
+      start('B');
+      run(stop);
+      start('C');
+      expect(calls.started.map(({ params }) => params)).toEqual(['A', 'C']);
+      calls.resolve(1, 'C0');
+      calls.reject(0);
+      await allSettled(scope);
+      expect(events).toEqual(['C initial']);
+      expect(read()).toEqual(loaded('C'));
+    },
+  );
 
   it('only surfaces intermediate retry errors for the selected request', async () => {
     const calls = deferredEffect<{ params: string; pageParam: number }, string>();

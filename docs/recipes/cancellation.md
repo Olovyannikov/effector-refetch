@@ -56,6 +56,10 @@ A cancelled run never settles: `finished.done` / `finished.fail` / `finished.fin
 silent, and only `aborted` tells you it happened. Observe that, not `finished`, if you need to
 react to cancellation. Full semantics: [Cancelling](/api/queries#cancelling-cancel-reset).
 
+For an [infinite feed](/api/pagination#cancelling-a-load), use `feed.cancel()` to keep
+pages and cursors or `feed.reset()` to clear the feed. Infinite queries have no
+`aborted` event. Their loading flags clear immediately on cancellation.
+
 ## From the UI
 
 `cancel` is a plain event, so it goes through `useUnit` like anything else:

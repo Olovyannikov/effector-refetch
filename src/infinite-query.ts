@@ -5,6 +5,7 @@ import {
   createStore,
   merge,
   sample,
+  setStoreName,
   type Effect,
   type EventCallable,
   type Event,
@@ -111,6 +112,9 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> {
    * A no-op once the feed has pages or while it is busy.
    */
   prefetch: EventCallable<Params>;
+  /** Stop all feed loads in this scope and retain the selected window. */
+  cancel: EventCallable<void>;
+  /** Cancel loads and clear the selected window, params and errors. */
   reset: EventCallable<void>;
 
   $pages: Store<Page[]>;
@@ -172,6 +176,7 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> {
     fetchPrevious: EventCallable<void>;
     refetchAll: EventCallable<void>;
     prefetch: EventCallable<Params>;
+    cancel: EventCallable<void>;
     reset: EventCallable<void>;
   };
 }
@@ -272,7 +277,11 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   const fetchPrevious = createEvent<void>(evName('fetchPrevious'));
   const refetchAll = createEvent<void>(evName('refetchAll'));
   const prefetch = createEvent<Params>(evName('prefetch'));
+  const cancel = createEvent<void>(evName('cancel'));
   const reset = createEvent<void>(evName('reset'));
+  const stop = merge([cancel, reset]);
+  sample({ clock: cancel, target: [pageQuery.cancel, reload.cancel, warm.cancel] });
+
   // The scheduler may reject a start (TAKE_FIRST) or accept it before
   // dispatch (QUEUE). Only an accepted first page selects a new window.
   const accepted = pageQuery.__.runs.accepted.map(({ params }) => params);
@@ -416,13 +425,21 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     fail: merge([pageFailed, reload.finished.fail]),
     intermediate: current(pageQuery.__.runs.intermediateFail),
     clear: [reset, selected],
-    stop: reset,
+    stop,
   });
-  const directionError = (mode: Request['mode'], suffix: string) =>
-    createStore<ExposedError<Error, MappedError> | null>(null, ign(suffix))
+  const $loading = createStore<Request['mode'] | null>(null, ign('$loading'))
+    .on(accepted, (_, req) => req.mode)
+    .reset([pageDone, pageFailed, stop]);
+  // Hide a settled error during a retry so cancel can reveal it again.
+  const directionError = (mode: Request['mode'], suffix: string) => {
+    const $settled = createStore<ExposedError<Error, MappedError> | null>(null, ign(suffix + '.settled'))
       .on(pageFailed, (prev, { params, error }) => (params.mode === mode ? error : prev))
-      .on(accepted, (prev, req) => (req.mode === mode || req.mode === 'reset' ? null : prev))
-      .reset([reset, warm.finished.done]);
+      .on(pageDone, (prev, { params }) => (params.mode === mode ? null : prev))
+      .reset([reset, selected, warm.finished.done]);
+    const $visible = combine($settled, $loading, (error, loading) => (loading === mode ? null : error));
+    if (ns) setStoreName($visible, evName(suffix)!);
+    return $visible;
+  };
   const $initialError = directionError('reset', '$initialError');
   const $nextPageError = directionError('append', '$nextPageError');
   const $previousPageError = directionError('prepend', '$previousPageError');
@@ -440,10 +457,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   const $isPrefetching = warm.$pending;
   const $isRefetching = createStore(false, ign('$isRefetching'))
     .on(reload.start, () => true)
-    .reset([reloaded, reload.finished.fail, reload.reset]);
-  const $loading = createStore<Request['mode'] | null>(null, ign('$loading'))
-    .on(accepted, (_, req) => req.mode)
-    .reset([pageDone, pageFailed, reset]);
+    .reset([reloaded, reload.finished.fail, reload.reset, cancel]);
   const $pending = combine($loading, $isRefetching, (mode, all) => !!mode || all);
   const $isInitialLoading = $loading.map((mode) => mode === 'reset');
   const $isFetchingNextPage = $loading.map((mode) => mode === 'append');
@@ -563,6 +577,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
     fetchPrevious,
     refetchAll,
     prefetch,
+    cancel,
     reset,
 
     $pages,
@@ -608,6 +623,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
       fetchPrevious,
       refetchAll,
       prefetch,
+      cancel,
       reset,
     }),
   };

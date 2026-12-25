@@ -22,7 +22,7 @@ feed.refetchAll(); // re-fetches EVERY accumulated page (same pageParams), keepi
 Exposes `$pages` (= `$data`), `$pageParams`, `$hasNextPage`, `$hasPreviousPage`, `$status`,
 `$pending`, `$error` (plus the per-direction `$initialError` / `$nextPageError` /
 `$previousPageError`), `finished.{done,fail}`, and `useUnit(feed)` support. Triggers:
-`start`, `fetchNext`, `fetchPrevious`, `refetchAll`, `prefetch`, `reset`. Loading flavors:
+`start`, `fetchNext`, `fetchPrevious`, `refetchAll`, `prefetch`, `cancel`, `reset`. Loading flavors:
 `$isInitialLoading` (no pages yet — skeleton), `$isFetchingNextPage` / `$isFetchingPreviousPage`
 (which end is loading), `$isRefetching` (`refetchAll` reloading the window).
 
@@ -46,10 +46,22 @@ original filter in a sequence such as A → B → A.
 | `TAKE_EVERY`            | Let both requests finish. Only B can update the feed.            |
 | `QUEUE`                 | Select B immediately and wait for A to settle before fetching B. |
 
-An accepted start interrupts `prefetch` and `refetchAll`. Calling `reset` immediately
-clears pages, params, errors and loading flags, and cancels retries and barrier waits.
-An effect that ignores `AbortSignal` may still finish, but its result cannot update the
-feed. SSR transfers only the selected feed’s state.
+An accepted start interrupts `prefetch` and `refetchAll`.
+
+### Cancelling a load
+
+Call `feed.cancel()` to stop loading in the current scope. You can also get `cancel`
+from `useUnit(feed)`. The feed immediately clears loading flags, keeps pages and cursors,
+and restores the last settled status and errors. For example, cancelling `refetchAll`
+on its second page leaves the entire original window visible. You can retry immediately.
+
+If `start(B)` already selected a new filter, cancelling leaves `$params` at B with an
+empty list and `initial` status. Use `feed.reset()` to also clear pages, params and errors.
+
+Both events stop page loads, prefetch, window reloads, queued starts, retries and barrier
+waits. An effect that ignores `AbortSignal` may still finish. Its result cannot update
+the feed or trigger `finished.done` or `finished.fail`. SSR transfers only the selected
+feed’s state.
 
 ### Warming a feed that isn't on screen: `prefetch`
 
@@ -123,9 +135,10 @@ feed.$nextPageError; //     fetchNext failed — keep the list, offer an inline 
 feed.$previousPageError; // fetchPrevious failed
 ```
 
-Each clears when that direction is retried (on the request, so the error disappears as the
-spinner appears) and on `start` / `reset`. A failure in one direction never clears another's,
-and a failed `refetchAll` touches none of them — it surfaces through `$error` / `$status`.
+Retrying `fetchNext` or `fetchPrevious` hides that direction’s error. Cancellation
+restores it and success clears it. An accepted `start` or a `reset` clears all three.
+A failure in one direction leaves the others untouched. A failed `refetchAll` only
+updates `$error` and `$status`.
 
 Retrying needs no extra bookkeeping: a failed `fetchNext` leaves `nextPageParam` where it was,
 so calling `feed.fetchNext()` again re-requests the same page.
