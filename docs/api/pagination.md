@@ -77,6 +77,24 @@ visible `$pages`, including optimistic edits and rollbacks. With `accumulate: fa
 only the last retained page contributes. The projection leaves cursors, async
 results and SSR snapshots unchanged.
 
+### Page and item types {#item-types}
+
+`ItemOf<typeof feed>` extracts one element when each page is an array or has an
+`items` array. For other shapes it returns `never`. Pass the store from `selectItems`
+to get the type of the items you actually display.
+
+```ts
+import type { InfiniteQuery, ItemOf, PageOf, PageParamOf } from 'effector-refetch';
+
+type Post = { id: string };
+declare const posts: InfiniteQuery<string, number, { rows: readonly Post[] }>;
+const $posts = posts.selectItems((page) => page.rows);
+
+type Page = PageOf<typeof posts>; // { rows: readonly Post[] }
+type Offset = PageParamOf<typeof posts>; // number
+type Item = ItemOf<typeof $posts>; // Post
+```
+
 ### Waiting for a specific load
 
 Use the async effects directly or get scope-bound functions from `useUnit(feed)`.

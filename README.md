@@ -175,6 +175,13 @@ connectQuery({ source: { a, b }, fn, target, filter? }); // multi (waits for all
 
 `fn` receives `{ result, params }` per source and returns `{ params }` for the target.
 
+### TypeScript helpers
+
+Use `ParamsOf<typeof query>` for the public input and `ErrorOf<typeof query>` for the
+public failure. `RawResultOf` extracts the effect result, `ResultOf` the successful
+`startAsync` value and `DataOf` the exact `$data` type. For feeds, use `PageOf`,
+`PageParamOf` and `ItemOf`. See [operation types](./docs/api/queries.md#operation-types).
+
 ## Mutations & invalidation
 
 A mutation is a write-flavored query: the same effect-first engine (status, retry,

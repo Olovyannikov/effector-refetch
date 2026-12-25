@@ -761,23 +761,40 @@ export type MutationOutput<P, R, E, M, ME> = Mutation<P, R, ExposedError<E, ME>,
 
 // ---- type-level helpers ----
 
-export type ParamsOf<Q> =
-  Q extends Query<infer P, any, any, any, any, any>
-    ? P
-    : Q extends Mutation<infer P, any, any, any>
-      ? P
-      : never;
-export type ResultOf<Q> =
-  Q extends Query<any, any, any, infer M, any, any>
-    ? M
-    : Q extends Mutation<any, any, any, infer M>
-      ? M
-      : never;
+/** Public start input, before mapParams. */
+export type ParamsOf<Q> = Q extends { start: Event<infer P> } ? P : never;
+
+/** Effect result before contract parsing and mapData, or one infinite query page. */
+export type RawResultOf<Q> = Q extends { effect: Effect<any, infer R, any> } ? R : PageOf<Q>;
+
+/** Successful startAsync value, including the full window for infinite queries. */
+export type ResultOf<Q> = Q extends { startAsync: Effect<any, infer R, any> } ? R : never;
+
+/** Exact $data value, including any nullability retained with initialData. */
+export type DataOf<Q> = Q extends { $data: Store<infer D> } ? D : never;
+
+/** Public failure after mapError. Discarding an async call adds no failure here. */
 export type ErrorOf<Q> = Q extends { finished: { fail: Event<infer Failure> } }
   ? Failure extends { error: infer E }
     ? E
     : never
   : never;
+
+/** One page in an infinite query window. */
+export type PageOf<Q> = Q extends { $pages: Store<readonly (infer P)[]> } ? P : never;
+
+/** Cursor or offset of one infinite query page. */
+export type PageParamOf<Q> = Q extends { $pageParams: Store<readonly (infer P)[]> } ? P : never;
+
+type ListItem<T> = T extends readonly (infer I)[] ? I : T extends { items: readonly (infer I)[] } ? I : never;
+
+/** Element of an array or items list. For custom pages pass the store from selectItems. */
+export type ItemOf<Q> =
+  Q extends Store<readonly (infer I)[]>
+    ? I
+    : Q extends { $pages: Store<readonly unknown[]> }
+      ? ListItem<PageOf<Q>>
+      : ListItem<ResultOf<Q>>;
 
 /** Options for the `useQuery` binding helpers (React / Vue / Solid). */
 export interface UseQueryOptions {

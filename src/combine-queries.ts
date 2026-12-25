@@ -1,8 +1,7 @@
-import { combine, type Store, type UnitValue } from 'effector';
-import type { Query, QueryStatus } from './types';
+import { combine, type Store } from 'effector';
+import type { DataOf, Query, QueryStatus } from './types';
 
 type AnyQuery = Query<any, any, any, any>;
-type DataOf<Q extends AnyQuery> = UnitValue<Q['$data']>;
 
 export interface CombinedQueries<Q extends ReadonlyArray<AnyQuery>> {
   /** Per-query data, in order, preserving the nullability of each store. */
