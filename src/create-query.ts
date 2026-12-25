@@ -14,7 +14,6 @@ import type {
   CreateQueryMappedConfig,
   QueryOutput,
   QuerySource,
-  SourcedConfig,
 } from './types';
 
 type QueryDefinition<P, R, E, M, MappedError> =
@@ -85,10 +84,8 @@ export function createQuery(
 ): never;
 
 /**
- * Build a query on top of a real effect, then apply the inline `concurrency` /
- * `retry` / `cache` options. Constants go through the standalone operators
- * (`concurrency()` / `retry()` / `cache()`); inline `Store` values are wired as
- * reactive, fork-correct sourced config.
+ * Inline options use the same operators as standalone configuration.
+ * Stores are read in the active scope.
  *
  * With `mapParams` (+ optional `source` stores, read fork-correctly), public
  * params are mapped into the effect's params before every run — the
@@ -210,39 +207,26 @@ export function buildQuery<Params, Result, Error, Mapped = Result, MappedError =
   config: QueryDefinition<Params, Result, Error, Mapped, MappedError>,
   worker: WorkerOptions<Params, Result> = {},
 ): QueryOutput<Params, Result, Error, Mapped, MappedError> {
-  // concurrency: a strategy (string | Store) or the object form { strategy?, key? }
-  const cRaw = config.concurrency;
-  const cObj = cRaw != null && typeof cRaw === 'object' && !is.store(cRaw) ? cRaw : null;
-  // cObj null implies cRaw is not the object form, but TS can't see that through the ternary
-  const c = cObj ? cObj.strategy : (cRaw as Exclude<typeof cRaw, { strategy?: unknown }>);
-  const r = config.retry;
-  const ca = config.cache;
-  const to = config.timeout;
-  const db = config.debounce;
-
-  // collect reactive (sourced) stores from inline options
-  const sourced: SourcedConfig = {};
-  if (is.store(c)) sourced.strategy = c;
-  if (r != null && typeof r === 'object' && is.store(r.times)) sourced.retryTimes = r.times;
-  if (ca != null && typeof ca === 'object' && is.store(ca.staleAfter)) sourced.staleAfter = ca.staleAfter;
-  if (is.store(to)) sourced.timeout = to;
-  if (is.store(db)) sourced.debounce = db;
-
   // the mapped-config extras (`source` / `mapParams`) are read loosely by the engine
   const query = createBaseQuery<Params, Result, Error, Mapped, MappedError>(
     config as CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError>,
-    sourced,
     worker,
   );
 
-  // constants via the standalone operators; sourced stores already wired above.
-  // An omitted strategy stays unset so the $queryDefaults layer can supply it.
-  if (!is.store(c) && c != null) concurrency(query, { strategy: c });
-  if (cObj?.key) concurrency(query, { key: cObj.key });
-  if (r != null) retry(query, r);
-  if (ca) cache(query, ca);
-  if (typeof to === 'number') timeout(query, to);
-  if (typeof db === 'number') debounce(query, db);
+  const {
+    concurrency: strategy,
+    retry: retries,
+    cache: caching,
+    timeout: deadline,
+    debounce: delay,
+  } = config;
+  if (strategy != null) {
+    concurrency(query, typeof strategy === 'string' || is.store(strategy) ? { strategy } : strategy);
+  }
+  if (retries != null) retry(query, retries);
+  if (caching) cache(query, caching);
+  if (deadline != null) timeout(query, deadline);
+  if (delay != null) debounce(query, delay);
   if (config.fallback !== undefined) fallback(query, config.fallback);
 
   // validation: contract + custom validate

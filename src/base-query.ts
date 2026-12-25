@@ -31,7 +31,6 @@ import type {
   ExposedError,
   QueryCache,
   QueryCacheEntry,
-  SourcedConfig,
 } from './types';
 import { AbortError } from './abort';
 import { MappingError } from './mapping-error';
@@ -91,22 +90,16 @@ interface ExecDone<P, R> extends Run<P> {
   result: R;
 }
 
-/**
- * The engine. Contains ALL machinery (concurrency / retry / cache) always.
- *
- * Config is read fork-correctly through two layers:
- *  - reactive "sourced" stores ($strategySrc / $retryTimesSrc / $staleAfterSrc) —
- *    either the user's own Store (passed by `createQuery` for inline `Store` options)
- *    or a `createStore(null)` placeholder;
- *  - setup-time constants shared by all scopes of this operation.
- *
- * Effective value = sourced store ?? constant ?? query defaults ?? built-in.
- */
+// Read synchronously in the current sample or effect, before any async boundary.
+// Both inline and standalone options can replace the source at setup.
+function resolveOption<T>(value: T | Store<T>): T {
+  return is.store(value) ? value.getState() : value;
+}
+
 export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
   config:
     | CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError>
     | CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError>,
-  sourced: SourcedConfig = {},
   { runtimeOnly = false, readWindow }: WorkerOptions<Params, Result> = {},
 ): QueryOutput<Params, Result, Error, Mapped, MappedError> {
   type PublicError = ExposedError<Error, MappedError>;
@@ -171,13 +164,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const ns = config.name ?? (config.debug ? 'query' : undefined);
   const { nm, evName, ign, ser } = storeOptions(ns, config.name, runtimeOnly);
 
-  // ---- config: reactive sourced stores (fork-correct) + setup-time constants ----
-  const $strategySrc: Store<ConcurrencyStrategy | null> =
-    sourced.strategy ?? createStore<ConcurrencyStrategy | null>(null);
-  const $retryTimesSrc: Store<number | null> = sourced.retryTimes ?? createStore<number | null>(null);
-  const $staleAfterSrc: Store<number | null> = sourced.staleAfter ?? createStore<number | null>(null);
-  const $timeoutSrc: Store<number | null> = sourced.timeout ?? createStore<number | null>(null);
-  const $debounceSrc: Store<number | null> = sourced.debounce ?? createStore<number | null>(null);
   const $record = createStore<{ mapped: unknown; key?: string; namespace?: symbol } | null>(
     null,
     ign('$record'),
@@ -213,16 +199,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       return null; // Match lookup failure semantics: execute without sharing.
     }
   };
-  // effective config: inline Store ?? explicit constant ?? $queryDefaults ?? built-in
-  const stratOf = (v: ConcurrencyStrategy | null, defs: QueryDefaults): ConcurrencyStrategy =>
-    v ?? options.strategy ?? defs.concurrency ?? 'TAKE_LATEST';
-  const timesOf = (v: number | null, defs: QueryDefaults): number =>
-    v ?? options.retry?.times ?? defs.retry ?? 0;
-  const staleOf = (v: number | null, defs: QueryDefaults): number =>
-    v ?? options.cache?.staleAfter ?? defs.staleAfter ?? Infinity;
-  const timeoutOf = (v: number | null, defs: QueryDefaults): number =>
-    v ?? options.timeout ?? defs.timeout ?? 0;
-  const debounceOf = (v: number | null): number => v ?? options.debounce ?? 0;
+  const staleOf = (defs: QueryDefaults): number =>
+    resolveOption(options.cache?.staleAfter) ?? defs.staleAfter ?? Infinity;
   // concurrency lanes: runs whose (public) params map to the same key compete with each
   // other; runs in different lanes are independent. No key -> one lane ('') = old behavior.
   const laneOf = (params: Params): string => {
@@ -499,12 +477,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clock: allowed,
     source: {
       active: $activeRuns,
-      strat: $strategySrc,
-      timeout: $timeoutSrc,
       defs: $queryDefaults,
     },
-    fn: ({ active, strat, timeout, defs }, r) => {
-      const strategy = options.parallel?.(r.params) ? 'TAKE_EVERY' : stratOf(strat, defs);
+    fn: ({ active, defs }, r) => {
+      const strategy = options.parallel?.(r.params)
+        ? 'TAKE_EVERY'
+        : (resolveOption(options.strategy) ?? defs.concurrency ?? 'TAKE_LATEST');
       // A mapped dedupe key cannot be compared until login. Reserve all
       // candidates in start order and resolve their lane policy on wake.
       const deferred =
@@ -525,7 +503,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           participants: [{ params: r.params, runId: r.runId }],
           params: r.params,
           mapped: r.mapped,
-          timeoutMs: timeoutOf(timeout, defs),
+          timeoutMs: resolveOption(options.timeout) ?? defs.timeout ?? 0,
           attempts: 0,
           swr: false,
         },
@@ -626,7 +604,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     staleAfter: number;
     cacheVersion?: CacheVersion;
   };
-  const cacheInputs = { stale: $staleAfterSrc, defs: $queryDefaults };
   const lookup = async (
     { params, mapped, staleAfter, cacheVersion: version }: Lookup,
     signal = NEVER_ABORTED,
@@ -694,14 +671,14 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({ clock: ready, filter: (r) => !options.cache || r.skipLookup, target: toExec });
   sample({
     clock: ready,
-    source: cacheInputs,
+    source: $queryDefaults,
     filter: (_s, r) => !!options.cache && !r.skipLookup,
-    fn: ({ stale, defs }, run) => ({
+    fn: (defs, run) => ({
       run,
       epoch: epoch(),
       params: run.params,
       mapped: run.mapped,
-      staleAfter: staleOf(stale, defs),
+      staleAfter: staleOf(defs),
       cacheVersion: run.cacheVersion,
     }),
     target: lookupFx,
@@ -819,7 +796,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         mapped: mapOf(params, source),
         epoch: epoch(),
         cacheVersion: cacheVersion(),
-        staleAfter: staleOf($staleAfterSrc.getState(), $queryDefaults.getState()),
+        staleAfter: staleOf($queryDefaults.getState()),
       };
       const finish = scopeBind(finishReadFx, { safe: true });
       return finish({ request, source, result: await lookup(request) });
@@ -895,13 +872,13 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
   const warmRequest = sample({
     clock: currentWarm,
-    source: { src: $mapSrc, ...cacheInputs },
+    source: { src: $mapSrc, defs: $queryDefaults },
     filter: () => !cacheLocked(),
-    fn: ({ src, stale, defs }, req) => ({
+    fn: ({ src, defs }, req) => ({
       ...req,
       ...mapInput(req.params, src),
       epoch: epoch(),
-      staleAfter: staleOf(stale, defs),
+      staleAfter: staleOf(defs),
     }),
   });
   sample({ clock: warmRequest, filter: (r) => !r.broken, target: prefetchLookupFx });
@@ -942,20 +919,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
   sample({ clock: purgeRequested, fn: () => false, target: purgeFx });
 
-  sample({
+  const scheduled = sample({
     clock: toExec,
-    source: $debounceSrc,
-    filter: (d) => debounceOf(d) <= 0,
-    fn: (_, run) => run,
-    target: dispatch,
+    fn: (run) => ({ ms: resolveOption(options.debounce) ?? 0, run }),
   });
-  sample({
-    clock: toExec,
-    source: $debounceSrc,
-    filter: (d) => debounceOf(d) > 0,
-    fn: (d, run) => ({ ms: debounceOf(d), run }),
-    target: sleepFx,
-  });
+  sample({ clock: scheduled, filter: ({ ms }) => ms <= 0, fn: ({ run }) => run, target: dispatch });
+  sample({ clock: scheduled, filter: ({ ms }) => ms > 0, target: sleepFx });
 
   // `?? null` because effector treats an `undefined` update as "skip" — which is why a VOID
   // query keeps `$params === null` forever, indistinguishable from "never ran". Anything
@@ -1105,16 +1074,15 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     target: terminalFailure,
   });
 
-  const failSource = { ...runState, timesSrc: $retryTimesSrc };
   // ONE atomic verdict per failure, split by filters below (deciding retry/final/stale
   // against a single snapshot avoids same-propagation races between the branches).
   // Attempts ride in the failure payload itself — per-run, never shared state.
   const failVerdict = sample({
     clock: failed,
-    source: failSource,
+    source: runState,
     fn: (s, f) => {
       if (!currentIn(s, f)) return {};
-      if (!f.confirmedWrite && f.attempts < timesOf(s.timesSrc, s.defs)) {
+      if (!f.confirmedWrite && f.attempts < (resolveOption(options.retry?.times) ?? s.defs.retry ?? 0)) {
         const ms = retryDelay(options.retry, f.error, f.attempts + 1);
         if (ms !== null) return { retry: { ...f, ms } };
       }
@@ -1357,11 +1325,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     .reset([reset, dataRecovered]);
   sample({
     clock: [dataAccepted, dataCacheHit],
-    source: { stale: $staleAfterSrc, defs: $queryDefaults, expiry: $expiry },
-    fn: ({ stale, defs, expiry }, { storedAt, cacheVersion: version }) => {
+    source: { defs: $queryDefaults, expiry: $expiry },
+    fn: ({ defs, expiry }, { storedAt, cacheVersion: version }) => {
       // An older response cannot make an invalidated key fresh again.
       if (expiry === true && !sameVersion(version, cacheVersion(), ownerKey())) return true;
-      const ttl = staleOf(stale, defs);
+      const ttl = staleOf(defs);
       return options.cache && Number.isFinite(ttl) ? (storedAt ?? Date.now()) + ttl : false;
     },
     target: $expiry,

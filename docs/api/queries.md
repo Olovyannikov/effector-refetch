@@ -605,8 +605,9 @@ hydrated client no longer knows what to refetch with, so `refetchOnMount` / `inv
 
 ## Sourced (reactive) config
 
-Inline `concurrency`, `retry.times`, `cache.staleAfter` (and `enabled`) accept a `Store`
-instead of a constant — read reactively and **fork-correctly** (each scope sees its own value):
+The `concurrency`, `retry.times`, `cache.staleAfter`, `timeout`, `debounce` and `enabled` options
+accept stores. Each fork sees its own values. [Standalone operators](/api/operators#settings-in-a-fork)
+use the same scope. Set `enabled` when creating the query.
 
 ```ts
 const $retries = createStore(0);

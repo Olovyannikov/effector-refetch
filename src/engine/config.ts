@@ -1,17 +1,16 @@
 import type { InvalidationPolicy } from '../invalidate';
 import type { RetryPolicy } from './retry';
-import type { EffectError, EffectParams, EffectResult, Store } from 'effector';
+import type { EffectError, EffectParams, EffectResult, Event, Store } from 'effector';
 import type { createEntryStore } from './cache';
 import type { Barrier } from '../barrier';
 import type { CacheAdapter, ConcurrencyStrategy, Mutation, ParamsOf, Query } from '../types';
 
-// Operators configure each operation once at setup. All forks share these
-// constants. Reactive and scope-specific values must come from sourced stores.
+// Setup is shared. Resolve store values only inside the active Effector scope.
 export interface EngineConfig<P, R, E, EP = P> {
   readonly name?: string;
   readonly invalidate: (policy: InvalidationPolicy) => void;
   readonly $record: Store<{ mapped: unknown; key?: string } | null>;
-  strategy?: ConcurrencyStrategy;
+  strategy?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
   /** A private worker can admit parallel page loads without changing how starts compete. */
   parallel?: (params: P) => boolean;
   laneKey?: ((params: P) => string) | null;
@@ -21,15 +20,16 @@ export interface EngineConfig<P, R, E, EP = P> {
     $selected?: Store<string | null>;
     local?: ReturnType<typeof createEntryStore>;
     prefix: string;
-    staleAfter: number | null;
+    staleAfter?: number | Store<number>;
+    purge?: Event<void>;
     key: (params: EP) => string;
     swr: boolean;
     swrSilent: boolean;
     dedupe?: boolean;
     fillOnAbort: boolean;
   } | null;
-  timeout?: number;
-  debounce?: number;
+  timeout?: number | Store<number>;
+  debounce?: number | Store<number>;
   validate?: (result: unknown, params: P) => string[] | null;
   fallback?: ((ctx: { error: E; params: P }) => R) | null;
   barrier?: Barrier | null;

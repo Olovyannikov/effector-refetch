@@ -34,8 +34,33 @@ import {
 | `setFallback`               | `fallback(query, value)` или `fallback(query, null)`, чтобы отключить подстановку |
 | `setValidate`               | Передайте `validate` или `contract` в `createQuery`                               |
 
-Если настройки зависят от скоупа, передайте стор при создании операции, например
-`createQuery({ effect, timeout: $timeout })`. Вызов `timeout(query, $timeout)` читает стор один раз при инициализации.
+## Настройки в скоупе
+
+Операторы и опции при создании запроса читают стор в текущем скоупе.
+В примере запрос выполнится три раза в заданном скоупе и один раз в скоупе без переопределений.
+
+```ts
+import { allSettled, createEffect, createStore, fork } from 'effector';
+import { createQuery, retry } from 'effector-refetch';
+
+const $times = createStore(0);
+const load = createQuery({
+  effect: createEffect(async (): Promise<string> => {
+    throw new Error('Offline');
+  }),
+});
+retry(load, { times: $times });
+
+const scope = fork({ values: [[$times, 2]] });
+await allSettled(load.start, { scope });
+```
+
+Движок читает `concurrency.strategy` и `timeout` при приёме запроса, `debounce` перед
+запуском эффекта, `retry.times` при каждой ошибке и `cache.staleAfter` при проверке
+свежести записи. Изменение стора само по себе не запускает запрос и не меняет уже запущенный таймер.
+
+Раньше отдельные операторы фиксировали числовые настройки при создании модели.
+Если нужно сохранить такое поведение, передайте число, например `timeout(load, 5000)`.
 
 ## `concurrency`
 
@@ -252,16 +277,16 @@ applyBarrier(userQuery, auth);
 
 ## Повторное применение оператора
 
-Два чётко определённых поведения, по типу оператора:
+Последнее значение настройки заменяет предыдущее, в том числе стор из опций при создании
+запроса. Например, `retry(load, 0)` отключит повторы независимо от `$times` в примере выше.
+При замене или отключении кеша прежнее событие `purge` отвязывается от этого запроса.
+Чтобы сохранить очистку кеша, укажите событие в новой конфигурации.
 
-- **Last-wins** — `concurrency` / `retry` / `cache` / `timeout` / `debounce` / `fallback` / `applyBarrier` это engine-_сеттеры_:
-  второй вызов **заменяет** первый. `retry(q, 1); retry(q, 3)` ⇒ 3 ретрая; `applyBarrier(q, null)`
-  отвязывает.
-- **Аддитивно** — `keepFresh` / `invalidate` / `update` _добавляют проводку_ на каждый вызов: два
-  зарегистрированных `keepFresh`-источника — рефетч на изменение **любого** из них.
+У `concurrency` поля `strategy` и `key` меняются независимо. Передайте `key: null`, чтобы
+убрать разделение по ключу. Для отключения `fallback` или `applyBarrier` передайте `null`.
 
-Это намеренно и покрыто тестом (`test/multi-operators.test.ts`) — last-wins для одно-значных
-конфиг-ручек, аддитивно для тех, что регистрируют реакции.
+Вызовы `keepFresh`, `invalidate` и `update` добавляют независимые связи. Если зарегистрировать
+два источника через `keepFresh`, изменение любого из них обновит запрос.
 
 ---
 

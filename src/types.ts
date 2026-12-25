@@ -113,7 +113,7 @@ export interface CacheConfig<Params = unknown> {
   adapter?: CacheAdapter;
   /** Share keys and invalidation across compatible queries on the same adapter. */
   namespace?: string;
-  /** ms after which a cached entry is considered stale. Default: Infinity (never). Inline accepts a reactive `Store<number>`. */
+  /** ms after which a cached entry is considered stale. Default: Infinity (never). Accepts a reactive `Store<number>`. */
   staleAfter?: number | Store<number>;
   /** Cache key from params. Default: stable JSON of params. */
   key?: (params: Params) => string;
@@ -170,7 +170,7 @@ export interface CreateQueryConfig<
 
   retry?: number | RetryConfig<Error>;
   cache?: boolean | CacheConfig<Params>;
-  /** Inline accepts a reactive `Store<ConcurrencyStrategy>`, or the object form with a lane `key`. */
+  /** Accepts a reactive `Store<ConcurrencyStrategy>`, or the object form with a lane `key`. */
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy> | ConcurrencyConfig<Params>;
   /** Poll: refetch every N ms after each settle, while enabled and started. `Store<number>` is reactive. 0 = off. */
   refetchInterval?: number | Store<number>;
@@ -222,15 +222,6 @@ export interface CreateQueryConfig<
   name?: string;
   /** Label units for the effector inspector even without a `name` (uses `query`). */
   debug?: boolean;
-}
-
-/** Reactive (sourced) config stores read fork-correctly by the engine. */
-export interface SourcedConfig {
-  strategy?: Store<ConcurrencyStrategy>;
-  retryTimes?: Store<number>;
-  staleAfter?: Store<number>;
-  timeout?: Store<number>;
-  debounce?: Store<number>;
 }
 
 /** Same as CreateQueryConfig but with a plain async handler instead of an Effect. */
@@ -631,7 +622,7 @@ export interface CreateMutationConfig<
   /** Custom validation: return true/void = ok, false or string[] = invalid. */
   validate?: (ctx: { result: Parsed; params: Params }) => boolean | string[] | void;
   retry?: number | RetryConfig<Error>;
-  /** Default: 'TAKE_EVERY' — independent mutations should not cancel each other. Inline accepts a reactive `Store<ConcurrencyStrategy>`, or the object form with a lane `key`. */
+  /** Default: 'TAKE_EVERY' — independent mutations should not cancel each other. Accepts a reactive `Store<ConcurrencyStrategy>`, or the object form with a lane `key`. */
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy> | ConcurrencyConfig<Params>;
   /** Gate execution on a barrier (e.g. token refresh). */
   barrier?: Barrier;
