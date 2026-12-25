@@ -54,19 +54,22 @@ Its natural pair is a framework abort in an SSR loader — see
 
 ## Reset a group on logout {#group-reset}
 
-Group account-specific queries in one factory. On logout or account change, send its
-`reset` event before loading the next user's data.
+Group regular and JSON queries that hold account data in one factory. Pass a logout
+event or a list of events to `resetOn`. Each event triggers `session.reset` in the
+current scope. Wait for the reset before loading the next user's data.
 
 ```ts
-import { allSettled, createEvent, fork, sample } from 'effector';
+import { allSettled, createEvent, fork } from 'effector';
 import { createQueryFactory } from 'effector-refetch';
 
 const loggedOut = createEvent();
-const session = createQueryFactory({ cache: true });
+const accountChanged = createEvent<number>();
+const session = createQueryFactory({
+  cache: true,
+  resetOn: [loggedOut, accountChanged],
+});
 const profile = session.createQuery({ handler: (id: number) => ({ id }) });
 const orders = session.createQuery({ handler: (id: number) => [id] });
-
-sample({ clock: loggedOut, target: session.reset });
 
 const scope = fork();
 await allSettled(profile.start, { scope, params: 7 });
@@ -79,6 +82,15 @@ prefetched orders. The reset cancels active, queued and barrier-blocked calls, r
 each query's initial state (including `initialData`) and clears errors and params.
 It leaves mutations alone and never refetches. Late responses and prefetches cannot
 refill the cleared entries.
+
+For a single event use `resetOn: loggedOut`. The factory ignores payloads, so
+`accountChanged(8)` clears the group without starting requests for account 8.
+A store triggers a reset when its value changes. An effect triggers a reset when
+called, even if it later fails. Use `resetOn: logoutFx.done` to reset only after
+a successful logout.
+
+If you already forward logout to `session.reset` with `sample`, remove that
+connection when adopting `resetOn` to avoid duplicate cleanup.
 
 Use `await allSettled(session.reset, { scope })` to trigger the reset directly and wait
 for asynchronous cleanup. Automatic caches are isolated by fork. If two queries or forks
