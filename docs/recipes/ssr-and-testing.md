@@ -40,6 +40,10 @@ never reaches the transport. Configure `timeout` separately for network attempts
 - A first load in progress restores as `initial`. During a refetch the client gets the last
   settled state and its params. Active requests and intermediate retry errors stay on the
   server. Loading another page retains the settled page window.
+- Infinite queries restore `$initialError`, `$nextPageError` and `$previousPageError`
+  independently of `$error`. During a retry the snapshot retains the last settled error
+  for that direction. Its public message can reach the client even after the opposite
+  direction succeeds.
 - Error snapshots allow only public `name`, `message`, numeric `status`, string or numeric
   `code` and known reasons (`timeout`, `parse`, `body`). Stack, cause, response body and invalid
   input stay out of the payload. Remove secrets from error messages before transfer.

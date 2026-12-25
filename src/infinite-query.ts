@@ -13,7 +13,7 @@ import {
 } from 'effector';
 import type { AbortError } from './abort';
 import { createWindowCalls, type Skipped, type WithCaller } from './engine/infinite-async';
-import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
+import { errorStore, lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { configOf } from './engine/config';
 import { stableStringify } from './utils';
 import { createWindowCache } from './engine/window-cache';
@@ -572,9 +572,9 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   const $isInitialLoading = loading('reset');
   const $isFetchingNextPage = loading('append');
   const $isFetchingPreviousPage = loading('prepend');
-  // Hide a settled error during a retry so cancel can reveal it again.
+  // Hydrate each settled error independently. A retry only hides it in the active scope.
   const directionError = (mode: Request['mode'], suffix: string, $busy: Store<boolean>) => {
-    const $settled = createStore<ExposedError<Error, MappedError> | null>(null, ign(suffix + '.settled'))
+    const $settled = errorStore<ExposedError<Error, MappedError>>(ser(suffix))
       .on(pageFailed, (prev, { params, error }) => (params.mode === mode ? error : prev))
       .on(pageDone, (prev, { params }) => (params.mode === mode ? null : prev))
       .reset([reset, selected, warm.finished.done]);

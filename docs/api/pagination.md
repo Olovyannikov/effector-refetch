@@ -243,6 +243,11 @@ restores it and success clears it. An accepted `start` or a `reset` clears all t
 A failure in one direction leaves the others untouched. A failed `refetchAll` only
 updates `$error` and `$status`.
 
+SSR restores the last settled error in each direction. For example, if `fetchNext`
+fails and `fetchPrevious` then succeeds, the client gets `$status` equal to `'done'`
+and `$error` equal to `null`. It can still show the retry button for `$nextPageError`.
+Use the same unique `name` for the feed on the server and client.
+
 Retrying needs no extra bookkeeping: a failed `fetchNext` leaves `nextPageParam` where it was,
 so calling `feed.fetchNext()` again re-requests the same page.
 

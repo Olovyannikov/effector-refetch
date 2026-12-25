@@ -65,6 +65,13 @@ function readError(raw: Json) {
   return Object.assign(new Error(message), { name, status, code });
 }
 
+export function errorStore<E>(options: Options) {
+  return createStore<E | null>(null, {
+    ...options,
+    serialize: options.serialize ?? { write: writeError, read: (raw) => readError(raw) as E | null },
+  });
+}
+
 // Only settled values have sids. Pending state and intermediate failures are
 // local overlays, so a client never has to guess a status from nullable data.
 export function lifecycle<E, P = unknown>(
@@ -87,10 +94,7 @@ export function lifecycle<E, P = unknown>(
     .on(done, () => 'done' as const)
     .on(fail, () => 'fail' as const)
     .reset(clear);
-  const $failure = createStore<E | null>(null, {
-    ...errorOptions,
-    serialize: errorOptions.serialize ?? { write: writeError, read: (raw) => readError(raw) as E | null },
-  })
+  const $failure = errorStore<E>(errorOptions)
     .on(fail, (_, { error }) => error)
     .reset([...clear, ...done]);
   const $active = createStore<{ error: E | null; params?: P } | null>(null, local)
