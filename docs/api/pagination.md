@@ -32,6 +32,28 @@ returns the next page param, or `null`/`undefined` when there are no more pages.
 Offset feeds need a little more care than cursor feeds — local inserts and reorders shift the
 offsets of the pages you have not loaded yet. See [Offset pagination](/recipes/offset-pagination).
 
+### Inferring the page type
+
+You can define the effect inline or pass a previously declared effect. TypeScript
+infers the page from its result and the cursor from `pageParam`. Here `lastPage.next`
+is `number | null`, and `feed.start` takes a string.
+
+```ts
+import { createEffect } from 'effector';
+import { createInfiniteQuery } from 'effector-refetch';
+
+const feed = createInfiniteQuery({
+  effect: createEffect(({ params, pageParam }: { params: string; pageParam: number }) => ({
+    items: [params + pageParam],
+    next: pageParam < 2 ? pageParam + 1 : null,
+  })),
+  initialPageParam: 0,
+  getNextPageParam: ({ lastPage }) => lastPage.next,
+});
+
+feed.start('cats');
+```
+
 ### Reading items across pages
 
 Call `selectItems` once when defining the model. The selector receives a page and

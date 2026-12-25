@@ -238,6 +238,17 @@ interface InfiniteState<PageParam, Page> {
   hasPreviousPage: boolean;
 }
 
+// TypeScript initially skips generic calls returning a function, including createEffect.
+// A non-generic first overload resolves the nested effect before checking callbacks.
+// The impossible cursor keeps real calls on the generic overloads. Retain the config
+// shape here so editors can still suggest properties in an empty object literal.
+export function createInfiniteQuery(
+  config: (
+    | CreateInfiniteQueryConfig<unknown, unknown, unknown>
+    | CreateInfiniteQueryHandlerConfig<unknown, unknown, unknown>
+  ) & { initialPageParam: never },
+): never;
+
 /**
  * Cursor/offset pagination that accumulates pages. `start` loads the first page
  * (resetting), `fetchNext` appends and (with `getPreviousPageParam`) `fetchPrevious`
