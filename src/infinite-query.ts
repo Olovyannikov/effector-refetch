@@ -81,6 +81,7 @@ interface BaseInfiniteConfig<Params, PageParam, Page, Error = unknown, MappedErr
    * must be JSON-shaped.
    */
   paramsSerialize?: ParamsSerialize<Params>;
+  /** Devtools label and SSR identity. Use a unique, stable name to hydrate across bundles. */
   name?: string;
   /** Label the public/internal units for the inspector even without a `name`. */
   debug?: boolean;
@@ -242,9 +243,6 @@ interface InfiniteState<PageParam, Page> {
  * (resetting), `fetchNext` appends and (with `getPreviousPageParam`) `fetchPrevious`
  * prepends. `maxPages` caps the window. Built on `createQuery`.
  */
-/** Fallback sid namespace for infinite queries without a `name`. */
-let infiniteCounter = 0;
-
 // Infer the raw failure from the page effect with or without a mapper. The legacy
 // overload also accepts an explicit error type on loosely typed effects.
 export function createInfiniteQuery<Params, PageParam, Page, Error, MappedError>(
@@ -275,7 +273,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   // The inner page query is prefixed `<name>.page` so its units (start/runFx/$data/…)
   // don't collide with this query's own `<name>.start` etc.
   const ns = config.name ?? (config.debug ? 'infinite' : undefined);
-  const { evName, ign, ser } = storeOptions(ns, config.name ?? `inf${++infiniteCounter}`);
+  const { evName, ign, ser } = storeOptions(ns, config.name);
 
   type Window = InfiniteState<PageParam, Page>;
   type Load = { page: Page } | { restored: Window };

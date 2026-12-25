@@ -581,6 +581,11 @@ See **[CONTRIBUTING.md](./CONTRIBUTING.md)** for the full guide (conventions, CI
 
 ## SSR / tests
 
+For SSR or persistence across reloads, give every query, mutation and infinite query a
+unique, stable `name`. Unnamed operations can restore a snapshot in another fork of the
+same definition. A different bundle starts them fresh, even if the effect has a SID.
+See [SSR identities](./docs/recipes/ssr-and-testing.md#operation-identity).
+
 Everything is plain effector under the hood, so `fork()` + `allSettled()` work as usual:
 
 ```ts

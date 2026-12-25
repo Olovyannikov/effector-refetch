@@ -68,9 +68,6 @@ export interface WorkerOptions<P, R> {
 /** A never-aborted signal for runs that are not cancellable by design (prefetch). */
 const NEVER_ABORTED = new AbortController().signal;
 
-/** Fallback namespace id for queries without a `name` or an effect sid. */
-let queryCounter = 0;
-
 // A scheduled run owns one caller group, also used to join an active run
 // from Suspense. Direct __.runFx calls need no group.
 type Invocation = { callers?: Caller[]; runId?: number; cacheVersion?: CacheVersion };
@@ -170,12 +167,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     return { ...run, params, error: exposed as PublicError };
   };
 
-  // Keep the existing public store sids independent of cache key migration.
-  const storeId: string = config.name ?? (effectFx as { sid?: string | null }).sid ?? `q${++queryCounter}`;
-
   // devtools labelling: name the public units when a `name` (or `debug`) is given
   const ns = config.name ?? (config.debug ? 'query' : undefined);
-  const { nm, evName, ign, ser } = storeOptions(ns, runtimeOnly ? undefined : storeId);
+  const { nm, evName, ign, ser } = storeOptions(ns, config.name, runtimeOnly);
 
   // ---- config: reactive sourced stores (fork-correct) + setup-time constants ----
   const $strategySrc: Store<ConcurrencyStrategy | null> =
