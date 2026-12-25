@@ -6,7 +6,7 @@ import type { DelayFn, RetryConfig } from '../types';
 const transientStatuses = [408, 429, 500, 502, 503, 504];
 
 export interface RetryPolicy<E> {
-  times: number;
+  times: RetryConfig<E>['times'];
   delay: DelayFn;
   filter?: RetryConfig<E>['filter'];
   suppress: boolean;

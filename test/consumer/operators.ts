@@ -100,6 +100,11 @@ const save = createMutation({ effect: fetchUserFx });
 const gated = applyBarrier(save, createBarrier());
 gated.mutate(1);
 applyBarrier(gated, null);
+const $strategy = createStore<'TAKE_FIRST' | 'TAKE_EVERY'>('TAKE_FIRST');
+concurrency(name, { strategy: $strategy });
+concurrency(save, { strategy: $strategy }).mutate(1);
+// @ts-expect-error a store must contain a supported strategy
+concurrency(save, { strategy: createStore('unknown') });
 concurrency(save, { key: (id) => id.toFixed() });
 retry(save, { times: 1, filter: ({ error }) => error.code === 503 });
 timeout(save, 1000);

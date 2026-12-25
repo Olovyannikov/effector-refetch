@@ -68,7 +68,7 @@ limit(query, 5000);
 
 - Query оборачивает **реальный эффект** (`query.effect`), видимый в devtools.
 - Отмена реальная для эффектов из `createRequestFx` (AbortSignal), а не только discard.
-- Sourced-конфиг доступен inline (`Store` для `concurrency` / `retry.times` / `cache.staleAfter` / `enabled` / `timeout`), а `createJsonQuery`/`createJsonMutation` делают sourced `url` / `query` / `body` / `headers`.
+- Настройки `concurrency.strategy`, `retry.times`, `cache.staleAfter`, `timeout` и `debounce` принимают стор как при создании запроса, так и в [операторах](/ru/api/operators#настройки-в-скоупе). Опция `enabled` также принимает стор. В `createJsonQuery` и `createJsonMutation` можно передать стор для `url`, `query`, `body` и `headers`.
 - `useUnit(query)` работает напрямую в React и Vue через `@@unitShape`.
 
 Чего пока нет (в сравнении с farfetched): полная sourced-поверхность на _каждом_ поле (мы делаем

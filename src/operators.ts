@@ -1,6 +1,6 @@
 import {
+  clearNode,
   createStore,
-  is,
   merge,
   sample,
   type Event,
@@ -44,7 +44,10 @@ type Operation = AnyQuery | Mutation<any, any, any, any>;
  */
 export function concurrency<Q extends Operation>(
   query: Q,
-  opts: { strategy?: ConcurrencyStrategy; key?: ((params: ParamsOf<Q>) => string) | null },
+  opts: {
+    strategy?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
+    key?: ((params: ParamsOf<Q>) => string) | null;
+  },
 ): Q {
   const config = configOf(query);
   if (opts.strategy != null) config.strategy = opts.strategy;
@@ -55,21 +58,17 @@ export function concurrency<Q extends Operation>(
 /**
  * Add retry behavior. `retry(query, 3)` or `retry(query, { times, delay, filter })`.
  *
- * A `Store<number>` for `times` is accepted but **snapshotted** at setup (reads the
- * store's *default-scope* value via `getState`); it is not reactive and not
- * fork/SSR-correct. For per-scope reactive retry use the inline `createQuery({ retry })`
- * option, which wires the store through the engine's sourced layer at creation.
+ * A store supplies the retry budget in the current scope on each failure.
  */
 export function retry<Q extends Operation>(
   query: Q,
   opts: number | RetryConfig<EffectError<Q['effect']>>,
 ): Q {
   const cfg = typeof opts === 'number' ? { times: opts } : opts;
-  const times = typeof cfg.times === 'number' ? cfg.times : (cfg.times as Store<number>).getState();
   const delay: DelayFn =
     cfg.delay == null ? () => 0 : typeof cfg.delay === 'number' ? () => cfg.delay as number : cfg.delay;
   configOf(query).retry = {
-    times,
+    times: cfg.times,
     delay,
     filter: cfg.filter,
     suppress: cfg.suppressIntermediateErrors ?? true,
@@ -80,27 +79,29 @@ export function retry<Q extends Operation>(
 /**
  * Add caching. `cache(query)` (in-memory) or `cache(query, { serialize: true, staleAfter, key, purge })`.
  *
- * A `Store<number>` for `staleAfter` is accepted but **snapshotted** at setup (reads the
- * store's *default-scope* value via `getState`); it is not reactive and not fork/SSR-correct.
- * For per-scope reactive `staleAfter` use the inline `createQuery({ cache: { staleAfter } })`
- * option, which wires the store through the engine's sourced layer at creation.
+ * A store supplies the freshness window in the current scope on each lookup.
  */
 export function cache<Q extends AnyQuery>(
   query: Q,
   opts: boolean | CacheConfig<EffectParams<Q['effect']>> = true,
 ): Q {
   const config = configOf(query);
+  // Only detach units created by this operator, never the caller's event.
+  const detach = () => {
+    if (config.cache?.purge) clearNode(config.cache.purge);
+    if (config.cache?.$selected) clearNode(config.cache.$selected);
+  };
   if (opts === false) {
+    detach();
     config.cache = null;
     return query;
   }
   const cfg = opts === true ? {} : opts;
-  // null = not explicitly configured -> $queryDefaults.staleAfter (then Infinity) applies
-  const staleAfter =
-    cfg.staleAfter == null ? null : is.store(cfg.staleAfter) ? cfg.staleAfter.getState() : cfg.staleAfter;
   const serialize = cfg.serialize === true;
   if (serialize && (!config.name || cfg.adapter))
     throw new Error('cache.serialize requires a query name and no explicit adapter');
+  detach();
+  const purge = cfg.purge?.map(() => undefined);
   const name = serialize ? config.name : undefined;
   const local = cfg.adapter ? undefined : createEntryStore(name);
   // Only an opted-in automatic cache transfers the displayed key. Replaying
@@ -117,16 +118,15 @@ export function cache<Q extends AnyQuery>(
     local,
     $selected,
     prefix: cachePrefix(config.name, cfg.namespace),
-    staleAfter,
+    staleAfter: cfg.staleAfter,
+    purge,
     key: cfg.key ?? ((p: unknown) => stableStringify(p)),
     swr: !!cfg.swr,
     swrSilent: typeof cfg.swr === 'object' && !!cfg.swr.silent,
     dedupe: cfg.dedupe,
     fillOnAbort: cfg.fillOnAbort ?? false,
   };
-  if (typeof opts === 'object' && opts.purge && is.unit(opts.purge)) {
-    sample({ clock: opts.purge, target: query.__.purgeFx });
-  }
+  if (purge) sample({ clock: purge, target: query.__.purgeFx });
   return query;
 }
 
@@ -134,14 +134,10 @@ export function cache<Q extends AnyQuery>(
  * Set a per-attempt deadline (ms): the in-flight request is aborted and the run
  * fails (retryable) if it exceeds `ms`. `timeout(query, 5000)`. `0` disables it.
  *
- * `createQuery({ timeout })` is sugar over this. A `Store<number>` is accepted here but
- * **snapshotted** at setup (reads the store's *default-scope* value via `getState`); it is
- * not reactive and not fork/SSR-correct. For per-scope reactive timeout use the inline
- * `createQuery({ timeout })` option, which wires the store through the engine's sourced
- * layer at creation.
+ * A store supplies the deadline in the current scope when the run is admitted.
  */
 export function timeout<Q extends Operation>(query: Q, ms: number | Store<number>): Q {
-  configOf(query).timeout = is.store(ms) ? ms.getState() : ms;
+  configOf(query).timeout = ms;
   return query;
 }
 
@@ -150,11 +146,10 @@ export function timeout<Q extends Operation>(query: Q, ms: number | Store<number
  * during the wait supersedes this one BEFORE it hits the network — a true debounce
  * for search-as-you-type under TAKE_LATEST. `debounce(searchQuery, 300)`. `0` disables.
  *
- * `createQuery({ debounce })` is sugar over this. A `Store<number>` is accepted but
- * **snapshotted** at setup; for per-scope reactive debounce use the inline option.
+ * A store supplies the delay in the current scope before execution.
  */
 export function debounce<Q extends Operation>(query: Q, ms: number | Store<number>): Q {
-  configOf(query).debounce = is.store(ms) ? ms.getState() : ms;
+  configOf(query).debounce = ms;
   return query;
 }
 

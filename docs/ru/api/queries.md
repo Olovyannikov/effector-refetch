@@ -621,8 +621,9 @@ paramsSerialize: 'ignore'; // вообще не класть параметры 
 
 ## Реактивный (sourced) конфиг
 
-Inline `concurrency`, `retry.times`, `cache.staleAfter` (и `enabled`) принимают `Store`
-вместо константы — читается реактивно и **fork-корректно** (каждый scope видит своё значение):
+Опции `concurrency`, `retry.times`, `cache.staleAfter`, `timeout`, `debounce` и `enabled`
+принимают стор. Каждый скоуп видит своё значение. [Отдельные операторы](/ru/api/operators#настройки-в-скоупе)
+читают те же настройки в том же скоупе. Опцию `enabled` задают при создании запроса.
 
 ```ts
 const $retries = createStore(0);

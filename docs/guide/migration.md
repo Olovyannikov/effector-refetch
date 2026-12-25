@@ -75,7 +75,7 @@ Notable differences:
 
 - The query wraps a **real effect** (`query.effect`), visible in devtools.
 - Cancellation is real for `createRequestFx` effects (AbortSignal), not just discard.
-- Sourced config is available inline (a `Store` for `concurrency` / `retry.times` / `cache.staleAfter` / `enabled` / `timeout`), and `createJsonQuery`/`createJsonMutation` source `url` / `query` / `body` / `headers`.
+- Both inline options and [operators](/api/operators#settings-in-a-fork) accept stores for `concurrency.strategy`, `retry.times`, `cache.staleAfter`, `timeout` and `debounce`. The `enabled` option also accepts a store. JSON queries and mutations accept stores for `url`, `query`, `body` and `headers`.
 - `useUnit(query)` works directly in React and Vue via `@@unitShape`.
 
 What's not here yet (vs farfetched): the full sourced surface on _every_ field (we source the

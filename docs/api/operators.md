@@ -34,8 +34,33 @@ The setters were removed from queries and mutations. Configure each operation du
 | `setFallback`               | `fallback(query, value)` or `fallback(query, null)` to detach     |
 | `setValidate`               | Pass `validate` or `contract` to `createQuery`                    |
 
-For settings that vary across forks, pass stores through the inline options, for example
-`createQuery({ effect, timeout: $timeout })`. Calling `timeout(query, $timeout)` reads the store once at setup.
+## Settings in a fork
+
+Standalone operators and inline options read stores in the current scope.
+The example makes three attempts in the configured fork and one in a fork with no overrides.
+
+```ts
+import { allSettled, createEffect, createStore, fork } from 'effector';
+import { createQuery, retry } from 'effector-refetch';
+
+const $times = createStore(0);
+const load = createQuery({
+  effect: createEffect(async (): Promise<string> => {
+    throw new Error('Offline');
+  }),
+});
+retry(load, { times: $times });
+
+const scope = fork({ values: [[$times, 2]] });
+await allSettled(load.start, { scope });
+```
+
+The engine reads `concurrency.strategy` and `timeout` when it admits a run, `debounce`
+before execution, `retry.times` on each failure and `cache.staleAfter` when checking
+freshness. Changing a store alone does not start a request or reschedule an existing timer.
+
+Earlier versions captured numeric settings at setup for standalone operators.
+To keep a fixed value, pass a number such as `timeout(load, 5000)`.
 
 ## `concurrency`
 
@@ -248,16 +273,16 @@ applyBarrier(userQuery, auth);
 
 ## Applying an operator more than once
 
-Two well-defined behaviors, by operator kind:
+The last value for a setting replaces the previous one, including an inline store.
+For example, `retry(load, 0)` disables retries regardless of `$times` in the example above.
+Replacing or disabling a cache detaches its old `purge` event from this query.
+Pass the event again in the new config to retain that behavior.
 
-- **Last-wins** — `concurrency` / `retry` / `cache` / `timeout` / `debounce` / `fallback` / `applyBarrier` are engine
-  _setters_: a second call **replaces** the first. `retry(q, 1); retry(q, 3)` ⇒ 3 retries;
-  `applyBarrier(q, null)` detaches.
-- **Additive** — `keepFresh` / `invalidate` / `update` _add wiring_ each call: registering two
-  `keepFresh` sources means **either** change refetches.
+The `strategy` and `key` fields of `concurrency` can change independently. Pass `key: null`
+to remove the lane key. Pass `null` to detach `fallback` or `applyBarrier`.
 
-This is intentional and tested (`test/multi-operators.test.ts`) — last-wins for the single-valued
-config knobs, additive for the ones that register reactions.
+Each call to `keepFresh`, `invalidate` or `update` adds an independent connection.
+With two `keepFresh` sources, a change to either one refetches the query.
 
 ---
 
