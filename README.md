@@ -366,6 +366,10 @@ feed.fetchNext(); // appends; skips a busy direction or duplicate cursor
 feed.refetchAll(); // refreshes from the first retained page, following fresh cursors
 ```
 
+For a flat list, create a derived store with `feed.selectItems(page => page.items)`.
+Pass `{ dedupeBy: item => item.id }` as the second argument to keep the first occurrence
+of each ID in the visible window. The original pages and cursors stay intact.
+
 Use `await feed.startAsync(params)` to get the loaded pages, including a restored window.
 `fetchNextAsync()`, `fetchPreviousAsync()`, `refetchAllAsync()` and `prefetchAsync(params)`
 return the updated pages or `null` when skipped. All five effects are available through
