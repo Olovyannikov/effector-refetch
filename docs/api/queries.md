@@ -138,6 +138,48 @@ Adding `initialData: ''` to the example changes `DisplayName` to `string`. If a
 successful result can itself be `null`, that possibility remains. For custom
 page shapes, use [the projected item store](/api/pagination#item-types).
 
+### The shared `Operation` interface {#operation}
+
+Use `Operation<Params, Result, Error, Data>` in helpers that accept a `Query`,
+`Mutation` or `InfiniteQuery`. TypeScript infers the public input, the successful
+`startAsync` value, the error after `mapError` and the exact `$data` type.
+
+```ts
+import { fork, scopeBind, type Scope } from 'effector';
+import { createQuery, createMutation, createInfiniteQuery, type Operation } from 'effector-refetch';
+
+function bindOperation<P, R, E, D>(scope: Scope, op: Operation<P, R, E, D>) {
+  return {
+    run: scopeBind(op.startAsync, { scope }),
+    cancel: scopeBind(op.cancel, { scope }),
+    getData: () => scope.getState(op.$data),
+  };
+}
+
+const scope = fork();
+const user = createQuery({ handler: (id: number) => ({ id }), initialData: { id: 0 } });
+const save = createMutation({ handler: (name: string) => name.trim() });
+const feed = createInfiniteQuery({
+  handler: ({ pageParam }: { params: string; pageParam: number }) => ({ id: pageParam }),
+  initialPageParam: 1,
+  getNextPageParam: () => null,
+});
+
+const current = bindOperation(scope, user).getData(); // { id: number }
+const saved = bindOperation(scope, save).run(' Ada '); // Promise<string>
+const pages = bindOperation(scope, feed).run('news'); // Promise<{ id: number }[]>
+```
+
+The interface exposes `start`, `startAsync`, `cancel`, `reset`, `$params`, `$data`,
+`$error`, `$status` and `$pending`. It also works with `useUnit`. When you annotate
+it manually, `Error` defaults to `unknown` and `Data` defaults to `Result | null`.
+Cancellation rejects `startAsync` with an `AbortError` and leaves it out of `$error`.
+
+The shared `finished.done` payload exposes `params`. The `finished.fail` payload
+exposes `params` and `error`. For a feed, `finished.done` reports one page while
+`startAsync` resolves with the full page array. Keep the concrete operation type
+when you need `cache`, `mutate` or `fetchNext`.
+
 ## The whole state as one object: `$state`
 
 `$state` is a **discriminated union** — matching on `status` narrows the other fields,

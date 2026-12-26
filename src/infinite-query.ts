@@ -20,7 +20,14 @@ import { createWindowCache } from './engine/window-cache';
 import { createLayers } from './engine/layers';
 import { buildQuery } from './create-query';
 import { invalidateTag, tagPolicy } from './invalidate';
-import type { ConcurrencyStrategy, ExposedError, ParamsSerialize, QueryStatus, RetryConfig } from './types';
+import type {
+  ConcurrencyStrategy,
+  ExposedError,
+  Operation,
+  OperationShape,
+  ParamsSerialize,
+  RetryConfig,
+} from './types';
 import type { Barrier } from './barrier';
 
 export interface GetNextPageParamCtx<PageParam, Page> {
@@ -112,8 +119,6 @@ export interface CreateInfiniteQueryHandlerConfig<
 type ItemOptions<Item> = { dedupeBy: (item: Item) => PropertyKey };
 
 type InfiniteAsync<Params, Page, Error> = {
-  /** Resolve with the committed window, including cache restores. */
-  startAsync: Effect<Params, Page[], Error | AbortError>;
   /** Optional triggers resolve with null when skipped. */
   fetchNextAsync: Effect<void, Page[] | null, Error | AbortError>;
   fetchPreviousAsync: Effect<void, Page[] | null, Error | AbortError>;
@@ -121,11 +126,10 @@ type InfiniteAsync<Params, Page, Error> = {
   prefetchAsync: Effect<Params, Page[] | null, Error | AbortError>;
 };
 
-export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> extends InfiniteAsync<
-  Params,
-  Page,
-  Error
-> {
+export interface InfiniteQuery<Params, PageParam, Page, Error = unknown>
+  extends Operation<Params, Page[], Error, Page[]>, InfiniteAsync<Params, Page, Error> {
+  /** Resolve with the committed window, including cache restores. */
+  startAsync: Effect<Params, Page[], Error | AbortError>;
   /** Select a filter, restoring its cached window or loading the first page. */
   start: EventCallable<Params>;
   /** Append the next page. A different previous cursor can load concurrently. */
@@ -154,8 +158,6 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> extends
   $pageParams: Store<PageParam[]>;
   $hasNextPage: Store<boolean>;
   $hasPreviousPage: Store<boolean>;
-  $status: Store<QueryStatus>;
-  $pending: Store<boolean>;
   /** A run is in flight with no pages accumulated yet — show a skeleton. */
   $isInitialLoading: Store<boolean>;
   /** The next page is loading (`fetchNext`). */
@@ -166,7 +168,6 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> extends
   $isRefetching: Store<boolean>;
   /** A background `prefetch` is in flight. Deliberately NOT part of `$pending`. */
   $isPrefetching: Store<boolean>;
-  $error: Store<Error | null>;
   /**
    * The error of the LAST failure in one direction, so a feed can tell "the first page
    * failed, show a full-screen error" from "page N+1 failed, keep the list and show an
@@ -176,7 +177,6 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> extends
   $initialError: Store<Error | null>;
   $nextPageError: Store<Error | null>;
   $previousPageError: Store<Error | null>;
-  $params: Store<Params | null>;
 
   finished: {
     done: Event<{ params: Params; page: Page; pageParam: PageParam; direction: InfiniteDirection }>;
@@ -186,30 +186,24 @@ export interface InfiniteQuery<Params, PageParam, Page, Error = unknown> extends
   /** Write seam for `update`/`optimisticUpdate` — patches the accumulated pages. */
   __: { setData: EventCallable<Page[] | null> };
 
-  '@@unitShape': () => InfiniteAsync<Params, Page, Error> & {
-    pages: Store<Page[]>;
-    data: Store<Page[]>;
-    hasNextPage: Store<boolean>;
-    hasPreviousPage: Store<boolean>;
-    status: Store<QueryStatus>;
-    pending: Store<boolean>;
-    isInitialLoading: Store<boolean>;
-    isFetchingNextPage: Store<boolean>;
-    isFetchingPreviousPage: Store<boolean>;
-    isRefetching: Store<boolean>;
-    isPrefetching: Store<boolean>;
-    error: Store<Error | null>;
-    initialError: Store<Error | null>;
-    nextPageError: Store<Error | null>;
-    previousPageError: Store<Error | null>;
-    start: EventCallable<Params>;
-    fetchNext: EventCallable<void>;
-    fetchPrevious: EventCallable<void>;
-    refetchAll: EventCallable<void>;
-    prefetch: EventCallable<Params>;
-    cancel: EventCallable<void>;
-    reset: EventCallable<void>;
-  };
+  '@@unitShape': () => OperationShape<Params, Page[], Error, Page[]> &
+    InfiniteAsync<Params, Page, Error> & {
+      pages: Store<Page[]>;
+      hasNextPage: Store<boolean>;
+      hasPreviousPage: Store<boolean>;
+      isInitialLoading: Store<boolean>;
+      isFetchingNextPage: Store<boolean>;
+      isFetchingPreviousPage: Store<boolean>;
+      isRefetching: Store<boolean>;
+      isPrefetching: Store<boolean>;
+      initialError: Store<Error | null>;
+      nextPageError: Store<Error | null>;
+      previousPageError: Store<Error | null>;
+      fetchNext: EventCallable<void>;
+      fetchPrevious: EventCallable<void>;
+      refetchAll: EventCallable<void>;
+      prefetch: EventCallable<Params>;
+    };
 }
 
 interface PageReq<Params, PageParam> extends WithCaller {

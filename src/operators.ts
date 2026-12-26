@@ -13,22 +13,13 @@ import {
 import { $queryCache } from './cache';
 import { storeOptions } from './engine/snapshot';
 import { cachePrefix, createEntryStore } from './engine/cache';
-import { configOf } from './engine/config';
+import { configOf, type ConfigurableOperation } from './engine/config';
 import { stableStringify } from './utils';
 import { isTrigger, type Trigger } from './trigger';
 import type { Barrier } from './barrier';
-import type {
-  CacheConfig,
-  ConcurrencyStrategy,
-  DelayFn,
-  Mutation,
-  ParamsOf,
-  Query,
-  RetryConfig,
-} from './types';
+import type { CacheConfig, ConcurrencyStrategy, DelayFn, ParamsOf, Query, RetryConfig } from './types';
 
 type AnyQuery = Query<any, any, any, any>;
-type Operation = AnyQuery | Mutation<any, any, any, any>;
 
 /**
  * Set the concurrency strategy and/or lane key. Standalone & composable:
@@ -42,7 +33,7 @@ type Operation = AnyQuery | Mutation<any, any, any, any>;
  *
  * `createQuery({ concurrency })` is sugar over this.
  */
-export function concurrency<Q extends Operation>(
+export function concurrency<Q extends ConfigurableOperation>(
   query: Q,
   opts: {
     strategy?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
@@ -60,7 +51,7 @@ export function concurrency<Q extends Operation>(
  *
  * A store supplies the retry budget in the current scope on each failure.
  */
-export function retry<Q extends Operation>(
+export function retry<Q extends ConfigurableOperation>(
   query: Q,
   opts: number | RetryConfig<EffectError<Q['effect']>>,
 ): Q {
@@ -136,7 +127,7 @@ export function cache<Q extends AnyQuery>(
  *
  * A store supplies the deadline in the current scope when the run is admitted.
  */
-export function timeout<Q extends Operation>(query: Q, ms: number | Store<number>): Q {
+export function timeout<Q extends ConfigurableOperation>(query: Q, ms: number | Store<number>): Q {
   configOf(query).timeout = ms;
   return query;
 }
@@ -148,7 +139,7 @@ export function timeout<Q extends Operation>(query: Q, ms: number | Store<number
  *
  * A store supplies the delay in the current scope before execution.
  */
-export function debounce<Q extends Operation>(query: Q, ms: number | Store<number>): Q {
+export function debounce<Q extends ConfigurableOperation>(query: Q, ms: number | Store<number>): Q {
   configOf(query).debounce = ms;
   return query;
 }
@@ -243,7 +234,7 @@ export function keepFresh<Q extends AnyQuery>(
  *   const auth = createBarrier({ perform: refreshTokenFx });
  *   applyBarrier(userQuery, auth);
  */
-export function applyBarrier<Q extends Operation>(query: Q, barrier: Barrier | null): Q {
+export function applyBarrier<Q extends ConfigurableOperation>(query: Q, barrier: Barrier | null): Q {
   configOf(query).barrier = barrier;
   return query;
 }

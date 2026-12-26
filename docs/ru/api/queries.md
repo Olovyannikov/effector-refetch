@@ -140,6 +140,49 @@ type DisplayName = DataOf<typeof user>; // string | null
 Если успешный результат сам может быть `null`, эта возможность сохранится.
 Для нестандартных страниц используйте [стор элементов](/ru/api/pagination#item-types).
 
+### Общий интерфейс `Operation` {#operation}
+
+Используйте `Operation<Params, Result, Error, Data>` в функциях, которые принимают
+`Query`, `Mutation` и `InfiniteQuery`. TypeScript выводит публичные параметры,
+результат `startAsync`, ошибку после `mapError` и точный тип `$data`.
+
+```ts
+import { fork, scopeBind, type Scope } from 'effector';
+import { createQuery, createMutation, createInfiniteQuery, type Operation } from 'effector-refetch';
+
+function bindOperation<P, R, E, D>(scope: Scope, op: Operation<P, R, E, D>) {
+  return {
+    run: scopeBind(op.startAsync, { scope }),
+    cancel: scopeBind(op.cancel, { scope }),
+    getData: () => scope.getState(op.$data),
+  };
+}
+
+const scope = fork();
+const user = createQuery({ handler: (id: number) => ({ id }), initialData: { id: 0 } });
+const save = createMutation({ handler: (name: string) => name.trim() });
+const feed = createInfiniteQuery({
+  handler: ({ pageParam }: { params: string; pageParam: number }) => ({ id: pageParam }),
+  initialPageParam: 1,
+  getNextPageParam: () => null,
+});
+
+const current = bindOperation(scope, user).getData(); // { id: number }
+const saved = bindOperation(scope, save).run(' Ada '); // Promise<string>
+const pages = bindOperation(scope, feed).run('news'); // Promise<{ id: number }[]>
+```
+
+Общий интерфейс даёт доступ к `start`, `startAsync`, `cancel`, `reset`, `$params`,
+`$data`, `$error`, `$status` и `$pending`. Его можно передать в `useUnit`.
+Если задать тип вручную, по умолчанию `Error` равен `unknown`, а `Data` равен
+`Result | null`. Отклонённый при отмене вызов `startAsync` возвращает ошибку
+`AbortError`, которая не попадает в `$error`.
+
+У события `finished.done` общее поле `params`, у `finished.fail` общие поля
+`params` и `error`. Для ленты `finished.done` сообщает об одной странице,
+а `startAsync` возвращает весь массив страниц. Если нужны `cache`, `mutate`
+или `fetchNext`, сохраните конкретный тип операции.
+
 ## Всё состояние одним объектом: `$state`
 
 `$state` — **дискриминированный union**: матчинг по `status` сужает остальные поля,

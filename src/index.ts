@@ -106,6 +106,7 @@ export {
 export { attachQueryLogger, type QueryLogEntry, type QueryLogType, type QueryLoggerOptions } from './inspect';
 export { stableStringify } from './utils';
 export type {
+  Operation,
   Query,
   QueryUnitShape,
   QueryInspect,
