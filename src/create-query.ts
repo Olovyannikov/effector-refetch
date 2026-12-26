@@ -14,12 +14,22 @@ import type {
   CreateQueryMappedConfig,
   QueryOutput,
   QuerySource,
+  WithMappedHandler,
 } from './types';
+
+// A stored config bypasses excess property checks. Keep incompatible mappings
+// from falling through to an overload that would expose the handler input on start.
+type Unmapped = { mapParams?: never };
+type MappedInput<Config, EP, R> = (Config & { handler?: never }) | WithMappedHandler<Config, EP, R>;
 
 type QueryDefinition<P, R, E, M, MappedError> =
   | CreateQueryConfig<P, R, E, M, R, MappedError>
   | CreateQueryHandlerConfig<P, R, E, M, R, MappedError>
-  | CreateQueryMappedConfig<P, unknown, QuerySource | undefined, R, E, M, R, MappedError>;
+  | MappedInput<
+      CreateQueryMappedConfig<P, unknown, QuerySource | undefined, R, E, M, R, MappedError>,
+      unknown,
+      R
+    >;
 
 interface MappedWithInitialAndMapData<
   P,
@@ -49,7 +59,8 @@ interface MappedWithInitial<
 type ParsedQuery<P, R, E, T, M, MappedError> = (
   | CreateQueryConfig<P, R, E, M, T, MappedError>
   | CreateQueryHandlerConfig<P, R, E, M, T, MappedError>
-) & { contract: ParserContract<T> };
+) &
+  Unmapped & { contract: ParserContract<T> };
 interface ParsedMapped<
   P,
   EP,
@@ -108,7 +119,7 @@ export function createQuery<
   S extends QuerySource | undefined = undefined,
   MappedError = E,
 >(
-  config: ParsedMappedInitial<P, EP, S, R, E, T, M, MappedError>,
+  config: MappedInput<ParsedMappedInitial<P, EP, S, R, E, T, M, MappedError>, EP, R>,
 ): QueryOutput<P, R, E, M, MappedError, M, EP>;
 export function createQuery<
   P,
@@ -120,7 +131,7 @@ export function createQuery<
   S extends QuerySource | undefined = undefined,
   MappedError = E,
 >(
-  config: ParsedMapped<P, EP, S, R, E, T, M, MappedError> & { initialData: NoInfer<M> },
+  config: MappedInput<ParsedMapped<P, EP, S, R, E, T, M, MappedError> & { initialData: NoInfer<M> }, EP, R>,
 ): QueryOutput<P, R, E, M, MappedError, M, EP>;
 export function createQuery<
   P,
@@ -132,7 +143,7 @@ export function createQuery<
   S extends QuerySource | undefined = undefined,
   MappedError = E,
 >(
-  config: ParsedMapped<P, EP, S, R, E, T, M, MappedError>,
+  config: MappedInput<ParsedMapped<P, EP, S, R, E, T, M, MappedError>, EP, R>,
 ): QueryOutput<P, R, E, M, MappedError, M | null, EP>;
 export function createQuery<P, R, T, E = unknown, M = T, MappedError = E>(
   config: ParsedQuery<P, R, E, T, M, MappedError> & {
@@ -155,7 +166,11 @@ export function createQuery<
   Src extends QuerySource | undefined = undefined,
   MappedError = Error,
 >(
-  config: MappedWithInitialAndMapData<Params, EffectParams, Src, Result, Error, Mapped, MappedError>,
+  config: MappedInput<
+    MappedWithInitialAndMapData<Params, EffectParams, Src, Result, Error, Mapped, MappedError>,
+    EffectParams,
+    Result
+  >,
 ): QueryOutput<Params, Result, Error, Mapped, MappedError, Mapped, EffectParams>;
 export function createQuery<
   Params,
@@ -165,7 +180,11 @@ export function createQuery<
   Src extends QuerySource | undefined = undefined,
   MappedError = Error,
 >(
-  config: MappedWithInitial<Params, EffectParams, Src, Result, Error, MappedError>,
+  config: MappedInput<
+    MappedWithInitial<Params, EffectParams, Src, Result, Error, MappedError>,
+    EffectParams,
+    Result
+  >,
 ): QueryOutput<Params, Result, Error, Result, MappedError, Result, EffectParams>;
 export function createQuery<
   Params,
@@ -176,25 +195,29 @@ export function createQuery<
   Src extends QuerySource | undefined = undefined,
   MappedError = Error,
 >(
-  config: CreateQueryMappedConfig<Params, EffectParams, Src, Result, Error, Mapped, Result, MappedError>,
+  config: MappedInput<
+    CreateQueryMappedConfig<Params, EffectParams, Src, Result, Error, Mapped, Result, MappedError>,
+    EffectParams,
+    Result
+  >,
 ): QueryOutput<Params, Result, Error, Mapped, MappedError, Mapped | null, EffectParams>;
 export function createQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
-  config: CreateQueryConfigWithInitialMapped<Params, Result, Error, Mapped, MappedError>,
+  config: CreateQueryConfigWithInitialMapped<Params, Result, Error, Mapped, MappedError> & Unmapped,
 ): QueryOutput<Params, Result, Error, Mapped, MappedError, Mapped>;
 export function createQuery<Params, Result, Error = unknown, MappedError = Error>(
-  config: CreateQueryConfigWithInitial<Params, Result, Error, MappedError>,
+  config: CreateQueryConfigWithInitial<Params, Result, Error, MappedError> & Unmapped,
 ): QueryOutput<Params, Result, Error, Result, MappedError, Result>;
 export function createQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
-  config: CreateQueryHandlerConfigWithInitialMapped<Params, Result, Error, Mapped, MappedError>,
+  config: CreateQueryHandlerConfigWithInitialMapped<Params, Result, Error, Mapped, MappedError> & Unmapped,
 ): QueryOutput<Params, Result, Error, Mapped, MappedError, Mapped>;
 export function createQuery<Params, Result, Error = unknown, MappedError = Error>(
-  config: CreateQueryHandlerConfigWithInitial<Params, Result, Error, MappedError>,
+  config: CreateQueryHandlerConfigWithInitial<Params, Result, Error, MappedError> & Unmapped,
 ): QueryOutput<Params, Result, Error, Result, MappedError, Result>;
 export function createQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
-  config: CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError>,
+  config: CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError> & Unmapped,
 ): QueryOutput<Params, Result, Error, Mapped, MappedError>;
 export function createQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
-  config: CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError>,
+  config: CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError> & Unmapped,
 ): QueryOutput<Params, Result, Error, Mapped, MappedError>;
 export function createQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
   config: QueryDefinition<Params, Result, Error, Mapped, MappedError>,

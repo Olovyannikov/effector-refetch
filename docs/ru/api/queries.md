@@ -613,6 +613,32 @@ postsQuery.start('effector'); // эффект получит { search, userId, l
   барьера. Повторные попытки используют параметры первой попытки.
 - `mapParams` должен быть **чистым** — он выполняется внутри `fn` у sample.
 
+В `createQuery` и `factory.createQuery` можно сочетать `mapParams` с синхронным или
+асинхронным `handler`. Укажите `mapParams` перед `handler`, чтобы TypeScript вывел
+тип аргумента обработчика. Если для преобразования достаточно параметра запуска,
+`source` можно опустить.
+
+```ts
+import { createStore } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const $offset = createStore(2);
+const row = createQuery({
+  source: $offset,
+  mapParams: (key: string, offset) => Number(key) + offset,
+  handler: (id) => ({ id }),
+  cache: { key: (id) => id.toFixed() },
+  mapData: ({ params, result }) => ({ key: params, id: result.id }),
+});
+
+row.start('7');
+```
+
+В этом примере `handler` и `cache.key` получают число `9`. Запрос сохраняет строку
+`'7'` в `$params` и передаёт её в `mapData` как `params`. Для отдельного объекта
+настроек с обработчиком используйте тип `CreateQueryMappedHandlerConfig`, а с
+эффектом — `CreateQueryMappedConfig`.
+
 ## Параметры и SSR: `paramsSerialize`
 
 `serialize(scope)` сохраняет параметры данных и последней завершённой ошибки.
