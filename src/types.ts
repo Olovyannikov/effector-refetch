@@ -404,10 +404,44 @@ export interface QueryFinished<Params, Result, Error, RawError = Error> {
 }
 
 /**
- * What `useUnit(query)` resolves to: store values + scope-bound triggers.
- * Declared as a type alias (not an interface) so it stays assignable to the
- * `Record<string, Unit>` shape that effector's `useUnit` overloads expect.
+ * Public controls and state shared by queries, mutations and infinite queries.
+ * Result is the successful startAsync value. Data is the exact current store type.
  */
+export interface Operation<Params, Result, Error = unknown, Data = Result | null> {
+  start: EventCallable<Params>;
+  /** Resolves with the public result. A discarded call rejects with AbortError. */
+  startAsync: Effect<Params, Result, Error | AbortError>;
+  cancel: EventCallable<void>;
+  reset: EventCallable<void>;
+
+  $data: Store<Data>;
+  $error: Store<Error | null>;
+  $status: Store<QueryStatus>;
+  $pending: Store<boolean>;
+  /** Latest requested public input for replay, independent of completion order. */
+  $params: Store<Params | null>;
+
+  /** Infinite queries report individual pages here. Use startAsync for the committed window. */
+  finished: {
+    done: Event<{ params: Params }>;
+    fail: Event<{ params: Params; error: Error }>;
+  };
+
+  '@@unitShape': () => OperationShape<Params, Result, Error, Data>;
+}
+
+// Keep a type alias for Effector's Record<string, Unit> overloads.
+export type OperationShape<Params, Result, Error, Data> = {
+  data: Store<Data>;
+  error: Store<Error | null>;
+  status: Store<QueryStatus>;
+  pending: Store<boolean>;
+  start: EventCallable<Params>;
+  startAsync: Effect<Params, Result, Error | AbortError>;
+  cancel: EventCallable<void>;
+  reset: EventCallable<void>;
+};
+
 /**
  * The whole query state as ONE discriminated union (reatom-inspired): matching on
  * `status` narrows the other fields — `'done'` guarantees `data: Data` (non-null),
@@ -441,31 +475,24 @@ type QueryWrites<Data> = {
   readonly updateData: EventCallable<(prev: Data) => Data>;
 };
 
-export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = QueryWrites<Data> & {
-  /** The whole state as one discriminated union — see {@link QueryState}. */
-  state: Store<QueryState<Params, Mapped, Error>>;
-  data: Store<Data>;
-  error: Store<Error | null>;
-  status: Store<QueryStatus>;
-  pending: Store<boolean>;
-  inFlight: Store<number>;
-  fetching: Store<boolean>;
-  isInitialLoading: Store<boolean>;
-  recovered: Store<boolean>;
-  isRefetching: Store<boolean>;
-  stale: Store<boolean>;
-  enabled: Store<boolean>;
-  params: Store<Params | null>;
-  dataParams: Store<Params | null>;
-  errorParams: Store<Params | null>;
-  isPlaceholderData: Store<boolean>;
-  start: EventCallable<Params>;
-  startAsync: Effect<Params, Mapped, Error | AbortError>;
-  refetch: EventCallable<Params>;
-  refresh: EventCallable<Params>;
-  reset: EventCallable<void>;
-  cancel: EventCallable<void>;
-};
+export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = QueryWrites<Data> &
+  OperationShape<Params, Mapped, Error, Data> & {
+    /** The whole state as one discriminated union — see {@link QueryState}. */
+    state: Store<QueryState<Params, Mapped, Error>>;
+    inFlight: Store<number>;
+    fetching: Store<boolean>;
+    isInitialLoading: Store<boolean>;
+    recovered: Store<boolean>;
+    isRefetching: Store<boolean>;
+    stale: Store<boolean>;
+    enabled: Store<boolean>;
+    params: Store<Params | null>;
+    dataParams: Store<Params | null>;
+    errorParams: Store<Params | null>;
+    isPlaceholderData: Store<boolean>;
+    refetch: EventCallable<Params>;
+    refresh: EventCallable<Params>;
+  };
 
 /**
  * `Data` is the `$data` value type: `Mapped | null` by default, narrowed to `Mapped`
@@ -481,9 +508,9 @@ export interface Query<
   Data = Mapped | null,
   EffectParams = Params,
   RawError = Error,
-> extends QueryWrites<Data> {
+>
+  extends Operation<Params, Mapped, Error, Data>, QueryWrites<Data> {
   // triggers
-  start: EventCallable<Params>;
   /**
    * Resolve with the mapped result. Reject with the operation error on failure
    * or an {@link AbortError} carrying the {@link AbortReason} on discard.
@@ -502,8 +529,6 @@ export interface Query<
   prefetch: EventCallable<Params>;
   /** Access cached raw results by public params in the calling scope. */
   readonly cache: QueryCache<Params, Result>;
-  reset: EventCallable<void>;
-  cancel: EventCallable<void>;
 
   // state
   /**
@@ -512,11 +537,6 @@ export interface Query<
    * individual stores below — subscribe to whichever granularity fits.
    */
   $state: Store<QueryState<Params, Mapped, Error>>;
-  $data: Store<Data>;
-  $error: Store<Error | null>;
-  $status: Store<QueryStatus>;
-  /** True while at least one accepted call is outstanding. */
-  $pending: Store<boolean>;
   /** Accepted calls including queue entries and deduplicated callers. Retries reuse their reservation. */
   $inFlight: Store<number>;
   /** At least one active run is executing its effect. Excludes waits, prefetch and discarded attempts. */
@@ -537,8 +557,6 @@ export interface Query<
   /** True while `$data` is the configured placeholder (no real result yet). */
   $isPlaceholderData: Store<boolean>;
   $enabled: Store<boolean>;
-  /** Latest requested public input for replay, independent of completion order. */
-  $params: Store<Params | null>;
   /** Public input of the accepted result, including retained data after a failure. */
   $dataParams: Store<Params | null>;
   /** Public input of the visible error, including a surfaced retry failure. */
@@ -644,40 +662,31 @@ export interface CreateMutationHandlerConfig<
   handler: (params: Params) => Promise<Result> | Result;
 }
 
-export type MutationUnitShape<Params, Mapped, Error> = {
-  data: Store<Mapped | null>;
-  error: Store<Error | null>;
-  status: Store<QueryStatus>;
-  pending: Store<boolean>;
+export type MutationUnitShape<Params, Mapped, Error> = OperationShape<
+  Params,
+  Mapped,
+  Error,
+  Mapped | null
+> & {
   inFlight: Store<number>;
   fetching: Store<boolean>;
   params: Store<Params | null>;
   dataParams: Store<Params | null>;
   errorParams: Store<Params | null>;
-  start: EventCallable<Params>;
-  startAsync: Effect<Params, Mapped, Error | AbortError>;
   mutate: EventCallable<Params>;
   mutateAsync: Effect<Params, Mapped, Error | AbortError>;
-  reset: EventCallable<void>;
-  cancel: EventCallable<void>;
 };
 
-export interface Mutation<Params, Result, Error, Mapped = Result, RawError = Error> {
-  start: EventCallable<Params>;
+export interface Mutation<Params, Result, Error, Mapped = Result, RawError = Error> extends Operation<
+  Params,
+  Mapped,
+  Error
+> {
   /** Alias of `start`, reads better for writes: `userMutation.mutate(payload)`. */
   mutate: EventCallable<Params>;
-  /** Imperative start: resolves with this run's data, rejects on failure/discard. See {@link Query.startAsync}. */
-  startAsync: Effect<Params, Mapped, Error | AbortError>;
   /** Alias of `startAsync`: `await userMutation.mutateAsync(payload)`. */
   mutateAsync: Effect<Params, Mapped, Error | AbortError>;
-  reset: EventCallable<void>;
-  cancel: EventCallable<void>;
 
-  $data: Store<Mapped | null>;
-  $error: Store<Error | null>;
-  $status: Store<QueryStatus>;
-  /** True while at least one accepted call is outstanding. */
-  $pending: Store<boolean>;
   /** Accepted calls including queue entries and deduplicated callers. Retries reuse their reservation. */
   $inFlight: Store<number>;
   /** At least one active run is executing its effect. Excludes waits, prefetch and discarded attempts. */
@@ -688,8 +697,6 @@ export interface Mutation<Params, Result, Error, Mapped = Result, RawError = Err
   $failed: Store<boolean>;
   /** Settled either way: `$status` is `'done'` or `'fail'` (farfetched-compatible flag). */
   $finished: Store<boolean>;
-  /** Latest requested public input for replay, independent of completion order. */
-  $params: Store<Params | null>;
   /** Public input of the accepted result, including retained data after a failure. */
   $dataParams: Store<Params | null>;
   /** Public input of the visible error, including a surfaced retry failure. */

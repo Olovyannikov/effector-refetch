@@ -1,4 +1,5 @@
-import { createEffect, createStore } from 'effector';
+import { createEffect, createStore, type EffectError, type EventPayload } from 'effector';
+import { useUnit } from 'effector-react';
 import {
   createQuery,
   createMutation,
@@ -7,6 +8,9 @@ import {
   createJsonQuery,
   createContract,
   combineQueries,
+  retry,
+  type Operation,
+  type AbortError,
   type ParamsOf,
   type RawResultOf,
   type ResultOf,
@@ -112,3 +116,59 @@ type NoOperation = Check<Equal<RawResultOf<typeof effect>, never>>;
 type Mixed = Check<Equal<ResultOf<Read | Write | Feed>, boolean | number | Page[]>>;
 type MixedInput = Check<Equal<ParamsOf<Write | Feed>, number | { tag: string }>>;
 type MixedRows = Check<Equal<ItemOf<Feed | typeof $ids>, Row | string>>;
+
+// A shared helper can infer all four public types without knowing the constructor.
+function common<P, R, E, D>(operation: Operation<P, R, E, D>): Operation<P, R, E, D> {
+  return operation;
+}
+const commonRead = common(read);
+const commonWrite = common(write);
+const commonFeed = common(feed);
+const commonHttp = common(http);
+const commonNullable = common(nullable);
+type SharedRead = Check<
+  Equal<typeof commonRead, Operation<string, boolean, { key: string; code: number }, boolean>>
+>;
+type SharedWrite = Check<Equal<typeof commonWrite, Operation<number, number, number>>>;
+type SharedFeed = Check<Equal<typeof commonFeed, Operation<{ tag: string }, Page[], number, Page[]>>>;
+type SharedHttp = Check<Equal<typeof commonHttp, Operation<void, number, RequestError>>>;
+type PublicParams = Check<Equal<ParamsOf<typeof commonRead>, string>>;
+type PublicResult = Check<Equal<ResultOf<typeof commonFeed>, Page[]>>;
+type PublicData = Check<Equal<DataOf<typeof commonNullable>, readonly Row[] | null>>;
+type PublicError = Check<Equal<ErrorOf<typeof commonFeed>, number>>;
+type AsyncError = Check<Equal<EffectError<typeof commonFeed.startAsync>, number | AbortError>>;
+type FailedInput = Check<
+  Equal<EventPayload<typeof commonWrite.finished.fail>, { params: number; error: number }>
+>;
+type NoTransport = Check<Equal<RawResultOf<typeof commonRead>, never>>;
+const bound = useUnit(commonRead);
+type BoundData = Check<Equal<typeof bound.data, boolean>>;
+type BoundResult = Check<Equal<ReturnType<typeof bound.startAsync>, Promise<boolean>>>;
+bound.start('7');
+commonNullable.start();
+commonFeed.cancel();
+commonWrite.reset();
+// @ts-expect-error the public input is the string before mapParams
+commonRead.start(7);
+// @ts-expect-error even the common interface requires the feed filter
+commonFeed.startAsync();
+// @ts-expect-error writes may still have no data
+const definite: number = commonWrite.$data.getState();
+// @ts-expect-error finished.done on a feed describes a page, not the entire start result
+commonFeed.finished.done.watch(({ result }) => result);
+// @ts-expect-error cache access needs the concrete query type
+commonRead.cache.read('7');
+// @ts-expect-error mutate is a concrete write alias
+commonWrite.mutate(1);
+// @ts-expect-error directional controls require the concrete feed
+commonFeed.fetchNext();
+// @ts-expect-error raw effects do not implement Operation
+common(effect);
+const basic: Operation<string, boolean> = read;
+const loading: boolean = basic.$pending.getState();
+// @ts-expect-error a shared operation does not guarantee engine configuration support
+retry(commonRead, 1);
+// @ts-expect-error an infinite query only supports its own retry configuration
+retry(feed, 1);
+// @ts-expect-error a query with nullable data cannot be presented as seeded
+const seededHttp: Operation<void, number, RequestError, number> = http;

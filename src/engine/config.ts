@@ -43,14 +43,14 @@ export function withConfig<T extends object>(internals: T, config: object): T {
   return Object.defineProperty(internals, configKey, { value: config });
 }
 
-type Operation = Query<any, any, any, any> | Mutation<any, any, any, any>;
-type ConfigOf<Q extends Operation> = EngineConfig<
+export type ConfigurableOperation = Query<any, any, any, any> | Mutation<any, any, any, any>;
+type ConfigOf<Q extends ConfigurableOperation> = EngineConfig<
   ParamsOf<Q>,
   EffectResult<Q['effect']>,
   EffectError<Q['effect']>,
   EffectParams<Q['effect']>
 >;
 
-export function configOf<Q extends Operation>(operation: Q): ConfigOf<Q> {
+export function configOf<Q extends ConfigurableOperation>(operation: Q): ConfigOf<Q> {
   return (operation.__ as unknown as { [configKey]: ConfigOf<Q> })[configKey];
 }
