@@ -598,6 +598,30 @@ postsQuery.start('effector'); // the effect receives { search, userId, limit }
   opens. Retries reuse the mapped input from the first attempt.
 - `mapParams` must be **pure** — it runs inside a sample `fn`.
 
+Both `createQuery` and `factory.createQuery` accept a synchronous or asynchronous
+`handler` with `mapParams`. Put `mapParams` before `handler` so TypeScript can infer
+the handler input. Omit `source` when the mapping only needs the public input.
+
+```ts
+import { createStore } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const $offset = createStore(2);
+const row = createQuery({
+  source: $offset,
+  mapParams: (key: string, offset) => Number(key) + offset,
+  handler: (id) => ({ id }),
+  cache: { key: (id) => id.toFixed() },
+  mapData: ({ params, result }) => ({ key: params, id: result.id }),
+});
+
+row.start('7');
+```
+
+Here `handler` and `cache.key` receive the number `9`. The query keeps `'7'` in
+`$params` and passes it to `mapData` as `params`. For a separate config object,
+use `CreateQueryMappedHandlerConfig` with a handler or `CreateQueryMappedConfig` with an effect.
+
 ## Params across SSR: `paramsSerialize`
 
 `serialize(scope)` saves the inputs for the data and the last settled error.

@@ -317,6 +317,27 @@ export interface CreateQueryMappedConfig<
   mapParams: (params: Params, source: QuerySourceValue<Src>) => EffectParams;
 }
 
+export type WithMappedHandler<Config, EffectParams, Result> = Omit<Config, 'effect'> & {
+  handler: (params: EffectParams) => Promise<Result> | Result;
+  effect?: never;
+};
+
+/** A query whose inline handler receives the result of `mapParams`. */
+export type CreateQueryMappedHandlerConfig<
+  Params,
+  EffectParams,
+  Src extends QuerySource | undefined,
+  Result,
+  Error = unknown,
+  Mapped = Result,
+  Parsed = Result,
+  MappedError = Error,
+> = WithMappedHandler<
+  CreateQueryMappedConfig<Params, EffectParams, Src, Result, Error, Mapped, Parsed, MappedError>,
+  EffectParams,
+  Result
+>;
+
 /** The native Error — the `Error` generics below shadow the global name. */
 type NativeCacheError = Error;
 

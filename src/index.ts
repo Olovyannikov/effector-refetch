@@ -129,6 +129,7 @@ export type {
   CreateQueryConfig,
   CreateQueryHandlerConfig,
   CreateQueryMappedConfig,
+  CreateQueryMappedHandlerConfig,
   QuerySource,
   QuerySourceValue,
   Mutation,

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { allSettled, attach, createEffect, createEvent, createStore, fork } from 'effector';
-import { createQuery, createRequestFx } from '../src';
+import { createQuery, createQueryFactory, createRequestFx } from '../src';
 
 describe('createRequestFx composability (signal side channel)', () => {
   it('is directly callable with plain params (no envelope)', async () => {
@@ -80,6 +80,34 @@ describe('createRequestFx composability (signal side channel)', () => {
 });
 
 describe('createQuery source/mapParams', () => {
+  it.each([createQuery, createQueryFactory().createQuery])(
+    'maps handler inputs and keys in the active scope (%#)',
+    async (make) => {
+      const $offset = createStore(1);
+      const calls: number[] = [];
+      const query = make({
+        source: $offset,
+        mapParams: (key: string, offset) => Number(key) + offset,
+        handler: async (id: number) => {
+          calls.push(id);
+          return { id };
+        },
+        cache: { key: (id) => id.toFixed() },
+        mapData: ({ params, result }) => params + '=' + result.id,
+        initialData: '',
+      });
+      const first = fork();
+      const second = fork({ values: [[$offset, 5]] });
+      for (const scope of [first, second, first]) {
+        await allSettled(query.start, { scope, params: '7' });
+        expect(scope.getState(query.$params)).toBe('7');
+      }
+      expect(calls).toEqual([8, 12]);
+      expect(first.getState(query.$data)).toBe('7=8');
+      expect(second.getState(query.$data)).toBe('7=12');
+    },
+  );
+
   it('maps public params into effect params (plain effect)', async () => {
     const seen: Array<{ id: number; limit: number }> = [];
     const fx = createEffect(async (p: { id: number; limit: number }) => {
