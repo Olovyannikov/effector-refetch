@@ -291,6 +291,76 @@ applyBarrier(query, { barrier: createBarrier({ active: true }) });
 export const operators = { limit };
 `;
 
+  const lateOptions = `
+import { createQuery, retry as again, cache as memo, concurrency as plan } from '@farfetched/core';
+const q = createQuery({ handler: (id: number) => id });
+const times = 2;
+again(q, { times });
+const ttl = 100;
+memo(q, { staleAfter: ttl });
+const policy = 'TAKE_LATEST' as const;
+plan(q, { strategy: policy });
+`;
+
+  it('preserves late reads and imported aliases for both migration paths', () => {
+    const expected = lateOptions.replace('@farfetched/core', 'effector-refetch');
+    expect(run(lateOptions)).toBe(expected);
+    expect(run(expected)).toBe(expected);
+  });
+
+  it('keeps later calls in order per operator and per query', () => {
+    const out =
+      run(`import { createQuery, retry, retry as again, cache, concurrency, timeout } from '@farfetched/core';
+const q = createQuery({ effect: fx });
+const other = createQuery({ effect: fx });
+const settings = readSettings();
+again(q, settings);
+retry(q, { times: 3 });
+cache(q, { ...settings.cache });
+cache(q);
+concurrency(q, { strategy: 'TAKE_FIRST', key: settings.key });
+concurrency(q, { strategy: 'TAKE_LATEST' });
+retry(other, { times: 4 });
+timeout(q, { after: 500 });`);
+    expect(out).toContain('again(q, settings);\nretry(q, { times: 3 });');
+    expect(out).toContain('cache(q, { ...settings.cache });\ncache(q);');
+    expect(out).toContain(`concurrency(q, { strategy: 'TAKE_FIRST', key: settings.key });
+concurrency(q, { strategy: 'TAKE_LATEST' });`);
+    expect(out).toContain('retry: { times: 4 }');
+    expect(out).toContain('timeout: 500');
+  });
+
+  it('preserves side effects in operator arguments and existing config settings', () => {
+    const code = `import { createMutation, createQuery, retry, concurrency, cache } from 'effector-refetch';
+const m = createMutation({ effect: fx, retry: budget() });
+retry(m, { times: 3 });
+const q = createQuery({ effect: fx });
+cache(q, { staleAfter: nextDuration() });
+retry(q, { times: state.budget });
+concurrency(q, { strategy: chooseStrategy() });`;
+    expect(run(code)).toBe(code);
+  });
+
+  it('does not erase a lane key or move an override ahead of a config spread', () => {
+    const out = run(`import { createQuery, concurrency, retry } from 'effector-refetch';
+const q = createQuery({ effect: fx, retry: 1, ...settings });
+retry(q, 3);
+concurrency(q, { strategy: 'TAKE_FIRST', key: (p) => p.id });
+concurrency(q, { strategy: 'TAKE_LATEST' });`);
+    expect(out).toContain('retry: 1, ...settings');
+    expect(out).toContain('retry(q, 3);');
+    expect(out).toContain("concurrency: { strategy: 'TAKE_FIRST', key: (p) => p.id }");
+    expect(out).toContain("concurrency(q, { strategy: 'TAKE_LATEST' });");
+  });
+
+  it('keeps warnings when a dynamic setting also contains a legacy time string', () => {
+    const out = run(`import { createQuery, cache } from '@farfetched/core';
+const q = createQuery({ effect: fx });
+cache(q, { staleAfter: '5min', key });`);
+    expect(out).toContain("cache(q, { staleAfter: '5min', key });");
+    expect(out.match(/Time strings/g)).toHaveLength(1);
+  });
+
   it('keeps active stores and folds imported aliases into the matching factory', () => {
     const out = run(model);
     expect(out).not.toContain('TODO');
@@ -403,6 +473,7 @@ const auth = createBarrier({ active: { source: $user, fn: isAnonymous } });`);
         types: [],
       },
     });
+    project.createSourceFile('test/migration/late-options.ts', run(lateOptions));
     project.createSourceFile('test/migration/model.ts', run(model));
     project.createSourceFile('test/migration/external.ts', run(external));
     expect(project.formatDiagnosticsWithColorAndContext(project.getPreEmitDiagnostics())).toBe('');

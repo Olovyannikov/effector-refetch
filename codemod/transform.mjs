@@ -141,6 +141,61 @@ function operatorWarning(name, options) {
   }
 }
 
+// Moving a variable read, spread, getter or call into the factory can change
+// its value or run it before initialization. Callback bodies run later.
+function canMoveOption(node) {
+  if (Node.isObjectLiteralExpression(node)) {
+    return node
+      .getProperties()
+      .every(
+        (prop) =>
+          Node.isPropertyAssignment(prop) &&
+          !Node.isComputedPropertyName(prop.getNameNode()) &&
+          canMoveOption(prop.getInitializer()),
+      );
+  }
+  return (
+    Node.isLiteralExpression(node) ||
+    node.isKind(SyntaxKind.TrueKeyword) ||
+    node.isKind(SyntaxKind.FalseKeyword) ||
+    Node.isNullLiteral(node) ||
+    Node.isArrowFunction(node) ||
+    Node.isFunctionExpression(node)
+  );
+}
+
+function canReplaceOption(cfg, existing, name) {
+  if (!Node.isPropertyAssignment(existing)) return false;
+  const value = existing.getInitializer();
+  if (!canMoveOption(value)) return false;
+  // A later strategy changes only the strategy, preserving the current lane key.
+  if (name === 'concurrency' && Node.isObjectLiteralExpression(value) && value.getProperty('key')) {
+    return false;
+  }
+  // An override at the call site must still win over later spreads or computed keys.
+  const props = cfg.getProperties();
+  return !props
+    .slice(props.indexOf(existing) + 1)
+    .some((prop) => Node.isSpreadAssignment(prop) || Node.isComputedPropertyName(prop.getNameNode()));
+}
+
+function inlineOption(name, args) {
+  if (name === 'cache' && args.length === 1) return 'true';
+  const opt = args[1];
+  if (args.length !== 2 || operatorWarning(name, opt) || !canMoveOption(opt)) return;
+  if (name === 'timeout') {
+    const after = Node.isObjectLiteralExpression(opt) ? singleOption(opt, 'after') : opt;
+    return after && Node.isNumericLiteral(after) ? after.getText() : undefined;
+  }
+  if (name === 'concurrency') {
+    if (!Node.isObjectLiteralExpression(opt)) return;
+    const strategy = opt.getProperty('strategy')?.getInitializer();
+    if (!strategy) return;
+    if (!opt.getProperty('key')) return strategy.getText();
+  }
+  return opt.getText();
+}
+
 // Replace the statement once. A second replacement would use a forgotten node.
 function annotate(stmt, ...messages) {
   const full = stmt.getFullText();
@@ -424,17 +479,12 @@ export function transformSourceFile(sf) {
   }
 
   // 4) fold operator expression-statements into the matching config (last call wins)
-  const setOption = (cfg, name, initializer) => {
-    const existing = cfg.getProperty(name);
-    if (existing)
-      existing.setInitializer?.(initializer) ?? existing.replaceWithText(`${name}: ${initializer}`);
-    else cfg.addPropertyAssignment({ name, initializer });
-  };
-
   // configs stay live while folding; Time-string warnings are applied afterwards
   // (annotate() rewrites the statement text, which would invalidate the literal)
   const timeWarnings = new Set();
-  const standaloneTimeouts = new Set();
+  // Once an operator stays at its call site, moving a later call ahead
+  // of it would reverse which setting wins. Track each operator separately.
+  const standalone = new Map([...FOLDABLE].map((name) => [name, new Set()]));
 
   for (const stmt of sf.getStatements()) {
     if (stmt.getKind() !== SyntaxKind.ExpressionStatement) continue;
@@ -449,30 +499,17 @@ export function transformSourceFile(sf) {
     const cfg = configs.get(target);
     if (!cfg) continue; // A standalone timeout still needs its positional argument below.
 
-    const opt = args[1];
-    const optIsObject = opt && opt.getKind() === SyntaxKind.ObjectLiteralExpression;
-
-    // Leave incompatible calls for the same warning pass as imported targets.
-    if (operatorWarning(name, opt)) continue;
-    if (name === 'concurrency') {
-      if (!optIsObject) continue;
-      const strategy = opt.getProperty('strategy')?.getInitializer?.()?.getText();
-      if (!strategy) continue;
-      setOption(cfg, 'concurrency', opt.getProperty('key') ? opt.getText() : strategy);
-    } else if (name === 'timeout') {
-      // farfetched: timeout(q, { after: X }) — inline wants the plain duration
-      const after = optIsObject ? singleOption(opt, 'after') : opt;
-      // Moving a read above its declaration can break initialization. Once a
-      // timeout stays at the call site, later calls must stay there too.
-      if (!after || !Node.isNumericLiteral(after) || args.length !== 2 || standaloneTimeouts.has(cfg)) {
-        standaloneTimeouts.add(cfg);
-        continue;
-      }
-      setOption(cfg, 'timeout', after.getText());
-    } else {
-      setOption(cfg, name, opt ? opt.getText() : 'true');
+    const retained = standalone.get(name);
+    if (retained.has(cfg)) continue;
+    const existing = cfg.getProperty(name);
+    const initializer = inlineOption(name, args);
+    if (initializer === undefined || (existing && !canReplaceOption(cfg, existing, name))) {
+      retained.add(cfg);
+      continue;
     }
-    if (TIME_STRING.test(opt?.getText() ?? '')) timeWarnings.add(cfg);
+    if (TIME_STRING.test(initializer)) timeWarnings.add(cfg);
+    if (existing) existing.setInitializer(initializer);
+    else cfg.addPropertyAssignment({ name, initializer });
     stmt.remove();
     changed = true;
   }
@@ -500,6 +537,9 @@ export function transformSourceFile(sf) {
     // An opaque argument in the old API may hide a wrapper. An already
     // positional call in effector-refetch is valid on every subsequent pass.
     const legacy = legacyBindings.has(call.getExpression().getText());
+    if ((callee === 'cache' || callee === 'retry') && TIME_STRING.test(options?.getText() ?? '')) {
+      warn(TIME_WARNING);
+    }
     const warning = operatorWarning(callee, options);
     if (warning) warn(warning);
     else if (callee === 'update' && args.length === 2) {

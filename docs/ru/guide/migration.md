@@ -11,8 +11,23 @@ npx effector-refetch-codemod "src/**/*.ts" --dry   # только предпро
 ```
 
 Кодмод меняет импорты с `@farfetched/core` на `effector-refetch`. Для локального
-запроса он переносит `retry`, `cache`, `concurrency` и числовой `timeout` в конфигурацию
+запроса он может перенести `retry`, `cache`, `concurrency` и числовой `timeout` в конфигурацию
 фабрики. Алиас сохраняется, пока на него есть ссылки.
+
+Версия кодмода из репозитория переносит литералы и встроенные функции.
+Чтение переменных и свойств, распаковка объектов и вызовы функций остаются на месте.
+В этом примере перенос `times` в `createQuery` привёл бы к чтению переменной до
+её инициализации. Кодмод сохраняет порядок обоих вызовов `retry`, поэтому
+итоговый лимит повторных попыток равен трём.
+
+```ts
+import { createQuery, retry } from 'effector-refetch';
+
+const query = createQuery({ handler: (id: number) => id });
+const times = 2;
+retry(query, { times });
+retry(query, { times: 3 });
+```
 
 ### Барьеры и таймауты
 
