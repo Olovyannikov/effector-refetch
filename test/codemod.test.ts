@@ -2,12 +2,27 @@ import { resolve } from 'node:path';
 import { ModuleKind, ModuleResolutionKind, Project, ScriptTarget } from 'ts-morph';
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error — plain .mjs helper, no type declarations
-import { migrateCode } from '../codemod/transform.mjs';
+import { migrateCode, transformSourceFile } from '../codemod/transform.mjs';
 
 function run(code: string): string {
   const out = migrateCode(code) as string;
   expect(migrateCode(out)).toBe(out);
   return out;
+}
+
+function migrationProject() {
+  return new Project({
+    compilerOptions: {
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      target: ScriptTarget.ES2022,
+      module: ModuleKind.ESNext,
+      moduleResolution: ModuleResolutionKind.Bundler,
+      paths: { 'effector-refetch': [resolve('src/index.ts')] },
+      types: [],
+    },
+  });
 }
 
 describe('farfetched → effector-refetch codemod', () => {
@@ -461,21 +476,141 @@ const auth = createBarrier({ active: { source: $user, fn: isAnonymous } });`);
   });
 
   it('typechecks the migrated modules together against the current public exports', () => {
-    const project = new Project({
-      compilerOptions: {
-        strict: true,
-        noEmit: true,
-        skipLibCheck: true,
-        target: ScriptTarget.ES2022,
-        module: ModuleKind.ESNext,
-        moduleResolution: ModuleResolutionKind.Bundler,
-        paths: { 'effector-refetch': [resolve('src/index.ts')] },
-        types: [],
-      },
-    });
+    const project = migrationProject();
     project.createSourceFile('test/migration/late-options.ts', run(lateOptions));
     project.createSourceFile('test/migration/model.ts', run(model));
     project.createSourceFile('test/migration/external.ts', run(external));
+    expect(project.formatDiagnosticsWithColorAndContext(project.getPreEmitDiagnostics())).toBe('');
+  }, 15_000);
+});
+
+describe('effector-refetch engine access upgrades', () => {
+  const model = `import { createQuery as make, createMutation, createQueryFactory } from 'effector-refetch';
+export const q = make({ handler: (id: number) => id });
+const m = createMutation({ handler: (id: number) => id });
+const api = createQueryFactory();
+const other = api.createQuery({ handler: (id: number) => id });
+q.__.setRetry({ times: 2, delay: () => 0, filter: () => true, suppress: false });
+q.__.setTimeout(200);
+q.__.setData(1);
+q.__.updateData(previous => (previous ?? 0) + 1);
+export const units = [m.__.effect, m.__.inspect, q.__.inspect, other.__.setData, q.__.updateData];`;
+
+  it('moves event references and translates resolved retry settings', () => {
+    const out = run(model);
+    expect(out).not.toContain('.__.');
+    expect(out).toContain('suppressIntermediateErrors: false');
+    expect(out).toContain('q.setData(1)');
+    expect(out).toContain('q.updateData(previous');
+    expect(out).toContain('[m.effect, m.inspect, q.inspect, other.setData, q.updateData]');
+    expect(out).not.toContain('TODO');
+  });
+
+  it('keeps configuration calls in order and avoids name collisions', () => {
+    const out = run(`import { createQuery, timeout as limit } from 'effector-refetch';
+const q = createQuery({ handler: () => 1 });
+const refetch = 1;
+const timeout = 2;
+q.start();
+q.__.setTimeout(timeout);
+limit(q, 900);
+q.__.setDebounce(20);
+q.__.setStrategy('TAKE_LATEST');
+q.__.setLaneKey(null);
+q.__.setBarrier(null);
+const suppress = true;
+q.__.setRetry({ times: 3, delay: () => 0, filter: () => true, suppress });`);
+    expect(out).toContain('import * as refetch2');
+    expect(out).toContain('q.start();\nrefetch2.timeout(q, timeout);\nlimit(q, 900);');
+    expect(out).toContain('refetch2.debounce(q, 20)');
+    expect(out).toContain("refetch2.concurrency(q, { strategy: 'TAKE_LATEST' })");
+    expect(out).toContain('refetch2.concurrency(q, { key: null })');
+    expect(out).toContain('refetch2.applyBarrier(q, null)');
+    expect(out).toContain('suppressIntermediateErrors: suppress');
+  });
+
+  it('flags ambiguous settings and captured setters once without dropping arguments', () => {
+    const out = run(`import { createQuery } from 'effector-refetch';
+const q = createQuery({ handler: () => 1 });
+q.__.setRetry(settings);
+q.__.setRetry({ ...settings, suppress: false });
+q.__.setCache(makeCache());
+q.__.setValidate(check);
+const configure = q.__.setTimeout;
+const result = q.__.setDebounce(100);`);
+    expect(out.match(/TODO\(effector-refetch-codemod\)/g)).toHaveLength(6);
+    expect(out).toContain('q.__.setCache(makeCache())');
+    expect(out).toContain('q.__.setRetry({ ...settings, suppress: false })');
+    expect(out).toContain('const result = q.__.setDebounce(100)');
+    expect(out).not.toContain('import *');
+  });
+
+  it('leaves other factories, shadowed locals and infinite queries alone', () => {
+    const code = `import { createQuery as make, createInfiniteQuery } from 'effector-refetch';
+import { createQuery } from './other';
+const q = make({ effect: fx });
+function read(q) { q.__.setTimeout(1); return q.__.effect; }
+const x = createQuery({ effect: fx });
+const feed = createInfiniteQuery({ effect: fx });
+feed.__.setData([]);
+x.__.setTimeout(300);
+export const units = [x.__.effect, q.__.runFx, q.__.purgeFx];`;
+    expect(run(code)).toBe(code);
+  });
+
+  it('resolves destructured factory methods and namespace imports', () => {
+    const out = run(`import * as api from 'effector-refetch';
+import { createQueryFactory as group } from 'effector-refetch';
+const { createQuery: read, createMutation: write } = group();
+const q = read({ effect: fx });
+const m = write({ effect: saveFx });
+const json = api.createJsonQuery({ request });
+export const units = [q.__.setData, m.__.effect, json.__.inspect];`);
+    expect(out).toContain('[q.setData, m.effect, json.inspect]');
+  });
+
+  it('flags indirect engine access and avoids rewriting unknown engine members', () => {
+    const out = run(`import { createQuery } from 'effector-refetch';
+const q = createQuery({ handler: () => 1 });
+const { setDebounce } = q.__;
+const engine = q.__;
+q.__['setTimeout'](200);
+q.__.runFx.watch(track);`);
+    expect(out.match(/TODO\(effector-refetch-codemod\)/g)).toHaveLength(3);
+    expect(out).toContain('q.__.runFx.watch(track)');
+  });
+
+  it('annotates a removed setter inside a migrated retry callback once', () => {
+    const out = run(`import { createQuery } from 'effector-refetch';
+const q = createQuery({ handler: () => 1 });
+q.__.setRetry({
+  times: 2,
+  delay: () => { q.__.setValidate(config); return 0; },
+  filter: () => true,
+  suppress: true,
+});`);
+    expect(out).toContain('suppressIntermediateErrors: true');
+    expect(out).toContain('q.__.setValidate(config)');
+    expect(out.match(/TODO\(effector-refetch-codemod\)/g)).toHaveLength(1);
+  });
+
+  it('resolves cross-file aliases without a local package import and compiles the result', () => {
+    const project = migrationProject();
+    const source = project.createSourceFile('test/migration/model.ts', model);
+    const external = project.createSourceFile(
+      'test/migration/use.ts',
+      `import { q as user } from './model';
+user.__.setTimeout(100);
+export const write = user.__.setData;
+export const load = user.__.effect;`,
+    );
+    for (const file of [external, source]) {
+      expect(transformSourceFile(file)).toBe(true);
+      const output = file.getFullText();
+      expect(output).not.toContain('.__.');
+      expect(transformSourceFile(file)).toBe(false);
+      expect(file.getFullText()).toBe(output);
+    }
     expect(project.formatDiagnosticsWithColorAndContext(project.getPreEmitDiagnostics())).toBe('');
   }, 15_000);
 });

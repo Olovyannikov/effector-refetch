@@ -1,6 +1,6 @@
 # effector-refetch-codemod
 
-Migrate [farfetched](https://ff.effector.dev) (`@farfetched/core`) usage to
+Upgrade existing effector-refetch applications or migrate [farfetched](https://ff.effector.dev) (`@farfetched/core`) usage to
 [effector-refetch](https://github.com/Olovyannikov/effector-refetch).
 
 ```bash
@@ -69,3 +69,20 @@ npx effector-refetch-codemod "src/**/*.ts" --dry   # preview, write nothing
 standalone calls and converts the argument shapes above. Check
 `TODO(effector-refetch-codemod)` for extra fields. Review spreads and options supplied
 through a variable. Review the diff, run your formatter and typecheck the result.
+
+## Upgrading effector-refetch 0.27.x
+
+Include both the operation definitions and their consumers in the glob. The CLI
+follows named imports, including aliases, to `const` declarations created by the
+query and mutation factories. It moves `__.effect` and `__.inspect` to the public
+operation, plus `__.setData` and `__.updateData` on regular queries.
+
+Standalone calls to removed setters become public operators at the original call
+site. The CLI chooses an unused namespace name to avoid shadowing existing imports.
+It renames `suppress` to `suppressIntermediateErrors` in explicit retry objects.
+Inspect TODOs for indirect engine access, opaque options and calls whose return
+value matters. Search for remaining `.__` references in dynamic code, wrappers and
+files outside the glob. Typecheck the result, especially writes to seeded queries.
+
+See the [migration guide](https://olovyannikov.github.io/effector-refetch/guide/migration#engine-access)
+for the supported settings and manual steps.

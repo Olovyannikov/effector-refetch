@@ -60,6 +60,45 @@ Review spreads and options passed through a variable. Check
 `keepFresh({ automatically })`. Convert time strings like `'5min'` to milliseconds.
 Review the diff, format and typecheck the result.
 
+### Upgrading from 0.27.x {#engine-access}
+
+Run the repository CLI on the model files and their consumers together so it can resolve
+imported operations. For queries and mutations, including JSON operations, it replaces
+`__.effect` and `__.inspect` with `effect` and `inspect`. On regular queries it also moves
+`__.setData` and `__.updateData` to the [public events](/api/queries#scoped-writes).
+Event references keep their identity, including when used as a `sample` target.
+
+The following example shows the output for `user.__.setTimeout(500)`, a literal
+`user.__.setRetry(…)` with `suppress: false`, and a reference to `user.__.setData`.
+
+```ts
+import { createQuery } from 'effector-refetch';
+import * as refetch from 'effector-refetch';
+
+const user = createQuery({ handler: (id: number) => ({ id }) });
+refetch.timeout(user, 500);
+refetch.retry(user, {
+  times: 2,
+  delay: () => 0,
+  filter: () => true,
+  suppressIntermediateErrors: false,
+});
+export const write = user.setData;
+```
+
+The codemod also converts standalone `setDebounce`, `setStrategy`, `setLaneKey` and
+`setBarrier` calls to public operators. It keeps each call in place. On queries,
+`setCache(null)` becomes `cache(query, false)` and `setFallback(null)` becomes
+`fallback(query, null)`.
+
+Review the generated TODOs before removing the old calls. Rebuild custom cache and
+fallback settings with the public operators. Move validation to the query's `validate`
+option. Check retry settings stored in variables, extracted setters and uses of their
+return values. Old setters returned `void`, while operators return the operation.
+Search for remaining `.__` accesses in wrappers, dynamic lookups and files outside the
+glob. Infinite queries have a separate API. Typecheck writes to seeded queries because
+the public events enforce the store's exact data type.
+
 ## From farfetched
 
 The mental model is close, so most code maps directly. The main shift: **bring your own
