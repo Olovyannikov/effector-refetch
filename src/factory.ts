@@ -21,19 +21,29 @@ import type {
 } from './types';
 import type { Barrier } from './barrier';
 
-/** Group settings and defaults for operations created by a factory. */
-export interface QueryFactoryDefaults {
-  /** Reset all reads on an event, store update or effect call. Use effect.done to require success. */
-  resetOn?: Unit<unknown> | readonly Unit<unknown>[];
+interface SharedPolicy {
+  concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
+  debug?: boolean;
+  barrier?: Barrier;
+}
+
+interface QueryOnlyOptions {
   /** Query-only. Configure retries explicitly on each mutation. */
   retry?: number | RetryConfig<any>;
   cache?: boolean | CacheConfig<any>;
-  concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
   refetchInterval?: number | Store<number>;
   structuralSharing?: boolean;
   enabled?: Store<boolean>;
-  debug?: boolean;
-  barrier?: Barrier;
+}
+
+/** Group settings and defaults for operations created by a factory. */
+export interface QueryFactoryDefaults extends SharedPolicy, QueryOnlyOptions {
+  /** Overrides flat defaults for regular and JSON queries. */
+  read?: SharedPolicy & QueryOnlyOptions;
+  /** Overrides shared defaults for mutations. Configure retries explicitly on each mutation. */
+  write?: SharedPolicy & { [K in keyof QueryOnlyOptions]?: never };
+  /** Reset all reads on an event, store update or effect call. Use effect.done to require success. */
+  resetOn?: Unit<unknown> | readonly Unit<unknown>[];
 }
 
 /** Payload for a factory's group invalidation. */
@@ -76,12 +86,17 @@ export interface QueryFactory {
  *   const todos = createQuery({ effect: fetchTodosFx }); // polls + retries by default
  */
 export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFactory {
-  // mutations ignore query-only policies (retry / cache / refetchInterval / enabled)
-  const mutationDefaults = {
-    concurrency: defaults.concurrency,
-    debug: defaults.debug,
-    barrier: defaults.barrier,
-  };
+  // Keep the shared barrier when an optional policy value is undefined.
+  function sharedOptions(policy?: SharedPolicy): SharedPolicy {
+    return {
+      concurrency: policy?.concurrency ?? defaults.concurrency,
+      debug: policy?.debug ?? defaults.debug,
+      barrier: policy?.barrier ?? defaults.barrier,
+    };
+  }
+
+  // Even untyped callers must opt into retries per mutation.
+  const mutationDefaults = sharedOptions(defaults.write);
 
   const invalidate = createEvent<InvalidatePayload | void>();
   const cancel = createEvent<void>();
@@ -108,6 +123,21 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
     return query;
   }
 
+  function readOptions<T>(config: T) {
+    const { read } = defaults;
+    return {
+      // Preserve the existing flat config passed through to regular queries.
+      ...defaults,
+      ...sharedOptions(read),
+      retry: read?.retry ?? defaults.retry,
+      cache: read?.cache ?? defaults.cache,
+      refetchInterval: read?.refetchInterval ?? defaults.refetchInterval,
+      structuralSharing: read?.structuralSharing ?? defaults.structuralSharing,
+      enabled: read?.enabled ?? defaults.enabled,
+      ...config,
+    };
+  }
+
   function factoryQuery<Params, Result, Error = unknown, Mapped = Result>(
     config:
       | CreateQueryConfig<Params, Result, Error, Mapped>
@@ -117,8 +147,8 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
     // checking (a factory config is structurally a subset of a query config)
     const query =
       'effect' in config
-        ? createQuery<Params, Result, Error, Mapped>({ ...defaults, ...config })
-        : createQuery<Params, Result, Error, Mapped>({ ...defaults, ...config });
+        ? createQuery<Params, Result, Error, Mapped>(readOptions(config))
+        : createQuery<Params, Result, Error, Mapped>(readOptions(config));
     return register(query);
   }
 
@@ -133,7 +163,7 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
   }
 
   function factoryJsonQuery<P, R, M, E>(config: CreateJsonQueryConfig<P, R, M, R, E>) {
-    return register(createJsonQuery<P, R, M, E>({ ...defaults, ...config }));
+    return register(createJsonQuery<P, R, M, E>(readOptions(config)));
   }
 
   function factoryJsonMutation<P, R, M, E>(config: CreateJsonMutationConfig<P, R, M, R, E>) {
