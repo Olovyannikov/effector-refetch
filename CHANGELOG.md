@@ -1,5 +1,128 @@
 # effector-refetch
 
+## 0.28.0
+
+### Minor Changes
+
+- f1ec889: Locked barriers now delay parameter mapping and cache reads, including prefetch. Queries read the current source in the calling scope after unlock and reuse the mapped input for retries. To keep cached data available offline, opt in with `createNetworkBarrier({ allowOfflineCache: true })`. Network calls still wait for reconnect.
+- ad8f8a4: Confirmed edits through `setData`, `updateData`, `setQueryData` and `update` now invalidate the displayed record's raw cache entry. The next start for that key can fetch again. Successful optimistic edits invalidate only the key captured on acceptance. Use tag invalidation or a purge event when a mutation affects multiple filters. Pending edits and rollbacks leave the cache intact.
+- 1192fe1: Choose a success reader with `response.format` on `createJsonQuery` and `createJsonMutation`, or pass `{ format }` as the second argument to `createJsonRequestFx`. The new `text`, `blob` and `arrayBuffer` formats infer their result types, including `null` for HTTP 204 and 205. The default remains `json`. Request encoding, HTTP error handling and protection against replaying successful writes are unchanged.
+- ba7124c: Add `read` and `write` policies to `createQueryFactory` for regular and JSON operations. For example, use `read.concurrency: 'TAKE_LATEST'` for searches and `write.concurrency: 'QUEUE'` for saves. Individual operations override their policy, which overrides flat factory defaults. Configure retries explicitly on each mutation.
+- 68d4204: Add `resetOn` to `createQueryFactory`. An event, store update or effect call can trigger the existing scoped group reset. Pass a list to handle multiple session changes or use `logoutFx.done` to reset only on success. Reset cancels reads, restores their initial state and clears their caches. Mutations are unaffected.
+- d5d5917: Use `createQueryFactory().reset` on logout or account changes to cancel the factory's queries, restore their initial state and purge their cache namespaces in the calling scope. This includes prefetched and manually seeded entries. Mutations keep their state.
+
+  Purging a query now releases its waiting prefetches even when a barrier stays locked.
+
+- 3ed6f05: Fallback results now emit `finished.recovered` and `inspect.recovered` with the mapped result, public params and `originalError` before `mapError`. Each recovered `settled` outcome also carries this error. The logger omits the raw cause.
+
+  **Migration** — Subscribe to `finished.recovered` for fallback results and handle the new `recovered` status in `finished.finally`. Recovery no longer fires `finished.done`, `finished.success` or downstream success triggers. Multi-source connections wait for a real result from every source.
+
+  The query still resolves `startAsync` and reports `$status` as `done`. Use `$recovered` or `recovered` on query state and bindings to identify substitute data, including after hydration.
+
+- 9e82eb3: Await an infinite query with `startAsync`, `fetchNextAsync`, `fetchPreviousAsync`, `refetchAllAsync` or `prefetchAsync`, also available through `useUnit(feed)`. Each effect returns the pages committed by that call. Skipped optional loads resolve with `null`. Failures reject with the public error and discarded calls reject with `AbortError`.
+- 034e79e: Infinite queries now expose `cancel()` directly and through `useUnit(feed)`. It stops page loads, prefetch and window reloads in the current scope while keeping the selected params, loaded pages and cursors. Use `reset()` to clear the feed as well.
+- 8bee6bc: Infinite queries can now fetch the next and previous pages concurrently. Repeated cursors in flight or already retained in the window are skipped. Use the directional loading and error stores to drive each control independently. If a `maxPages` eviction removes the boundary of an outstanding request, its late result is ignored to keep the window contiguous.
+- 4cbabc9: Use `feed.selectItems(page => page.items)` to derive a flat item store from an infinite query. Pass `{ dedupeBy: item => item.id }` to keep the first occurrence of each key in the current window. Pages, cursors and async results stay unchanged.
+- 5108d60: Infinite queries now default to `refetchPageParams: 'fresh'`. `refetchAll()` and tag invalidation follow fresh cursors from the first retained page and replace pages and params together. A missing cursor drops the obsolete tail. Set `refetchPageParams: 'stored'` on `createInfiniteQuery` to preserve the previous behavior for fixed offsets.
+- 939d67b: Opt into per-filter infinite query windows with `cache: { maxEntries: 5 }`. Returning to a retained filter restores its pages and cursors together. `maxPages` still limits each window. Entries are local to the Effector scope, stay out of SSR snapshots and are cleared by `reset()`. Use `refetchAll()` to refresh the selected window.
+- 1bfe21f: Explicit and factory invalidation now clear all cached keys by default, including other filters and prefetched entries. Only queries that have run revalidate immediately. Pending optimistic edits survive ordinary invalidation.
+
+  **Migration** — Use `keys: 'current'` to limit eviction to the displayed key. Set `revalidate: false` to evict entries and mark visible data stale without starting a request. Both options work with `invalidate`, `factory.invalidate` and `invalidateTag({ tags, ... })`. Existing tag strings and arrays still work. Subscribers to `invalidateTag` should also handle the new object payload.
+
+- 213781f: Isolate automatic caches per query and fork. Supplied adapters now use namespaced keys and query-level purges. Use a unique stable query name for persistence or SSR transfer. To share entries and invalidation deliberately, use the same adapter and `cache.namespace` on compatible queries.
+
+  Existing persistent keys are ignored. Start with a new storage prefix, retire old snapshots and let queries refill the cache. Custom persistent adapters should provide `purgePrefix` or `dump` to clear entries from previous sessions.
+
+- 740a91e: Add `createJsonQuery` and `createJsonMutation` to query factories. JSON reads share query defaults, invalidation, cancellation and reset. JSON mutations inherit only the barrier, concurrency and debug options. Configure retries explicitly on each mutation.
+
+  Standalone JSON queries and mutations now accept `barrier` and `debug`. JSON queries also accept `refetchInterval` and `structuralSharing`.
+
+- 72e23e0: Support `handler` with `mapParams` and optional `source` in the types for `createQuery` and `factory.createQuery`. The handler and cache key receive mapped inputs while callers use the public input. Export `CreateQueryMappedHandlerConfig` for reusable configurations.
+- d445b60: Exceptions in `mapParams` and `mapData` now reach `mapError` as a `MappingError` with a typed `stage`. Use `isMappingError(error)` to narrow the failure. If you compared the raw exception by identity, compare with `error.cause` instead. SSR restores the stage and message and omits the cause.
+
+  An unusable stale preview now counts as a cache miss. The refresh reports one outcome even with silent revalidation enabled. Prefetch skips invalid parameters, while explicit cache operations reject with the classified error.
+
+- ed9932d: Queries and mutations expose `$inFlight` for the number of outstanding accepted calls and `$fetching` for active effect execution. Queued and deduplicated calls each count once. Retries reuse their reservation. `$pending` stays true while `$inFlight` is positive, including barrier waits and retry delays. Prefetch and discarded attempts are excluded.
+
+  The fields are also available through query state, `useUnit` and the React, Vue and Solid query helpers. Add `inFlight: 0` and `fetching: false` to hand-written initial `QueryState` fixtures.
+
+- 5349b3e: Extract operation types with `RawResultOf`, `DataOf`, `PageOf`, `PageParamOf` and `ItemOf`. `ParamsOf` and `ResultOf` now support infinite queries. For a feed, `RawResultOf` gives one page and `ResultOf` gives the page array returned by `startAsync`.
+- 91def22: Infer standalone operator callbacks from the operation. With `mapParams`, cache keys receive effect params and concurrency keys receive public params. Mutations now accept `applyBarrier`, `concurrency`, `retry`, `timeout` and `debounce` in TypeScript.
+
+  Keep each query's data type through `mapParams`, `combineQueries`, bindings and updates. Supply the raw effect result to `fallback` before `mapData`. For a non-nullable query, use `reset()` to restore initial data instead of writing `null`. If you annotate a query with mapped params, use `typeof query` or specify the effect params as the sixth `Query` type argument.
+
+- 0079bcb: Use `optimisticUpdate({ applyOn: 'execute', ... })` to show an edit when the mutation's first effect attempt starts. Queued and blocked writes keep their original record and edit order. Cancelling before execution leaves no edit, even with `rollbackOnFailure: false`. Retries reuse the same edit. The default `'accept'` keeps immediate feedback.
+- d3c56a2: Share optimistic edits per query, key and fork. Parallel mutations now settle by run identity in start order, including calls with identical params. Resetting the target detaches pending edits. Successful writes clear the target query's cache namespace.
+
+  Use the optional `isApplied` predicate to recognize an insert already present in a refreshed snapshot. Keep callbacks pure because edits can be replayed. `commit` receives the mapped mutation result. SSR transfers the confirmed snapshot without pending edits.
+
+- 8830e4a: Queries and mutations expose `$dataParams` and `$errorParams` for the public inputs that produced the displayed data and error. Use `$params` for replay. Multi-source `connectQuery` now pairs each result with its own input even when requests finish out of order.
+
+  Add `dataParams` and `errorParams` to hand-written `QueryState` fixtures, using `null` for an initial state. Discard persisted SSR snapshots on upgrade. Failure snapshots now store error params separately from the input for retained data. The `paramsSerialize` codec or `'ignore'` setting applies to both.
+
+- d1567c8: Contracts can now transform responses. Use `createContract({ parse })` with a synchronous value or a promise. The parser receives the raw response and `{ signal }`. Validation, mapping and the visible result use the decoded value. The original effect, cache and fallback input stay in the raw response type.
+
+  The Zod, Standard Schema, runtypes, io-ts, superstruct and typed-contracts adapters now use their decoded outputs. Zod and Standard Schema support asynchronous validation. If you already perform the same conversion in `mapData`, remove it or use a legacy `isData` contract to retain the original value. Parser failures surface as `ValidationError`. Returning `undefined` fails validation, so use `null` for an empty result.
+
+- b5e94e5: Remove internal configuration setters from query and mutation objects and types. Use the public operators or inline options to configure each operation. Existing data write events and the compatibility aliases for effect and inspect remain available.
+- 681866e: Queries and mutations expose `effect` and `inspect` directly. Use `operation.effect` for fork overrides and `operation.inspect` for execution events. The deprecated `__.effect` and `__.inspect` aliases still point to the same objects. `attachQueryLogger` now accepts mutations as well as queries.
+- 82ccd5f: `mapError` can now return a distinct public error type on queries, mutations, JSON helpers and infinite queries. Stores, failure events, inspection and async calls expose the mapped value. The original effect, retry filters and fallback callbacks keep the raw error. Discarded calls still reject with `AbortError`.
+
+  Exceptions from `mapParams` and `mapData` now pass through the mapper. `inspect.retry` also receives the mapped error, even when intermediate store updates are suppressed. Keep the mapper pure and handle unexpected failures. Throwing or returning `undefined` preserves the original error.
+
+- e214597: Use `query.cache.read`, `query.cache.write` and `query.cache.remove` to access a single cached response by public query params in the calling scope. These effects work with raw results before `mapData` and leave the displayed data unchanged. Reads return `null` on a miss or `{ value, storedAt, fresh }` on a hit.
+- d17c0b6: Use `RequestError.kind` to distinguish HTTP status errors, rejected fetches, timeouts, JSON parsing, body reads and other request failures. `isHttpError(error, 404)` now narrows the status to `404`. Original exceptions are available locally as `cause` when present. SSR preserves the classification and omits the cause and response data.
+
+  A raw string thrown by a handler, such as `'timeout'`, is now classified as a request failure. The timeout guard still recognizes `new RequestError(message, { reason: 'timeout' })`.
+
+- cbb6b81: Retries remain opt-in. A retry count now covers HTTP 408, 429, 500, 502, 503 and 504, network failures, timeouts and ordinary effect errors. Use a custom `filter` to opt into other HTTP statuses or read validation failures. JSON decoding failures and validation failures after a confirmed JSON write stay terminal.
+
+  Mutations no longer inherit retry counts from `createQueryFactory` or `$queryDefaults`. Set `retry` on each mutation that is safe to repeat or call `retry(mutation, options)`.
+
+  HTTP helpers expose `RequestError.retryAfterMs`. An eligible retry waits for the longer of the configured delay and the server's Retry-After value.
+
+- 0cba08e: Queries and mutations now expose `started` and `settled` events with a numeric `runId` and the original public params. Each call gets one terminal status of `done`, `fail`, `skipped`, `aborted` or `recovered`. Retries keep the same ID. Deduplicated calls share an outcome and keep separate IDs. Existing `finished.*` and `aborted` payloads stay unchanged.
+
+  Every start from the same clock is now processed separately. If a single Effector target list includes both `mutation.start` and its alias `mutation.mutate`, remove one to avoid submitting two writes.
+
+- 772ea09: Standalone operators now read retry counts, timeouts, debounce delays and cache freshness from the active scope. Pass a number to keep a fixed setting. The standalone concurrency strategy also accepts a store.
+
+  The latest setting replaces earlier inline or standalone stores. Replacing a cache detaches its old purge event. Include the event again in the replacement config to keep clearing that cache.
+
+- 26e6a4b: Use `query.setData` to replace confirmed data and `query.updateData` to transform it in the current Effector scope. Both events are available through `useUnit(query)` and the React, Vue and Solid `useQuery` helpers. They preserve pending optimistic edits and leave cached responses untouched. Existing `setQueryData` calls still work. The old `query.__.setData` and `query.__.updateData` aliases are deprecated.
+
+  TypeScript now checks writes against the exact data type. If you annotate a query with non-null `initialData`, prefer `typeof query` or pass the exact data type as the fifth `Query` parameter. A nullable annotation would allow unsafe writes.
+
+- af7aa1c: Set `fork({ values: [[$queryServer, true]] })` for each SSR request to suppress polling and limit barrier waits to five seconds. Pass `{ barrierTimeout: ms }` instead of `true` for a custom limit. Background poll timers no longer hold `allSettled` open. Calling `cancel` or `reset` clears the timer.
+
+  Hydration restores settled status, params and errors and checks cache expiry. Error snapshots omit stacks, bodies, causes and custom fields outside the public allowlist. Keep messages safe to display. Discard persisted snapshots from older versions on upgrade. Transfer cache entries separately if the client calls `start` again.
+
+- 8a94a79: With caching enabled, overlapping `start` and `startAsync` calls now share one execution by default for the same mapped cache key, lane and scope. Each caller keeps its own lifecycle events and receives the first caller's mapped outcome. Set `cache: { dedupe: false }` to retain independent admission, especially if `mapData` depends on public parameters omitted from the key.
+
+  `QUEUE` keeps each call separate. Forced `refresh` and `refetch` calls still follow the concurrency strategy independently unless you explicitly set `dedupe: true`. Uncached queries, mutations and prefetch are unchanged.
+
+- 03e63af: Export the `Operation<Params, Result, Error, Data>` interface for helpers that accept queries, mutations and infinite queries. It preserves public inputs, async results, mapped failures, the exact data store type and common `useUnit` fields. Existing runtime units stay unchanged.
+- 3005db5: Use a unique, stable `name` for each query, mutation and infinite query that hydrates across bundles or browser reloads. Named store keys are unchanged. Unnamed operations now restore only into forks of the same definition in the same library instance. This prevents creation order or a shared effect SID from assigning data to another operation. Discard old persisted snapshots that used implicit IDs.
+- 3e09630: Automatic query caches now keep their entries in a private Effector store per query and fork. Set `cache: { serialize: true }` on a named query to transfer all keys, raw results and timestamps through `serialize(scope)`, including prefetched entries. This stays off by default. Explicit adapters and `$queryCache` overrides still use `dehydrate` and `hydrate`.
+- db9eb4a: Isolate React `useSuspenseQuery` reads by scope, query and parameters. Siblings with different keys can now run concurrently, even under the default `TAKE_LATEST` policy. A cancelled read can retry without waiting for the old transport.
+
+  If components should share a request, pass equivalent JSON-compatible public and mapped params. Automatic starts now run in a microtask. Use `query.$data` or `useQuery` for the query's single shared view. Hydrated reads load again when the snapshot omits params or a dynamic source supplies mapped params.
+
+- aa81b41: Discarded `startAsync` and `mutateAsync` calls now reject with `AbortError`. Use `isAbortError(error)` to read `error.reason` without parsing the message. Async effect failure types now reflect the operation's declared error type plus `AbortError`. Timeouts remain request failures.
+
+### Patch Changes
+
+- cd7b57a: Prevent cancelled or reset writes from running when a barrier opens. Late completions cannot release a newer queue or overwrite its result.
+- eba1681: Return `null` for HTTP 204 and 205 in JSON effects, queries and mutations. Include `null` in the response type and contract for endpoints that can return these statuses. Malformed JSON and body read failures now stop retries and preserve the original exception in `RequestError.cause`. A failed contract or validator no longer repeats a successful JSON write.
+- 6dead97: Restore `$initialError`, `$nextPageError` and `$previousPageError` independently when hydrating an infinite query. Each uses the same public error fields as `$error`. A successful load at the opposite end of the feed no longer makes a retry prompt disappear during hydration.
+- a18313c: Infer the page, filter and failure types in `createInfiniteQuery` callbacks when `createEffect` is written inline. Cursor callbacks now receive the same types as with a separately declared effect.
+- 009f584: Keep infinite query pages, errors, loading flags and SSR snapshots aligned with the last accepted filter. A dropped `TAKE_FIRST` start preserves the current window. Reset immediately clears pending work, including queued pages, retries and barrier waits. A new selection interrupts `prefetch` and `refetchAll`. Both background paths now honor the configured per-attempt timeout.
+- b4adafe: Infer callback inputs from inline `createEffect` calls in `createQuery`, `createMutation` and both `createQueryFactory` methods. TypeScript now checks `mapData`, `validate` and `mapError` against the same types as with a separately declared effect.
+- 123a73e: Preserve query order across asynchronous cache reads and retries. Late cache results can no longer replace newer data under `TAKE_LATEST`. `TAKE_FIRST` stays busy during backoff and `QUEUE` finishes all attempts before starting the next request. Cancellation clears retry timers, and `$pending` stays true until the last active run settles or is cancelled.
+- d47e5ed: Prevent late query, prefetch and superseded results from repopulating a purged cache. Query-driven purges wait for earlier adapter writes. Later reads and writes in the same namespace wait for cleanup. If removal fails, reads bypass that namespace until a successful purge. Pair the purge event with `query.reset` on logout to clear visible state and cancel active runs.
+- 692e46f: Settle each `startAsync` and `mutateAsync` call with its own outcome, including concurrent writes with identical params. Explicitly deduplicated calls share the same execution. Cancelling or resetting a query releases its barrier waiters without unlocking the barrier.
+- f343096: Validate prefetched responses before caching them. Treat invalid entries from supplied or restored caches as misses, including during stale-while-revalidate.
+
 ## 0.27.0
 
 ### Minor Changes
