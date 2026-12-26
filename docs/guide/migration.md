@@ -11,9 +11,23 @@ npx effector-refetch-codemod "src/**/*.ts" --dry   # preview only
 ```
 
 The codemod moves supported imports from `@farfetched/core` and its contract adapters
-to `effector-refetch`. It folds `retry`, `cache`, `concurrency` and numeric `timeout` calls
+to `effector-refetch`. It can fold `retry`, `cache`, `concurrency` and numeric `timeout` calls
 into local `createQuery`, `createMutation`, `createJsonQuery` and `createJsonMutation`
 calls. Named import aliases survive while still in use.
+
+The codemod in the repository moves literal settings and inline callbacks.
+It leaves variable reads, property reads, spreads and function calls where they
+run. In this example, moving `times` into `createQuery` would read it before
+initialization. Both `retry` calls stay in order so the final budget is three.
+
+```ts
+import { createQuery, retry } from 'effector-refetch';
+
+const query = createQuery({ handler: (id: number) => id });
+const times = 2;
+retry(query, { times });
+retry(query, { times: 3 });
+```
 
 For JSON requests, it drops `params: declareParams<T>()` and moves `response.mapData`
 and `response.validate` to the top level. It also converts unused
@@ -41,8 +55,8 @@ The store blocks requests while `$unauthorized` is true. Keep `active` as writte
 When the duration comes from a variable, the codemod keeps `limit(query, after)`
 at the call site to preserve initialization order.
 
-Check `TODO(effector-refetch-codemod)` comments for unsupported imports, extra
-fields, spreads, options passed through a variable, `update(q, { by })` and
+Review spreads and options passed through a variable. Check
+`TODO(effector-refetch-codemod)` comments for unsupported imports, extra fields, `update(q, { by })` and
 `keepFresh({ automatically })`. Convert time strings like `'5min'` to milliseconds.
 Review the diff, format and typecheck the result.
 

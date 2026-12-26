@@ -17,11 +17,10 @@ npx effector-refetch-codemod "src/**/*.ts" --dry   # preview, write nothing
   `@farfetched/runtypes` / `@farfetched/superstruct` / `@farfetched/typed-contracts` →
   main-entry `zodContract` / `ioTsContract` / `runtypesContract` / `superstructContract` /
   `typedContract` (aliased where names differ, so call sites don't change).
-- Folds standalone `retry`, `cache`, `concurrency` and numeric `timeout` calls
-  into the inline config of `createQuery`, `createMutation`,
-  `createJsonQuery` and `createJsonMutation`, and removes the now-unused operator imports.
-  A conflicting inline option is **overwritten** (the operator ran later — last wins, matching
-  farfetched's runtime). Lane keys fold as the object form `concurrency: { strategy, key }`.
+- Moves literal `retry`, `cache`, `concurrency` and numeric `timeout` settings into
+  local `createQuery`, `createMutation`, `createJsonQuery` and `createJsonMutation`
+  calls and removes unused imports. Inline callbacks can move with the setting.
+  Lane keys use the object form `concurrency: { strategy, key }`.
 
   ```ts
   // before
@@ -41,6 +40,10 @@ npx effector-refetch-codemod "src/**/*.ts" --dry   # preview, write nothing
   });
   ```
 
+- Keeps reads of variables or properties, spreads and calls like `retry(q, getOptions())`
+  at their original location. This preserves initialization order and side effects.
+  Later calls to the same operator on that operation also stay in place, even with
+  literal options. Other operators and queries can still fold independently.
 - Preserves `createBarrier({ active: $unauthorized })` and rewrites
   `applyBarrier(q, { barrier })` to `applyBarrier(q, barrier)`.
 - Resolves named import aliases, including `timeout as limit`. For an imported query,
@@ -64,5 +67,5 @@ npx effector-refetch-codemod "src/**/*.ts" --dry   # preview, write nothing
 
 `connectQuery` keeps the same API. For queries defined elsewhere the codemod keeps
 standalone calls and converts the argument shapes above. Check
-`TODO(effector-refetch-codemod)` for extra fields, spreads and options supplied
+`TODO(effector-refetch-codemod)` for extra fields. Review spreads and options supplied
 through a variable. Review the diff, run your formatter and typecheck the result.
