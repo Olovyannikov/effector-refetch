@@ -1,59 +1,32 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
 import { useUnit } from 'effector-vue/composition';
-// import straight from source so the demo needs no build step
-import { createQuery, createMutation, optimisticUpdate } from '../../../../src';
+import { createTodoList, type Todo } from '../../../../examples/optimistic-todos';
 
 const tab = ref<'demo' | 'code'>('demo');
 
-interface Todo {
-  id: number;
-  text: string;
-  /** true only on the optimistic layer's temp item — never on server items */
-  pending?: boolean;
-}
-
 // --- simulated server: an in-memory array behind a ~600ms delay ---
 let serverTodos: Todo[] = [
-  { id: 1, text: 'Read the docs' },
-  { id: 2, text: 'Ship the feature' },
+  { id: 1, clientId: 'seed-1', text: 'Read the docs' },
+  { id: 2, clientId: 'seed-2', text: 'Ship the feature' },
 ];
 let nextId = 3;
 const rejectWrites = ref(false);
 const delay = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
-const todosQuery = createQuery({
-  handler: async (): Promise<Todo[]> => {
+const { todosQuery, addTodo } = createTodoList(
+  async () => {
     await delay(600);
     return [...serverTodos];
   },
-});
-
-// TAKE_EVERY: parallel adds don't cancel each other — each keeps its own optimistic layer
-const addTodo = createMutation({
-  handler: async (text: string): Promise<Todo> => {
+  async (draft) => {
     await delay(600);
     if (rejectWrites.value) throw new Error('server rejected the write');
-    const todo = { id: nextId++, text };
+    const todo = { ...draft, id: nextId++ };
     serverTodos = [...serverTodos, todo];
     return todo;
   },
-  concurrency: 'TAKE_EVERY',
-});
-
-optimisticUpdate({
-  query: todosQuery,
-  on: addTodo,
-  // applied immediately on addTodo.mutate(text)
-  update: ({ data, params }) => [...(data ?? []), { id: 0, text: params, pending: true }],
-  // reconcile the temp item with the server result on success
-  commit: ({ data, result }) => {
-    const list = data ?? [];
-    const idx = list.findIndex((t) => t.pending && t.text === result.text);
-    return idx === -1 ? list : list.map((t, i) => (i === idx ? result : t));
-  },
-  // rollbackOnFailure defaults to true — a failed add removes ONLY its own layer
-});
+);
 
 const { todos, loading, mutate, refresh } = useUnit({
   todos: todosQuery.$data,
@@ -71,7 +44,7 @@ const push = (text: string, kind: 'opt' | 'ok' | 'fail') => {
 
 const unsubs: Array<() => void> = [];
 unsubs.push(
-  addTodo.mutate.watch((text) => {
+  addTodo.mutate.watch(({ text }) => {
     inFlight.value++;
     push(`optimistic-add "${text}" — shown before the server answers`, 'opt');
   }),
@@ -81,11 +54,11 @@ unsubs.push(
   }),
   addTodo.finished.fail.watch(({ params }) => {
     inFlight.value--;
-    push(`rolled back "${params}" — server rejected, only this layer removed`, 'fail');
+    push(`rolled back "${params.text}" — server rejected, only this layer removed`, 'fail');
   }),
   addTodo.aborted.watch(({ params }) => {
     inFlight.value--;
-    push(`rolled back "${params}" — run aborted`, 'fail');
+    push(`rolled back "${params.text}" — run aborted`, 'fail');
   }),
 );
 onUnmounted(() => unsubs.forEach((u) => u()));
@@ -96,7 +69,7 @@ const add = () => {
   const text = draft.value.trim();
   if (!text) return;
   draft.value = '';
-  mutate(text);
+  mutate({ clientId: crypto.randomUUID(), text });
 };
 </script>
 
@@ -122,12 +95,7 @@ const add = () => {
       <div v-if="loading && !todos" class="otd__skeleton">▒▒▒ loading todos ▒▒▒</div>
 
       <ul v-else class="otd__list">
-        <li
-          v-for="(t, i) in todos ?? []"
-          :key="t.pending ? `pending-${t.text}-${i}` : t.id"
-          class="otd__item"
-          :class="{ 'is-pending': t.pending }"
-        >
+        <li v-for="t in todos ?? []" :key="t.clientId" class="otd__item" :class="{ 'is-pending': t.pending }">
           <span class="otd__mark">{{ t.pending ? '…' : '✓' }}</span>
           {{ t.text }}
           <em v-if="t.pending" class="otd__tag">optimistic</em>

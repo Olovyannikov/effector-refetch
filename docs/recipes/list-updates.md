@@ -19,6 +19,8 @@ update({
 ## Remove an item
 
 ```ts
+import { update } from 'effector-refetch';
+
 update({
   query: todosQuery,
   on: deleteTodoMutation, // params: id
@@ -46,13 +48,15 @@ optimisticUpdate({
 pages**, so map over the pages and patch the item in place (no refetch, no flicker):
 
 ```ts
+import { update } from 'effector-refetch';
+
 update({
   query: todosInfinite, // createInfiniteQuery(...)
   on: toggleTodoMutation,
-  fn: ({ data: pages, result: id }) =>
+  fn: ({ data: pages, result: updated }) =>
     (pages ?? []).map((page) => ({
       ...page,
-      items: page.items.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
+      items: page.items.map((t) => (t.id === updated.id ? updated : t)),
     })),
 });
 ```

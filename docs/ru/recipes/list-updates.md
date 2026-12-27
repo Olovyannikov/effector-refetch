@@ -19,6 +19,8 @@ update({
 ## Удаление элемента
 
 ```ts
+import { update } from 'effector-refetch';
+
 update({
   query: todosQuery,
   on: deleteTodoMutation, // params: id
@@ -46,13 +48,15 @@ optimisticUpdate({
 поэтому мапьте по страницам и патчите элемент на месте (без рефетча и мигания):
 
 ```ts
+import { update } from 'effector-refetch';
+
 update({
   query: todosInfinite, // createInfiniteQuery(...)
   on: toggleTodoMutation,
-  fn: ({ data: pages, result: id }) =>
+  fn: ({ data: pages, result: updated }) =>
     (pages ?? []).map((page) => ({
       ...page,
-      items: page.items.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
+      items: page.items.map((t) => (t.id === updated.id ? updated : t)),
     })),
 });
 ```

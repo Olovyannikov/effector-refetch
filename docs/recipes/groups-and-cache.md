@@ -2,52 +2,46 @@
 
 ## Invalidate a group of queries
 
-A [factory](/recipes/defaults) registers every query it creates, so you can refetch them
-together — the effector-flavored equivalent of `queryClient.invalidateQueries`:
+A [factory](/recipes/defaults) registers the queries it creates. By default,
+`api.invalidate` clears all cache keys of the selected queries and refetches queries
+that have run with their last parameters. A query that only ran `prefetch` loses its
+cached entries without starting a request.
 
 ```ts
 import { createQueryFactory } from 'effector-refetch';
 
-const { createQuery, invalidate } = createQueryFactory();
+const api = createQueryFactory({ cache: true });
+const todos = api.createQuery({ effect: fetchTodosFx });
+const profile = api.createQuery({ effect: fetchProfileFx });
 
-const todos = createQuery({ effect: fetchTodosFx });
-const profile = createQuery({ effect: fetchProfileFx });
-
-// refetch every query that has run
-invalidate();
-
-// or narrow with a predicate (receives the query object)
-invalidate({ predicate: (q) => q === todos });
+await Promise.all([todos.startAsync(), profile.startAsync()]);
+api.invalidate();
 ```
 
-`invalidate` is a plain event — scope-correct and composable:
-`sample({ clock: refreshClicked, target: invalidate })`. Only queries that have already run are
-refetched, with their last params.
-
-In SSR / tests it carries an optional payload, so `allSettled` needs `params` spelled out:
+To defer loading until the next read, set `revalidate: false`. A predicate selects
+queries and `keys: 'current'` limits eviction to the displayed record. In SSR and tests,
+pass the scope and payload to `allSettled`. Use `params: undefined` to invalidate the whole group.
 
 ```ts
-await allSettled(invalidate, { scope, params: undefined }); // all
-await allSettled(invalidate, { scope, params: { predicate: (q) => q === todos } });
-```
+import { allSettled } from 'effector';
 
-Need separate groups? Use multiple factories.
+await allSettled(api.invalidate, {
+  scope,
+  params: { predicate: (q) => q === todos, keys: 'current', revalidate: false },
+});
+```
 
 ## Cancel a group of queries
 
-The same registry backs `cancel`, which aborts the in-flight runs of every query the factory
-created:
+`api.cancel` cancels the factory’s active queries in the calling scope. It keeps
+data and cached entries and leaves mutations running. To cancel one query, use
+`todos.cancel()`.
 
 ```ts
-const { createQuery, cancel } = createQueryFactory();
+import { allSettled } from 'effector';
 
-cancel(); // abort whatever is in flight
-await allSettled(cancel, { scope }); // SSR / tests
+await allSettled(api.cancel, { scope });
 ```
-
-It takes no predicate, unlike `invalidate`: cancelling an idle query is already a no-op, so
-"cancel all" costs nothing, and narrowing to one query is just `todos.cancel()`. Mutations are
-not registered by the factory and are unaffected.
 
 Its natural pair is a framework abort in an SSR loader — see
 [Cancelling requests](/recipes/cancellation#bridging-an-outside-abortsignal-ssr-loaders).
@@ -59,7 +53,7 @@ event or a list of events to `resetOn`. Each event triggers `session.reset` in t
 current scope. Wait for the reset before loading the next user's data.
 
 ```ts
-import { allSettled, createEvent, fork } from 'effector';
+import { allSettled, createEvent, fork, scopeBind } from 'effector';
 import { createQueryFactory } from 'effector-refetch';
 
 const loggedOut = createEvent();
@@ -74,7 +68,10 @@ const orders = session.createQuery({ handler: (id: number) => [id] });
 const scope = fork();
 await allSettled(profile.start, { scope, params: 7 });
 await allSettled(orders.prefetch, { scope, params: 7 });
+const readOrders = scopeBind(orders.cache.read, { scope });
+const before = await readOrders(7); // before?.value → [7]
 await allSettled(loggedOut, { scope });
+const after = await readOrders(7); // null
 ```
 
 Here `profile.$data` returns to `null` and both cache entries are gone, including the
