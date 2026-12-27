@@ -24,6 +24,11 @@ declare global {
   function addTodoOnServer(draft: Draft): Promise<Todo>;
 
   const fetchItemFx: Effect<number, { id: number }>;
+  const fetchStatsFx: Effect<void, { visitors: number }>;
+  const fetchUserFx: Effect<number, { id: number }>;
+  const $locale: Store<string>;
+  const searchQuery: Query<string, string[], Error>;
+  const showToastFx: Effect<string, void>;
   const userQuery: Query<number, { id: number }, Error>;
   const settingsQuery: Query<void, { theme: string }, Error>;
   const dashboardQuery: Query<{ id: number; theme: string }, string, Error>;

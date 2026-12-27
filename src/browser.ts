@@ -92,8 +92,7 @@ export interface CreateNetworkBarrierConfig {
 /**
  * A {@link Barrier} that locks while the browser is **offline** and unlocks on
  * reconnect. Gate queries with it (the `barrier` option, or a factory default)
- * so their runs pause when the connection drops and resume automatically when
- * it returns — pair with {@link refetchOnReconnect} to also refresh stale data.
+ * so new runs wait for reconnect. Going offline does not interrupt an active request.
  *
  *   const offline = createNetworkBarrier();
  *   const q = createQuery({ effect: fetchFx, barrier: offline });
@@ -109,8 +108,8 @@ export function createNetworkBarrier(config: CreateNetworkBarrierConfig = {}): N
   const { scope } = config;
   // `allSettled` (not a raw call) keeps the fork context across the waiting runs it releases
   const fire = (unit: EventCallable<void>) => (scope ? () => void allSettled(unit, { scope }) : () => unit());
-  const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
-  if (!isOnline) fire(barrier.lock)();
+  // Node also exposes navigator, but has no browser online event to release a lock.
+  if (typeof window !== 'undefined' && window.navigator?.onLine === false) fire(barrier.lock)();
 
   const offOffline = onWindow('offline', fire(barrier.lock));
   const offOnline = onWindow('online', fire(barrier.unlock));

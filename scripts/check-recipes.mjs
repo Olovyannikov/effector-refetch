@@ -17,6 +17,8 @@ const recipes = [
   'graphql',
   'dependent-queries',
   'cancellation',
+  'auto-refetch',
+  'error-handling',
 ];
 const dir = mkdtempSync('.recipe-check-');
 const files = new Set([resolve('scripts/recipe-context.d.ts')]);

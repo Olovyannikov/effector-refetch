@@ -56,6 +56,9 @@ importers:
       '@withease/contracts':
         specifier: ^1.1.0
         version: 1.1.0
+      '@withease/web-api':
+        specifier: ^1.3.0
+        version: 1.3.0(effector@23.4.4)
       atomic-router:
         specifier: ^0.12.0
         version: 0.12.0(effector@23.4.4)(history@5.3.0)
@@ -1690,6 +1693,11 @@ packages:
 
   '@withease/contracts@1.1.0':
     resolution: {integrity: sha512-TwM/nMXUFaLTRT5MpJx1654L0PZGV1/hFr1Ykb9aUwdIAi5rnmLALyvSPaESjjzxwLOBQvlINQavFJpXITNaAw==}
+
+  '@withease/web-api@1.3.0':
+    resolution: {integrity: sha512-ULQu1yOoKDom7kGNg2KHeb3OJm09CbNRBZfJ/H9Mpuwia7Cydw8o0vHQEtDFyPmwYm7OIhCNEw/ILZUHzNJCQQ==}
+    peerDependencies:
+      effector: ^22.5.0 || ^23.0.0
 
   abbrev@2.0.0:
     resolution: {integrity: sha512-6/mh1E2u2YgEsCHdY0Yx5oW+61gZU+1vXaoiHHrpKeuRNNgFvS+/jrwHiQhB5apAf5oB7UB7E19ol2R2LKH8hQ==}
@@ -5547,6 +5555,10 @@ snapshots:
       - typescript
 
   '@withease/contracts@1.1.0': {}
+
+  '@withease/web-api@1.3.0(effector@23.4.4)':
+    dependencies:
+      effector: 23.4.4
 
   abbrev@2.0.0: {}
 
