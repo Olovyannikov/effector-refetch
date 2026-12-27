@@ -516,8 +516,10 @@ await remove(7);
 - `read(params)` returns `null` on a miss, including invalid external data. A hit includes the raw
   `value` before `mapData`, the original `storedAt` timestamp in milliseconds and `fresh` according to
   `staleAfter`. A cached null returns an object with `value: null`. Reading stale data never starts a fetch.
-- `write({ params, value })` checks the raw response against `contract` and `validate` before replacing
-  the entry with a new timestamp. Invalid writes reject with `ValidationError` and preserve the old entry.
+- `write({ params, value })` runs the contract in the calling scope. If the contract has a
+  `parse` function, `validate` receives the parsed result and the cache stores the original
+  `value` with a new timestamp. Invalid writes reject with `ValidationError` and preserve
+  the old entry. Purging the cache in that scope during parsing rejects the pending write.
 - `remove(params)` evicts just that key. Earlier responses cannot undo a write or removal.
 
 These effects leave `$data` and the query lifecycle untouched. Adapter errors reject the calling effect.
