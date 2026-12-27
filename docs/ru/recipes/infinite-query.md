@@ -1,45 +1,34 @@
 # Infinite query: живой покедекс
 
-`createInfiniteQuery` поверх offset/limit-пагинации PokeAPI — параметр следующей
-страницы достаётся из URL `next`, который возвращает API; `null` завершает
-список. UI управляют loading-флаги из 0.15: `$isInitialLoading` показывает
-скелетон первой страницы, `$isFetchingNextPage` — спиннер на кнопке «load more»,
-пока уже загруженные страницы остаются на экране.
+PokeAPI возвращает ссылку на следующую страницу в поле `next`. Запрос берёт
+смещение `offset` из этой ссылки. Загрузка останавливается, когда `next` равен
+`null` или смещение не продвигается вперёд. Откройте вкладку **Code**, чтобы увидеть
+функцию `createPokedex`, которую использует демо. Сохраните её в `pokedex.ts`.
 
 <InfinitePokedexDemo>
 <template #code>
 
-```ts
-import { createInfiniteQuery } from 'effector-refetch';
-
-interface PokemonListPage {
-  count: number;
-  next: string | null;
-  results: Array<{ name: string; url: string }>;
-}
-
-const PAGE_SIZE = 12;
-
-const pokedex = createInfiniteQuery({
-  effect: async ({ pageParam }: { params: void; pageParam: number }): Promise<PokemonListPage> => {
-    const res = await fetch(`https://pokeapi.co/api/v2/pokemon?offset=${pageParam}&limit=${PAGE_SIZE}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  },
-  initialPageParam: 0,
-  // API сам отдаёт URL следующей страницы — достаём offset из него, null = конец
-  getNextPageParam: ({ lastPage }) =>
-    lastPage.next ? Number(new URL(lastPage.next).searchParams.get('offset')) : null,
-});
-
-pokedex.start(); //          первая страница -> $isInitialLoading, пока летит
-pokedex.fetchNext(); //      следующая       -> $isFetchingNextPage; $pages накапливаются
-pokedex.$hasNextPage; //     false, когда `next` стал null
-pokedex.reset(); //          обратно к пустому состоянию
-```
+<<< @/../examples/pokedex.ts
 
 </template>
 </InfinitePokedexDemo>
+
+В интерфейсе запускайте `start()` при открытии списка, а `fetchNext()` по нажатию
+кнопки, когда `$hasNextPage` равен `true`. Пока первая страница загружается, курсора
+ещё нет. В скрипте дождитесь её через `startAsync()`.
+
+```ts
+import { createPokedex } from './pokedex.js';
+
+const pokedex = createPokedex();
+const first = await pokedex.startAsync();
+const pages = (await pokedex.fetchNextAsync()) ?? first;
+const names = pages.flatMap((page) => page.results.map((item) => item.name));
+```
+
+Если следующей страницы нет, `fetchNextAsync()` вернёт `null` без сетевого запроса.
+При ошибке загрузки следующей страницы уже полученные данные остаются на экране.
+Вызовите `pokedex.reset()`, когда список нужно очистить.
 
 ## Заметки
 

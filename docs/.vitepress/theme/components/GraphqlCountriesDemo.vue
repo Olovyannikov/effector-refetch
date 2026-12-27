@@ -1,63 +1,10 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue';
 import { useUnit } from 'effector-vue/composition';
-// import straight from source so the demo needs no build step
-import { createQuery, createRequestFx, RequestError } from '../../../../src';
+import { createCountryQuery } from '../../../../examples/country-query';
 
 const tab = ref<'demo' | 'code'>('demo');
-
-// countries.trevorblades.com — a real public GraphQL API, CORS-open, no key
-const ENDPOINT = 'https://countries.trevorblades.com/';
-
-interface Country {
-  name: string;
-  capital: string | null;
-  currency: string | null;
-  emoji: string;
-  languages: Array<{ name: string }>;
-}
-
-interface GraphqlResponse<Data> {
-  data?: Data;
-  errors?: Array<{ message: string }>;
-}
-
-const COUNTRY_DOCUMENT = `
-  query Country($code: ID!) {
-    country(code: $code) {
-      name
-      capital
-      currency
-      emoji
-      languages { name }
-    }
-  }
-`;
-
-// the recipe's idiom: one document -> an Abortable effect that takes its variables
-const getCountryFx = createRequestFx<{ code: string }, { country: Country | null }>(
-  async (variables, { signal }) => {
-    const res = await fetch(ENDPOINT, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ query: COUNTRY_DOCUMENT, variables }),
-      signal,
-    });
-    const json = (await res.json()) as GraphqlResponse<{ country: Country | null }>;
-    // GraphQL-level errors become a RequestError — retry/$error/inspect treat them like HTTP ones
-    if (json.errors?.length) {
-      throw new RequestError(json.errors[0].message, { status: res.status, data: json.errors });
-    }
-    return json.data as { country: Country | null };
-  },
-);
-
-const countryQuery = createQuery({
-  effect: getCountryFx,
-  cache: true, // repeated picks resolve from cache — no network
-  concurrency: 'TAKE_LATEST', // rapid clicking? only the last pick wins
-  mapData: ({ result }) => result.country,
-});
+const countryQuery = createCountryQuery();
 
 const { country, error, pending, initialLoading, params, start } = useUnit({
   country: countryQuery.$data,
@@ -77,10 +24,10 @@ const pushLog = (line: string) => {
 };
 
 const subs = [
-  countryQuery.__.inspect.cacheMiss.watch(({ params }) =>
+  countryQuery.inspect.cacheMiss.watch(({ params }) =>
     pushLog(`${params.code} — cache miss, fetching over the network…`),
   ),
-  countryQuery.__.inspect.cacheHit.watch(({ params }) =>
+  countryQuery.inspect.cacheHit.watch(({ params }) =>
     pushLog(`${params.code} — cache hit, instant, no network`),
   ),
   countryQuery.finished.done.watch(({ params, result }) => {

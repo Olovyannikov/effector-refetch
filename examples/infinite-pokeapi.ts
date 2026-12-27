@@ -1,42 +1,9 @@
-/**
- * Infinite query demo against PokeAPI (offset/limit pagination).
- *
- * PokeAPI's list endpoint returns `next` / `previous` URLs — the next page
- * param (offset) is extracted from the `next` URL, `null` ends the list.
- * Also shows the 0.15 loading flavors: `$isInitialLoading` for the first page
- * skeleton vs `$isFetchingNextPage` for the "load more" spinner.
- *
- * Run: npx tsx examples/infinite-pokeapi.ts
- */
-import { allSettled, createEffect, fork } from 'effector';
-import { createInfiniteQuery } from '../src';
-
-interface PokemonListPage {
-  count: number;
-  next: string | null;
-  previous: string | null;
-  results: Array<{ name: string; url: string }>;
-}
+/** Run with npx tsx examples/infinite-pokeapi.ts */
+import { allSettled, fork } from 'effector';
+import { createPokedex } from './pokedex';
 
 const PAGE_SIZE = 5;
-
-const fetchPokemonPageFx = createEffect(
-  async ({ pageParam }: { params: void; pageParam: number }): Promise<PokemonListPage> => {
-    const res = await fetch(`https://pokeapi.co/api/v2/pokemon?offset=${pageParam}&limit=${PAGE_SIZE}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  },
-);
-
-const pokedex = createInfiniteQuery({
-  effect: fetchPokemonPageFx,
-  initialPageParam: 0,
-  // the API hands us the next-page URL — lift the offset out of it, null = the end
-  getNextPageParam: ({ lastPage }) => {
-    if (!lastPage.next) return null;
-    return Number(new URL(lastPage.next).searchParams.get('offset'));
-  },
-});
+const pokedex = createPokedex(PAGE_SIZE);
 
 async function main() {
   const scope = fork();
@@ -57,6 +24,8 @@ async function main() {
   log(scope);
 
   function log(s: typeof scope) {
+    const error = s.getState(pokedex.$error);
+    if (error) throw error;
     const pages = s.getState(pokedex.$pages);
     const names = pages.flatMap((p) => p.results.map((r) => r.name));
     console.log(

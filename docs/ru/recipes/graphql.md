@@ -1,57 +1,43 @@
 # GraphQL
 
-GraphQL — это обычный `POST` с `{ query, variables }`, поэтому особой поддержки не нужно:
-оберните один документ в эффект [`createRequestFx`](/ru/api/http) и передайте в `createQuery` /
-`createMutation`. Небольшая фабрика держит эндпоинт, заголовки, abort-сигнал и обработку ошибок
-в одном месте.
+Для каждого GraphQL-документа создайте эффект через [`createRequestFx`](/ru/api/http).
+Эффект принимает переменные операции и отправляет `POST` с полями `query` и `variables`.
+Сигнал отмены передаётся в `fetch`.
 
 ## Переиспользуемая фабрика клиента
 
-```ts
-import { createRequestFx, RequestError } from 'effector-refetch';
+<<< @/../examples/graphql-client.ts
 
-const ENDPOINT = 'https://countries.trevorblades.com/graphql';
+Сохраните эту функцию в `graphql-client.ts`. При неуспешном HTTP-ответе
+`RequestError` сохраняет статус, даже если сервер вернул текст вместо JSON.
+При успешном HTTP-ответе клиент отклоняет весь результат, если массив `errors`
+не пуст. Частичные данные не попадают в кэш. В этом случае `error.kind` равен
+`'request'`, а список ошибок доступен в `error.data`.
 
-interface GraphqlResponse<Data> {
-  data?: Data;
-  errors?: Array<{ message: string }>;
-}
-
-/** Один GraphQL-документ -> Abortable-эффект, принимающий свои переменные. */
-export function graphql<Data, Vars = Record<string, never>>(document: string) {
-  return createRequestFx<Vars, Data>(async (variables, { signal }) => {
-    const res = await fetch(ENDPOINT, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ query: document, variables }),
-      signal,
-    });
-    const json = (await res.json()) as GraphqlResponse<Data>;
-    if (json.errors?.length) {
-      throw new RequestError(json.errors[0].message, { status: res.status, data: json.errors });
-    }
-    return json.data as Data;
-  });
-}
-```
-
-Превращение GraphQL-`errors` в `RequestError` — ключевой момент: теперь `retry`, `$error` и
-инспектор обрабатывают ошибку уровня GraphQL ровно так же, как HTTP-ошибку.
+Клиент требует объект `data`, но отдельное поле может быть `null`, например
+`{ "data": { "country": null } }`. Тип `Data` описывает ожидаемые поля без проверки
+их значений во время выполнения.
 
 ## Query
 
 ```ts
 import { createQuery } from 'effector-refetch';
+import { graphql } from './graphql-client.js';
 
-const getCountriesFx = graphql<{ countries: Country[] }, { continent: string }>(`
-  query Countries($continent: String!) {
-    countries(filter: { continent: { eq: $continent } }) {
-      code
-      name
-      emoji
+type Country = { code: string; name: string; emoji: string };
+
+const getCountriesFx = graphql<{ countries: Country[] }, { continent: string }>(
+  'https://countries.trevorblades.com/',
+  `
+    query Countries($continent: String!) {
+      countries(filter: { continent: { eq: $continent } }) {
+        code
+        name
+        emoji
+      }
     }
-  }
-`);
+  `,
+);
 
 const countriesQuery = createQuery({ effect: getCountriesFx, cache: { staleAfter: 60_000 } });
 
@@ -60,67 +46,40 @@ countriesQuery.start({ continent: 'EU' });
 
 ## Попробуйте вживую
 
-Та же связка с настоящим публичным API стран — один документ в `createRequestFx`
-(GraphQL-`errors` бросаются как `RequestError`), `mapData` разворачивает `data.country`,
-`cache: true` делает повторные клики мгновенными, `TAKE_LATEST` укрощает быстрые клики:
+Нажмите на код страны. `mapData` извлекает `country`, а `cache: true` позволяет
+повторно открыть страну без запроса. При быстрых переключениях `TAKE_LATEST`
+оставляет активным последний запрос. Вкладка **Code** показывает код демо.
 
 <GraphqlCountriesDemo>
 <template #code>
 
-```ts
-import { createQuery, createRequestFx, RequestError } from 'effector-refetch';
-
-const getCountryFx = createRequestFx<{ code: string }, { country: Country | null }>(
-  async (variables, { signal }) => {
-    const res = await fetch('https://countries.trevorblades.com/', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        query: `query Country($code: ID!) {
-          country(code: $code) { name capital currency emoji languages { name } }
-        }`,
-        variables,
-      }),
-      signal,
-    });
-    const json = await res.json();
-    // ошибки уровня GraphQL становятся RequestError — retry/$error видят их как HTTP-ошибки
-    if (json.errors?.length) {
-      throw new RequestError(json.errors[0].message, { status: res.status, data: json.errors });
-    }
-    return json.data;
-  },
-);
-
-const countryQuery = createQuery({
-  effect: getCountryFx,
-  cache: true, //                 повторные клики берутся из кэша — без сети
-  concurrency: 'TAKE_LATEST', //  быстрые клики? побеждает только последний
-  mapData: ({ result }) => result.country,
-});
-
-countryQuery.start({ code: 'BR' }); // переменные И ЕСТЬ параметры
-```
+<<< @/../examples/country-query.ts
 
 </template>
 </GraphqlCountriesDemo>
 
 ## Mutation
 
-Та же фабрика обслуживает и записи — просто передайте эффект в `createMutation`:
+Для примера предполагается, что ваше приложение принимает `addReview` по адресу
+`/graphql`. Замените адрес и документ на свои. Автоматический повтор записи отключён,
+поскольку после сбоя связи повторный запрос может добавить второй отзыв.
 
 ```ts
 import { createMutation } from 'effector-refetch';
+import { graphql } from './graphql-client.js';
 
-const addReviewFx = graphql<{ addReview: { id: string } }, { code: string; stars: number }>(`
-  mutation AddReview($code: ID!, $stars: Int!) {
-    addReview(code: $code, stars: $stars) {
-      id
+const addReviewFx = graphql<{ addReview: { id: string } }, { code: string; stars: number }>(
+  '/graphql',
+  `
+    mutation AddReview($code: ID!, $stars: Int!) {
+      addReview(code: $code, stars: $stars) {
+        id
+      }
     }
-  }
-`);
+  `,
+);
 
-const addReviewMutation = createMutation({ effect: addReviewFx, retry: 1 });
+const addReviewMutation = createMutation({ effect: addReviewFx });
 
 addReviewMutation.start({ code: 'EU', stars: 5 });
 ```

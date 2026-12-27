@@ -1,57 +1,42 @@
 # GraphQL
 
-GraphQL is just a `POST` with `{ query, variables }`, so it needs no special support — wrap one
-document in a [`createRequestFx`](/api/http) effect and hand it to `createQuery` /
-`createMutation`. A tiny factory keeps the endpoint, headers, abort signal, and error handling in
-one place.
+Use [`createRequestFx`](/api/http) to build one effect per GraphQL document. It takes
+the operation variables, sends a `POST` with `query` and `variables`, and passes the
+abort signal to `fetch`.
 
 ## A reusable client factory
 
-```ts
-import { createRequestFx, RequestError } from 'effector-refetch';
+<<< @/../examples/graphql-client.ts
 
-const ENDPOINT = 'https://countries.trevorblades.com/graphql';
+Save this function in `graphql-client.ts`. A failed HTTP response keeps its status in
+`RequestError` even if the body is plain text. On HTTP success, this client rejects
+the entire result when `errors` is nonempty. Partial data stays out of the cache.
+The error has `kind: 'request'` and exposes the list of GraphQL errors in `error.data`.
 
-interface GraphqlResponse<Data> {
-  data?: Data;
-  errors?: Array<{ message: string }>;
-}
-
-/** One GraphQL document -> an Abortable effect that takes its variables. */
-export function graphql<Data, Vars = Record<string, never>>(document: string) {
-  return createRequestFx<Vars, Data>(async (variables, { signal }) => {
-    const res = await fetch(ENDPOINT, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ query: document, variables }),
-      signal,
-    });
-    const json = (await res.json()) as GraphqlResponse<Data>;
-    if (json.errors?.length) {
-      throw new RequestError(json.errors[0].message, { status: res.status, data: json.errors });
-    }
-    return json.data as Data;
-  });
-}
-```
-
-Turning GraphQL `errors` into a `RequestError` is the important bit: now `retry`, `$error`, and
-the inspector treat a GraphQL-level failure exactly like an HTTP one.
+The client requires a `data` object. Individual fields can be null, as in
+`{ "data": { "country": null } }`. The `Data` type describes the expected fields
+without validating them at runtime.
 
 ## A query
 
 ```ts
 import { createQuery } from 'effector-refetch';
+import { graphql } from './graphql-client.js';
 
-const getCountriesFx = graphql<{ countries: Country[] }, { continent: string }>(`
-  query Countries($continent: String!) {
-    countries(filter: { continent: { eq: $continent } }) {
-      code
-      name
-      emoji
+type Country = { code: string; name: string; emoji: string };
+
+const getCountriesFx = graphql<{ countries: Country[] }, { continent: string }>(
+  'https://countries.trevorblades.com/',
+  `
+    query Countries($continent: String!) {
+      countries(filter: { continent: { eq: $continent } }) {
+        code
+        name
+        emoji
+      }
     }
-  }
-`);
+  `,
+);
 
 const countriesQuery = createQuery({ effect: getCountriesFx, cache: { staleAfter: 60_000 } });
 
@@ -60,67 +45,40 @@ countriesQuery.start({ continent: 'EU' });
 
 ## Try it live
 
-The same wiring against the real, public countries API — one document in `createRequestFx`
-(GraphQL `errors` thrown as `RequestError`), `mapData` unwrapping `data.country`,
-`cache: true` making repeated picks instant, `TAKE_LATEST` taming rapid clicks:
+Pick a country. `mapData` selects `country` and `cache: true` serves repeated picks
+without a request. When you switch quickly, `TAKE_LATEST` keeps the last request
+active. Open **Code** for the demo implementation.
 
 <GraphqlCountriesDemo>
 <template #code>
 
-```ts
-import { createQuery, createRequestFx, RequestError } from 'effector-refetch';
-
-const getCountryFx = createRequestFx<{ code: string }, { country: Country | null }>(
-  async (variables, { signal }) => {
-    const res = await fetch('https://countries.trevorblades.com/', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        query: `query Country($code: ID!) {
-          country(code: $code) { name capital currency emoji languages { name } }
-        }`,
-        variables,
-      }),
-      signal,
-    });
-    const json = await res.json();
-    // GraphQL-level errors become a RequestError — retry/$error treat them like HTTP ones
-    if (json.errors?.length) {
-      throw new RequestError(json.errors[0].message, { status: res.status, data: json.errors });
-    }
-    return json.data;
-  },
-);
-
-const countryQuery = createQuery({
-  effect: getCountryFx,
-  cache: true, //                 repeated picks resolve from cache — no network
-  concurrency: 'TAKE_LATEST', //  rapid clicking? only the last pick wins
-  mapData: ({ result }) => result.country,
-});
-
-countryQuery.start({ code: 'BR' }); // variables ARE the params
-```
+<<< @/../examples/country-query.ts
 
 </template>
 </GraphqlCountriesDemo>
 
 ## A mutation
 
-The same factory powers writes — just pass the effect to `createMutation`:
+This example assumes your application accepts `addReview` at `/graphql`. Replace
+the endpoint and document with your own. The mutation uses no automatic retries
+because replaying a write after a lost response could create a second review.
 
 ```ts
 import { createMutation } from 'effector-refetch';
+import { graphql } from './graphql-client.js';
 
-const addReviewFx = graphql<{ addReview: { id: string } }, { code: string; stars: number }>(`
-  mutation AddReview($code: ID!, $stars: Int!) {
-    addReview(code: $code, stars: $stars) {
-      id
+const addReviewFx = graphql<{ addReview: { id: string } }, { code: string; stars: number }>(
+  '/graphql',
+  `
+    mutation AddReview($code: ID!, $stars: Int!) {
+      addReview(code: $code, stars: $stars) {
+        id
+      }
     }
-  }
-`);
+  `,
+);
 
-const addReviewMutation = createMutation({ effect: addReviewFx, retry: 1 });
+const addReviewMutation = createMutation({ effect: addReviewFx });
 
 addReviewMutation.start({ code: 'EU', stars: 5 });
 ```
