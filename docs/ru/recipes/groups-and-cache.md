@@ -2,52 +2,46 @@
 
 ## Инвалидация группы запросов
 
-[Фабрика](/ru/recipes/defaults) регистрирует каждый созданный запрос, поэтому их можно
-перезапросить вместе — эффектор-овский аналог `queryClient.invalidateQueries`:
+[Фабрика](/ru/recipes/defaults) регистрирует созданные через неё запросы.
+Событие `api.invalidate` по умолчанию очищает все ключи кэша выбранных запросов.
+Запросы, которые уже запускались, повторяются с последними параметрами.
+Если запись появилась только через `prefetch`, она удаляется без повторной загрузки.
 
 ```ts
 import { createQueryFactory } from 'effector-refetch';
 
-const { createQuery, invalidate } = createQueryFactory();
+const api = createQueryFactory({ cache: true });
+const todos = api.createQuery({ effect: fetchTodosFx });
+const profile = api.createQuery({ effect: fetchProfileFx });
 
-const todos = createQuery({ effect: fetchTodosFx });
-const profile = createQuery({ effect: fetchProfileFx });
-
-// перезапросить все запросы, которые уже запускались
-invalidate();
-
-// или сузить предикатом (получает объект запроса)
-invalidate({ predicate: (q) => q === todos });
+await Promise.all([todos.startAsync(), profile.startAsync()]);
+api.invalidate();
 ```
 
-`invalidate` — обычное событие: scope-корректное и композируемое,
-`sample({ clock: refreshClicked, target: invalidate })`. Перезапрашиваются только запросы, которые
-уже выполнялись, с их последними параметрами.
-
-В SSR и тестах у него необязательный payload, поэтому `allSettled` требует явный `params`:
+Чтобы отложить загрузку до следующего чтения, укажите `revalidate: false`.
+Предикат выбирает запросы, а `keys: 'current'` ограничивает очистку ключом
+отображаемой записи. В SSR и тестах передайте скоуп и параметры в `allSettled`. Для всей группы укажите `params: undefined`.
 
 ```ts
-await allSettled(invalidate, { scope, params: undefined }); // все
-await allSettled(invalidate, { scope, params: { predicate: (q) => q === todos } });
-```
+import { allSettled } from 'effector';
 
-Нужны отдельные группы — используйте несколько фабрик.
+await allSettled(api.invalidate, {
+  scope,
+  params: { predicate: (q) => q === todos, keys: 'current', revalidate: false },
+});
+```
 
 ## Отмена группы запросов
 
-На том же реестре построен `cancel`: он прерывает запросы в полёте у всех квери, которые
-создала фабрика:
+`api.cancel` отменяет активные запросы фабрики в текущем скоупе. Данные и кэш
+сохраняются. Мутации продолжают выполняться. Для отмены одного запроса вызовите
+`todos.cancel()`.
 
 ```ts
-const { createQuery, cancel } = createQueryFactory();
+import { allSettled } from 'effector';
 
-cancel(); // прервать всё, что в полёте
-await allSettled(cancel, { scope }); // SSR и тесты
+await allSettled(api.cancel, { scope });
 ```
-
-Предиката, в отличие от `invalidate`, у него нет: отмена простаивающей квери — и так no-op,
-поэтому «отменить всё» ничего не стоит, а сузить до одной — это просто `todos.cancel()`.
-Мутации фабрика не регистрирует, их это не касается.
 
 Его естественная пара — аборт фреймворка в SSR-лоадере, см.
 [Отмену запросов](/ru/recipes/cancellation#мост-для-внешнего-abortsignal-ssr-лоадеры).
@@ -59,7 +53,7 @@ await allSettled(cancel, { scope }); // SSR и тесты
 `session.reset` в текущем скоупе. Дождитесь сброса перед загрузкой данных нового пользователя.
 
 ```ts
-import { allSettled, createEvent, fork } from 'effector';
+import { allSettled, createEvent, fork, scopeBind } from 'effector';
 import { createQueryFactory } from 'effector-refetch';
 
 const loggedOut = createEvent();
@@ -74,7 +68,10 @@ const orders = session.createQuery({ handler: (id: number) => [id] });
 const scope = fork();
 await allSettled(profile.start, { scope, params: 7 });
 await allSettled(orders.prefetch, { scope, params: 7 });
+const readOrders = scopeBind(orders.cache.read, { scope });
+const before = await readOrders(7); // before?.value → [7]
 await allSettled(loggedOut, { scope });
+const after = await readOrders(7); // null
 ```
 
 В этом примере `profile.$data` снова станет `null`, а из кэша исчезнут обе записи,

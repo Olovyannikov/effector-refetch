@@ -1,8 +1,28 @@
 // Inputs supplied by the app or an earlier example. Recipe blocks import the public APIs themselves.
-import type { Effect, EventCallable, Store } from 'effector';
-import type { Barrier, Query } from 'effector-refetch';
+import type { Effect, EventCallable, Scope, Store } from 'effector';
+import type { Barrier, InfiniteQuery, Mutation, Query, QueryFactory } from 'effector-refetch';
+
+import type { Draft, Todo } from '../examples/optimistic-todos.js';
+
+type ListTodo = Todo & { done: boolean };
 
 declare global {
+  const scope: Scope;
+  const api: QueryFactory;
+  const todos: Query<void, Todo[], Error>;
+  const fetchTodosFx: Effect<void, Todo[]>;
+  const fetchProfileFx: Effect<void, { name: string }>;
+  const firstTodo: ListTodo;
+  const newTodo: ListTodo;
+  const todosQuery: Query<void, ListTodo[], Error>;
+  const todosInfinite: InfiniteQuery<void, number, { items: ListTodo[] }>;
+  const toggleTodoMutation: Mutation<number, ListTodo, Error>;
+  const deleteTodoMutation: Mutation<number, void, Error>;
+  const renameFx: Effect<{ id: number; text: string }, Todo>;
+  const createTodoList: typeof import('../examples/optimistic-todos.js').createTodoList;
+  function fetchTodos(): Promise<Todo[]>;
+  function addTodoOnServer(draft: Draft): Promise<Todo>;
+
   const fetchItemFx: Effect<number, { id: number }>;
   const usersQuery: Query<void, string[], Error>;
   const ordersQuery: Query<void, number[], Error>;

@@ -1,4 +1,5 @@
 import DefaultTheme from 'vitepress/theme';
+import { defineAsyncComponent } from 'vue';
 import { defineClientComponent } from 'vitepress';
 import TwoslashFloatingVue from '@shikijs/vitepress-twoslash/client';
 import '@shikijs/vitepress-twoslash/style.css';
@@ -25,9 +26,10 @@ export default {
       'InfinitePokedexDemo',
       defineClientComponent(() => import('./components/InfinitePokedexDemo.vue')),
     );
+    // The recipe wraps this in ClientOnly so Vue can forward the named code slot.
     app.component(
       'OptimisticTodosDemo',
-      defineClientComponent(() => import('./components/OptimisticTodosDemo.vue')),
+      defineAsyncComponent(() => import('./components/OptimisticTodosDemo.vue')),
     );
     app.component(
       'AuthBarrierDemo',

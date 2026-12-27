@@ -104,12 +104,16 @@ Workflows under `.github/workflows/`:
 
 ### Recipe checks {#recipe-checks}
 
-Run `pnpm build && pnpm typecheck:recipes`. Both TypeScript compilers check the English
-and Russian [authentication](/recipes/auth-barrier) and [circuit breaker](/recipes/circuit-breaker)
-recipes against the declarations in `dist`. Each `ts` fence is a separate module. The temporary
-filename identifies the language, recipe and opening line. The types of app inputs and values
-from earlier blocks live in `scripts/recipe-context.d.ts`. Both pages about authentication
-include `examples/scoped-request.ts` directly. The `pnpm test` suite checks it in two forks.
+Run `pnpm build && pnpm typecheck:recipes`. Both TypeScript compilers check English and
+Russian examples against the declarations in `dist`. The checks cover
+[authentication](/recipes/auth-barrier), [circuit breakers](/recipes/circuit-breaker),
+[groups and cache](/recipes/groups-and-cache), [list updates](/recipes/list-updates)
+and [optimistic updates](/recipes/optimistic).
+
+Each `ts` fence is a separate module. The temporary filename identifies the language, recipe
+and opening line. The types of app inputs and values from earlier blocks live in
+`scripts/recipe-context.d.ts`. The `pnpm test` suite also runs tests against the included
+examples `examples/scoped-request.ts` and `examples/optimistic-todos.ts`.
 
 ### Core bundle size {#core-size}
 

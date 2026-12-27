@@ -1,52 +1,28 @@
-/**
- * Demo: optimistic updates under PARALLEL mutations (the TAKE_EVERY default).
- *
- * Each mutation start stacks its own optimistic layer over a shared base; a
- * failure removes ONLY its own layer — the original data and the neighbours'
- * optimistic values survive. An aborted run (`enabled` gate, TAKE_LATEST
- * supersede) rolls back too; `cancel` / `reset` drop all in-flight layers.
- *
- * Run with: npx tsx examples/optimistic-parallel.ts
- */
-import { allSettled, createEffect, fork } from 'effector';
-import { createMutation, createQuery, optimisticUpdate } from '../src';
+/** Run with npx tsx examples/optimistic-parallel.ts */
+import { allSettled, fork } from 'effector';
+import { createTodoList, type Todo } from './optimistic-todos';
 
-interface Todo {
-  id: number;
-  text: string;
-}
-
-const todosQuery = createQuery({
-  effect: createEffect(async (): Promise<Todo[]> => [{ id: 1, text: 'buy milk' }]),
-});
-
-// a flaky server: rejects todos containing "fail"
-const addTodoFx = createEffect(async (text: string): Promise<Todo> => {
-  await new Promise((r) => setTimeout(r, text.length * 10)); // out-of-order settles
-  if (text.includes('fail')) throw new Error(`server rejected "${text}"`);
-  return { id: Math.trunc(Math.random() * 1000) + 2, text };
-});
-const addTodo = createMutation({ effect: addTodoFx }); // TAKE_EVERY — parallel writes
-
-optimisticUpdate({
-  query: todosQuery,
-  on: addTodo,
-  update: ({ data, params }) => [...(data ?? []), { id: -1, text: params }], // shown instantly
-  commit: ({ data, result }) => (data ?? []).map((t) => (t.id === -1 ? result : t)), // server id
-});
+const rows: Todo[] = [{ id: 1, clientId: 'original', text: 'Buy milk' }];
+const { todosQuery, addTodo } = createTodoList(
+  async () => [...rows],
+  async (draft) => {
+    // Reply to the second add first, then reject the first one.
+    await new Promise((resolve) => setTimeout(resolve, draft.clientId === 'first' ? 100 : 10));
+    if (draft.clientId === 'first') throw new Error('Rejected');
+    const saved = { ...draft, id: rows.length + 1 };
+    rows.push(saved);
+    return saved;
+  },
+);
 
 async function main() {
   const scope = fork();
   await allSettled(todosQuery.start, { scope });
-
-  // two writes in flight at once; the second one will fail
-  const a = allSettled(addTodo.mutate, { scope, params: 'walk the dog' });
-  const b = allSettled(addTodo.mutate, { scope, params: 'this will fail' });
-  console.log('optimistic:', scope.getState(todosQuery.$data)); // both layers visible
-
-  await Promise.all([a, b]);
-  // "this will fail" rolled back ALONE; "walk the dog" kept with its server id —
-  // before per-mutation contexts the failure could wipe the original list entirely
+  const pending = ['first', 'second'].map((clientId) =>
+    allSettled(addTodo.mutate, { scope, params: { clientId, text: 'Walk the dog' } }),
+  );
+  console.log('optimistic:', scope.getState(todosQuery.$data));
+  await Promise.all(pending);
   console.log('settled:', scope.getState(todosQuery.$data));
 }
 

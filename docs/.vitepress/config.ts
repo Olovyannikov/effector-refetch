@@ -237,6 +237,10 @@ export default defineConfig({
   head: [['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}favicon.svg` }]],
   lastUpdated: true,
   cleanUrls: true,
+  // Live examples import the public entry and must work before dist exists.
+  vite: {
+    resolve: { alias: [{ find: /^effector-refetch$/, replacement: `${src}/index.ts` }] },
+  },
   markdown: {
     // Only fenced blocks tagged ```ts twoslash``` are type-checked; the rest stay plain.
     codeTransformers: [

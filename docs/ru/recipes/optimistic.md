@@ -1,73 +1,43 @@
-# Оптимистичные апдейты
+# Оптимистические обновления
 
-Показать изменение мгновенно, откатить при ошибке, сверить с сервером при успехе — и при
-желании ещё `invalidate`, чтобы подтвердить серверной правдой (паттерн в духе TanStack).
+Покажите новую задачу сразу. Когда сервер подтвердит запись, замените временную
+строку сохранённой задачей. При ошибке удалите только строку неудачной попытки.
 
 ## Попробуйте вживую
 
-Список дел поверх симулированного API (~600 мс задержки). Добавленный элемент появляется
-мгновенно — приглушённым, оптимистичным — и «затвердевает», когда сервер подтверждает
-запись. Включите переключатель, чтобы сервер отклонял записи, и посмотрите на откат;
-добавьте несколько дел подряд — `TAKE_EVERY` держит отдельный оптимистичный слой на
-каждую мутацию.
+Добавьте две задачи с одинаковым текстом. Каждая появится сразу с отметкой ожидания.
+Через 600 мс сервер вернёт каждой задаче свой ID. Включите отказ сервера и добавьте
+ещё одну задачу с таким же текстом. После отката первые две останутся на месте.
 
+<ClientOnly>
 <OptimisticTodosDemo>
 <template #code>
 
 ```ts
-import { createQuery, createMutation, optimisticUpdate } from 'effector-refetch';
-
-interface Todo {
-  id: number;
-  text: string;
-  pending?: boolean; // только у оптимистичного временного элемента
-}
-
-const todosQuery = createQuery({ handler: fetchTodos }); // симулированный API, ~600мс
-const addTodo = createMutation({
-  handler: addTodoOnServer,
-  concurrency: 'TAKE_EVERY', // параллельные добавления — у каждого свой оптимистичный слой
-});
-
-optimisticUpdate({
-  query: todosQuery,
-  on: addTodo,
-  // применяется мгновенно на addTodo.mutate(text)
-  update: ({ data, params }) => [...(data ?? []), { id: 0, text: params, pending: true }],
-  // сверить временный элемент с серверным результатом при успехе
-  commit: ({ data, result }) => (data ?? []).map((t) => (t.pending && t.text === result.text ? result : t)),
-  // rollbackOnFailure: true (по умолчанию) — упавшее добавление снимает ТОЛЬКО свой слой
-});
-
-addTodo.mutate('Купить молоко'); // появляется сразу; коммит или откат через ~600мс
+const { todosQuery, addTodo } = createTodoList(fetchTodos, addTodoOnServer);
+await todosQuery.startAsync();
+addTodo.mutate({ clientId: crypto.randomUUID(), text: 'Купить молоко' });
 ```
 
 </template>
 </OptimisticTodosDemo>
+</ClientOnly>
 
-## Паттерн
+## Как сопоставить ответ и правку {#паттерн}
 
-```ts
-import { createQuery, createMutation, optimisticUpdate, invalidate } from 'effector-refetch';
+Создайте уникальный `clientId` один раз для каждого добавления, например
+`addTodo.mutate({ clientId: crypto.randomUUID(), text })`. При повторной попытке
+сохраните тот же идентификатор. Сервер должен возвращать его и в ответе на запись,
+и в списке. Две задачи с одинаковым текстом тогда останутся независимыми, даже
+если сервер изменит текст или ответит на второй запрос раньше первого.
 
-const todosQuery = createQuery({ effect: fetchTodosFx });
-const addTodo = createMutation({ effect: addTodoFx });
+<<< @/../examples/optimistic-todos.ts
 
-optimisticUpdate({
-  query: todosQuery,
-  on: addTodo,
-  // применяется сразу на addTodo.mutate(...)
-  update: ({ data, params }) => [{ id: -1, text: params.text, pending: true }, ...(data ?? [])],
-  // сверить временный элемент с серверным результатом при успехе
-  commit: ({ data, result }) => (data ?? []).map((t) => (t.id === -1 ? result : t)),
-  // rollbackOnFailure по умолчанию true
-});
-
-// дополнительно сверяемся с серверной правдой
-invalidate({ on: addTodo, refetch: todosQuery });
-
-addTodo.mutate({ text: 'Купить молоко' });
-```
+Если список уже содержит задачу с таким `clientId`, проверка `isApplied` пропустит
+повторную вставку. Пока запись выполняется, `todosQuery.cache.read` возвращает прежний
+ответ. При ошибке он остаётся в кэше. Успешная запись удаляет ответ для изменённого
+ключа. Следующий `start` загрузит список заново. Для немедленного обновления после
+успеха подключите `invalidate({ on: addTodo, refetch: todosQuery })`.
 
 ## Дождаться своей очереди
 
@@ -77,6 +47,8 @@ addTodo.mutate({ text: 'Купить молоко' });
 время повторных попыток первой мутации.
 
 ```ts
+import { createMutation, optimisticUpdate } from 'effector-refetch';
+
 const rename = createMutation({ effect: renameFx, concurrency: 'QUEUE' });
 
 optimisticUpdate({
