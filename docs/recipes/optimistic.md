@@ -9,7 +9,6 @@ Add two tasks with identical text. Each appears immediately with a pending indic
 After about 600 ms the simulated server assigns each task its own ID. Turn on write
 rejection and add a third task with the same text. The first two survive the rollback.
 
-<ClientOnly>
 <OptimisticTodosDemo>
 <template #code>
 
@@ -21,7 +20,6 @@ addTodo.mutate({ clientId: crypto.randomUUID(), text: 'Buy milk' });
 
 </template>
 </OptimisticTodosDemo>
-</ClientOnly>
 
 ## Match each response to its edit {#the-pattern}
 
