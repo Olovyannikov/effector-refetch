@@ -1,189 +1,140 @@
 # Отмена запросов
 
-Отмена здесь настоящая: у каждого запуска свой `AbortController`, поэтому аборт не просто
-игнорирует результат, а роняет `fetch` внутри вашего хэндлера. Запуск отменяют четыре вещи, три
-из них — бесплатно:
-
-- **`query.cancel()` / `query.reset()`** — явно.
-- **Вытеснение** — под `TAKE_LATEST` более новый запуск той же полосы аборит предыдущий.
-- **`timeout`** — дедлайн попытки аборит её и проваливает запуск (с возможностью ретрая).
-- **Внешний сигнал** — аборт роутера, закрывающийся диалог, уход со страницы. Вот его нужно
-  связать руками, и дальше страница в основном про это.
+Запрос может отбросить результат, пока сама операция продолжает выполняться.
+Чтобы прервать и сетевую загрузку, передайте `AbortSignal` запроса в транспорт.
 
 ## Откуда берётся сигнал
 
-`createRequestFx` отдаёт хэндлеру сигнал запуска **вторым аргументом**:
+`createRequestFx` передаёт сигнал вторым аргументом. `createJsonRequestFx`
+сам передаёт его в `fetch`.
 
 ```ts
 import { createQuery, createRequestFx } from 'effector-refetch';
 
 const getUserFx = createRequestFx(async (id: number, { signal }) => {
   const response = await fetch(`/api/users/${id}`, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 });
 
 const userQuery = createQuery({ effect: getUserFx, name: 'user' });
 ```
 
-Сигнал едет через синхронный сторонний канал и намеренно **не** внутри параметров. Почему ему
-там нельзя:
-
-- `$params` — сериализуемое состояние: оно уезжает через `serialize(scope)`, чтобы гидрированный
-  клиент знал последние параметры. Сигнал (как и любой инстанс класса) внутри них попадёт в
-  SSR-пейлоад, и транспорт фреймворка упадёт, когда станет его упаковывать.
-- Параметры проходят через композицию `attach` / `mapParams` — сигнал внутри них копировался бы
-  и перекладывался как данные, и отмена тихо перестала бы работать.
-
-Поэтому так делать не надо:
-
-```ts
-// ✗ ломает сериализацию SSR — и собственный сигнал запроса всё равно уже под рукой
-createQuery({ effect: createRequestFx(async (p: { id: number; signal: AbortSignal }) => …) });
-```
+Храните сигнал отдельно от параметров запроса. Для гидратации именованный запрос
+может сериализовать параметры завершённой операции. Восстановить работающий сигнал
+после сериализации не получится. Внешний сигнал передайте в `attachToAbortSignal`
+в загрузчике.
 
 ## `cancel` против `reset` и `timeout`
 
-|                          | аборит в полёте   | `$data`  | `$status` после           | событие               |
-| ------------------------ | ----------------- | -------- | ------------------------- | --------------------- |
-| `cancel()`               | да, все полосы    | остаётся | последний **завершённый** | `aborted: cancelled`  |
-| `reset()`                | да, все полосы    | чистится | `initial`                 | `aborted: cancelled`  |
-| истёк `timeout`          | да, этот запуск   | остаётся | `fail` (ретраится)        | `aborted: timeout`¹   |
-| вытеснение `TAKE_LATEST` | да, старый запуск | остаётся | от самого нового запуска  | `aborted: superseded` |
+| Действие      | Что останавливается                  | Видимые данные         | Исход прерванного вызова                          |
+| ------------- | ------------------------------------ | ---------------------- | ------------------------------------------------- |
+| `cancel()`    | Все запуски запроса в текущем скоупе | Сохраняются            | `aborted` с причиной `cancelled`                  |
+| `reset()`     | Все запуски запроса в текущем скоупе | Очищаются              | `aborted` с причиной `cancelled`                  |
+| `TAKE_LATEST` | Предыдущий запуск в той же полосе    | Сохраняются до замены  | `aborted` с причиной `superseded`                 |
+| `timeout`     | Текущая попытка                      | Сохраняются при ошибке | `fail`, если попытки закончились и нет `fallback` |
 
-¹ в причине сигнала будет `'timeout'`; дальше запуск падает, так что срабатывает и
-`finished.fail`.
+- `cancel` восстанавливает последний завершённый статус и сохраняет `$params` для
+  повторного запуска. `reset` возвращает статус `initial` и очищает `$params`,
+  `$dataParams` и `$errorParams`.
+- При отмене или вытеснении срабатывает `query.aborted`, а `query.settled`
+  сообщает `status: 'aborted'`. События `finished` не срабатывают. Отменённый
+  `startAsync` отклоняет промис с ошибкой, которую можно проверить через `isAbortError`.
+- Таймаут прерывает сетевую попытку. Если вызов завершился ошибкой таймаута,
+  срабатывает `finished.fail`, а `settled` сообщает `status: 'fail'`. Проверить
+  ошибку можно через `isTimeoutError`. Событие `aborted` при таймауте не срабатывает.
 
-Отменённый запуск не завершается: `finished.done` / `finished.fail` / `finished.finally`
-молчат, и только `aborted` сообщает, что это было. Если нужно реагировать на отмену —
-подписывайтесь на него, а не на `finished`. Полная семантика:
-[Отмена](/ru/api/queries#отмена-cancel-reset).
+Подробнее см. [отмену запросов](/ru/api/queries#отмена-cancel-reset).
+Для [бесконечной ленты](/ru/api/pagination#отмена-загрузки) `feed.cancel()` сохраняет
+страницы и курсоры, а `feed.reset()` очищает их. У ленты нет события `aborted`.
 
-Для [бесконечной ленты](/ru/api/pagination#отмена-загрузки) используйте `feed.cancel()`,
-чтобы сохранить страницы и курсоры, или `feed.reset()`, чтобы очистить ленту.
-У ленты нет события `aborted`. При отмене флаги загрузки сбрасываются сразу.
+Отмена мутации по умолчанию откатывает её незавершённую
+[оптимистическую правку](/ru/recipes/optimistic). Изменение, которое сервер уже
+применил, может потребовать отдельного запроса для отмены.
 
 ## Из интерфейса
 
-`cancel` — обычное событие, так что идёт через `useUnit` как и всё остальное:
+В [примере с зависимыми запросами](/ru/recipes/dependent-queries) персонаж может
+загрузиться раньше локации. Оставьте кнопку доступной на обоих этапах.
+`useUnit` привяжет события отмены к скоупу компонента.
 
 ```tsx
 import { useUnit } from 'effector-react';
+import { characterQuery, originQuery } from './character-queries.js';
 
-function SearchResults() {
-  const [cancel, pending] = useUnit([searchQuery.cancel, searchQuery.$pending]);
+function StopButton() {
+  const [loading, locating, cancelCharacter, cancelOrigin] = useUnit([
+    characterQuery.$pending,
+    originQuery.$pending,
+    characterQuery.cancel,
+    originQuery.cancel,
+  ]);
 
-  return pending ? <button onClick={cancel}>Стоп</button> : null;
+  function stop() {
+    cancelCharacter();
+    cancelOrigin();
+  }
+
+  return loading || locating ? (
+    <button type="button" onClick={stop}>
+      Стоп
+    </button>
+  ) : null;
 }
 ```
-
-После `cancel` предыдущие результаты остаются на экране — `$data` не тронут, а `$status`
-возвращается к тому, что было до отменённого запуска. Если нужно, чтобы вид опустел, используйте
-`reset`.
 
 ## Мост для внешнего AbortSignal (SSR-лоадеры)
 
-Фреймворки отдают лоадеру `AbortController`, который срабатывает, когда клиент отвалился или
-навигацию вытеснила новая. Мост для него — `attachToAbortSignal`: один `fork()` соответствует
-одному запросу, так что отмена запусков этого scope и есть та гранулярность, которая у внешнего
-сигнала и так есть:
+Сохраните [модель персонажа](/ru/recipes/dependent-queries) в файле `character-queries.ts`,
+а загрузчик ниже в `character-loader.ts`. Каждый вызов загрузчика создаёт отдельный
+скоуп. Отмена загрузки одной страницы не затронет другие скоупы.
+
+<<< @/../examples/character-loader.ts
+
+Если сигнал уже отменён, `attachToAbortSignal` сразу вызывает целевые события.
+Проверьте `aborted` перед началом загрузки, поскольку второй раз сигнал не сработает.
+Передайте `scope` загрузчика и снимите обработчик в `finally`.
+
+В маршруте [TanStack Start](/ru/recipes/tanstack-start) передайте в загрузчик сигнал
+контроллера. Если обработчик получает `Request`, можно использовать `request.signal`.
 
 ```ts
-// TanStack Start
-import { createFileRoute } from '@tanstack/react-router';
-import { allSettled, fork, serialize } from 'effector';
-import { attachToAbortSignal } from 'effector-refetch';
+import { loadCharacter } from './character-loader.js';
 
-export const Route = createFileRoute('/users/$id')({
-  loader: async ({ abortController, params }) => {
-    const scope = fork();
-    const { aborted, dispose } = attachToAbortSignal({
-      signal: abortController.signal,
-      target: userQuery.cancel,
-      scope,
-    });
-    // клиент мог отвалиться ещё раньше — запускаться здесь значит грузить в пустоту
-    if (aborted) return { values: serialize(scope) };
-
-    await allSettled(userQuery.start, { scope, params: Number(params.id) });
-    dispose();
-    return { values: serialize(scope) };
-  },
-  component: UserPage,
-});
-```
-
-Та же форма работает в любом лоадере, который отдаёт сигнал (Remix/React Router, `onBeforeRender`
-во Vike, `request.signal` в route handler'е Next.js).
-
-**Главное здесь — `aborted`, и именно его упускает ручной слушатель.** Уже прерванный
-`AbortSignal` больше никогда не выстрелит `abort`, так что подписавшийся постфактум будет ждать
-вечно, — а поскольку в полёте ещё ничего нет, отмена всё равно ничего бы не дала. Помогает
-только **не начинать работу**, для этого флаг и нужен. Проигнорируете — запрос, чей клиент уже
-ушёл, будет обслужен целиком.
-
-`target` принимает и массив, а `dispose` отцепляет слушатель, когда работа закончилась сама, а
-сигнал живёт дольше:
-
-```ts
-const { dispose } = attachToAbortSignal({
-  signal: abortController.signal,
-  target: [usersQuery.cancel, statsQuery.cancel],
-  scope,
-});
-
-try {
-  await allSettled(pageStarted, { scope, params: deps });
-} finally {
-  dispose();
+export function loader({
+  params,
+  abortController,
+}: {
+  params: { id: string };
+  abortController: AbortController;
+}) {
+  return loadCharacter(Number(params.id), abortController.signal);
 }
 ```
 
-::: warning Передавайте `scope`, если приложение форкает
-Он необязателен только там, где `fork()` не вызывают вовсе. Если scope есть, событие без него
-не дойдёт до состояния этого scope — мост будет выглядеть подключённым и не отменит ничего.
-:::
+Если запросы созданы одной [фабрикой](/ru/recipes/groups-and-cache), вместо массива
+в `target` можно передать `api.cancel`. Это отменит запросы фабрики в указанном
+скоупе. Мутации продолжат выполняться.
 
-С [фабрикой](/ru/recipes/defaults) одна цель покрывает все созданные ею запросы — список не
-придётся поддерживать вручную:
+## При навигации на клиенте
 
-```ts
-attachToAbortSignal({ signal: abortController.signal, target: api.cancel, scope });
-```
-
-::: warning Не передавайте сигнал параметром
-Соблазн выглядит так: `allSettled(query.start, { params: { signal: abortController.signal } })`.
-Это кладёт несериализуемое значение в `$params`, и лоадер падает, сериализуя собственный
-возврат: `serialize(scope)` спокойно донесёт объект сигнала до пейлоада, а отвергнет его уже
-сериализатор фреймворка (seroval в TanStack Start).
-:::
-
-## При клиентской навигации
-
-Уход со страницы обычно должен останавливать её запросы. `attachToRoute` уже сбрасывает запрос
-при закрытии роута (`resetOnClose`, включено по умолчанию) — но учтите, что `reset` **чистит
-данные**: это то, что нужно для страницы деталей, с которой вы ушли насовсем, и не то, что нужно,
-если пользователь может сразу вернуться:
+По умолчанию `attachToRoute` сбрасывает запрос при закрытии маршрута. Чтобы при
+уходе со страницы сохранить последний результат, отключите сброс и вызовите
+`cancel` при закрытии.
 
 ```ts
 import { sample } from 'effector';
+import { attachToRoute } from 'effector-refetch';
 
-// оставить данные для мгновенного возврата назад, но остановить запрос
+attachToRoute({
+  route: userRoute,
+  query: userQuery,
+  mapParams: ({ params }) => Number(params.id),
+  resetOnClose: false,
+});
 sample({ clock: userRoute.closed, target: userQuery.cancel });
 ```
 
-Для запроса, параметры которого меняются по мере ввода или фильтрации, ничего из этого не нужно:
-`TAKE_LATEST` (по умолчанию) сам аборит вытесненный запрос, а `debounce` отбрасывает запуски до
-того, как они дойдут до сети.
-
-## Заметки
-
-- `cancel` работает **на весь запрос**: он аборит все запуски в полёте во всех полосах
-  (lanes). Полосы разделяют _вытеснение_, а не отмену, — поэтому «отменить вот эту одну строку,
-  не трогая соседние» не выразить. Для такой ленты заводите отдельную квери.
-- Отмена откатывает [`optimisticUpdate`](/ru/recipes/optimistic), который был в полёте, — патч
-  отменённой мутации не залипает.
-- `cancel` сохраняет `$params` для повторного запуска. `reset` очищает `$params`,
-  `$dataParams` и `$errorParams`.
-- `Date` (как и любой инстанс класса) в параметрах переживает SSR строкой, если не дать ему
-  кодек — см. [`paramsSerialize`](/ru/api/queries#параметры-и-ssr-paramsserialize), родственную
-  ловушку в том же сторе.
+Для строки поиска `TAKE_LATEST` вытесняет предыдущий запуск в той же полосе.
+Чтобы остановить отдельный зависимый запрос, добавьте явную связь, как в
+[модели персонажа](/ru/recipes/dependent-queries).

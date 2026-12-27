@@ -109,10 +109,11 @@ npx tsx examples/graphql.ts
 [авторизацию](/ru/recipes/auth-barrier), [circuit breaker](/ru/recipes/circuit-breaker),
 [группы и кэш](/ru/recipes/groups-and-cache), [обновление списков](/ru/recipes/list-updates),
 [оптимистические правки](/ru/recipes/optimistic), [пагинацию](/ru/recipes/infinite-query),
-[offset-пагинацию](/ru/recipes/offset-pagination)
+[offset-пагинацию](/ru/recipes/offset-pagination),
+[зависимые запросы](/ru/recipes/dependent-queries), [отмену запросов](/ru/recipes/cancellation)
 и [GraphQL](/ru/recipes/graphql).
 
-Каждый блок `ts` проверяется отдельно. Имя временного файла содержит язык, рецепт и номер
+Каждый блок `ts` или `tsx` проверяется отдельно. Имя временного файла содержит язык, рецепт и номер
 строки с началом блока. Типы данных приложения и переменных из предыдущих блоков заданы
 в `scripts/recipe-context.d.ts`. Относительные импорты разрешаются рядом с файлами из `examples/`.
 Команда `pnpm test` проверяет примеры на локальных ответах.

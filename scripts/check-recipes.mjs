@@ -15,6 +15,8 @@ const recipes = [
   'infinite-query',
   'offset-pagination',
   'graphql',
+  'dependent-queries',
+  'cancellation',
 ];
 const dir = mkdtempSync('.recipe-check-');
 const files = new Set([resolve('scripts/recipe-context.d.ts')]);
@@ -22,7 +24,7 @@ const files = new Set([resolve('scripts/recipe-context.d.ts')]);
 function extract(recipe, language) {
   const path = resolve(language === 'en' ? 'docs' : 'docs/ru', 'recipes', recipe + '.md');
   const tokens = md.parse(readFileSync(path, 'utf8'), { path });
-  const blocks = tokens.filter((token) => token.type === 'fence' && /^ts\b/.test(token.info));
+  const blocks = tokens.filter((token) => token.type === 'fence' && /^tsx?\b/.test(token.info));
   assert.ok(blocks.length, `No TypeScript examples in ${path}`);
   for (const block of blocks) {
     if (block.src) {
@@ -31,7 +33,8 @@ function extract(recipe, language) {
       continue;
     }
     const line = block.map[0] + 1;
-    const file = `${language}-${recipe}.md-${line}.mts`;
+    const ext = block.info.startsWith('tsx') ? 'tsx' : 'mts';
+    const file = `${language}-${recipe}.md-${line}.${ext}`;
     writeFileSync(join(dir, file), block.content);
     files.add(file);
   }
@@ -48,7 +51,7 @@ try {
   const config = {
     extends: '../test/consumer/tsconfig.json',
     // Resolve sibling imports as if the Markdown snippets were saved next to the included files.
-    compilerOptions: { rootDirs: ['.', '../examples'] },
+    compilerOptions: { jsx: 'react-jsx', rootDirs: ['.', '../examples'] },
     include: [],
     files: [...files],
   };
