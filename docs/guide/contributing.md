@@ -40,7 +40,14 @@ pnpm install
 
 1. Branch off `main`.
 2. Make the change with a test (the suite runs under `fork`/`allSettled` for scope-safety).
-3. Run the gate: `pnpm typecheck && pnpm lint && pnpm format:check && pnpm test:coverage && pnpm build && pnpm attw && pnpm size`.
+3. Run the workspace checks and [test the packed core](#packed-core).
+
+   ```bash
+   pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
+     pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
+     pnpm typecheck:consumer && pnpm exec attw --pack . && pnpm size
+   ```
+
 4. Add a changeset: `pnpm changeset` (pick `patch`/`minor`/`major` and write a line — it becomes
    the changelog entry).
 5. Open a PR. On merge to `main`, CI opens a "Version Packages" PR; merging that publishes to npm.
@@ -86,12 +93,30 @@ Workflows under `.github/workflows/`:
 
 | Workflow              | Trigger         | What it does                                                                                    |
 | --------------------- | --------------- | ----------------------------------------------------------------------------------------------- |
-| `ci.yml`              | push / PR       | typecheck · lint · format:check · test (coverage) · build · cache policies · attw · size-limit  |
+| `ci.yml`              | push / PR       | typecheck · lint · format · coverage · build · cache · attw · size · packed compatibility       |
 | `release.yml`         | push to `main`  | changesets: opens a "Version Packages" PR; on its merge, publishes to npm and tags `v<version>` |
 | `docs.yml`            | push to `main`  | builds the docs and deploys them to GitHub Pages (Actions artifact)                             |
 | `pr-preview.yml`      | pull_request    | builds the PR docs and uploads them as a downloadable artifact                                  |
 | `pkg-pr-new.yml`      | push / PR       | publishes a canary via pkg.pr.new                                                               |
 | `release-codemod.yml` | manual dispatch | publishes the `effector-refetch-codemod` package (in `codemod/`) to npm                         |
+
+### Packed core compatibility {#packed-core}
+
+CI builds one npm tarball and installs it in ten isolated environments. Each Node.js version (18, 20, 22, 24 and 26) runs with Effector 23.0.0 and the lockfile version (`locked`). The required `check` status passes only when the workspace checks and all ten compatibility jobs succeed.
+
+Each job runs ESM and CommonJS tests. Both TypeScript versions from the lockfile check the core examples as `.mts` and `.cts` with NodeNext module resolution. The workspace runs the React, Vue and Solid examples via `pnpm typecheck:consumer`.
+
+To reproduce one job, start at the repository root with Node.js ≥ 22.13 and dependencies installed. After `cd`, you can switch to the Node.js version you want to test. To use the minimum Effector version, run `npm pkg set dependencies.effector=23.0.0` before `npm install`.
+
+```bash
+pnpm build
+consumer=$(mktemp -d)
+node scripts/prepare-packed.mjs "$consumer"
+cd "$consumer"
+npm install --ignore-scripts --no-audit --no-fund
+npm ls --depth=0
+npm test
+```
 
 ### Required repository setup
 

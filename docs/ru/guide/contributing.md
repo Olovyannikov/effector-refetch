@@ -40,7 +40,14 @@ pnpm install
 
 1. Ветка от `main`.
 2. Изменение с тестом (набор гоняется под `fork`/`allSettled` ради scope-безопасности).
-3. Прогоните гейт: `pnpm typecheck && pnpm lint && pnpm format:check && pnpm test:coverage && pnpm build && pnpm attw && pnpm size`.
+3. Запустите проверки проекта и [проверьте собранный пакет](#packed-core).
+
+   ```bash
+   pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
+     pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
+     pnpm typecheck:consumer && pnpm exec attw --pack . && pnpm size
+   ```
+
 4. Добавьте changeset: `pnpm changeset` (выберите `patch`/`minor`/`major` и напишите строку — она
    попадёт в changelog).
 5. Откройте PR. При мерже в `main` CI открывает PR «Version Packages»; его мерж публикует в npm.
@@ -84,14 +91,32 @@ npx tsx examples/graphql.ts
 
 Воркфлоу в `.github/workflows/`:
 
-| Воркфлоу              | Триггер       | Что делает                                                                                    |
-| --------------------- | ------------- | --------------------------------------------------------------------------------------------- |
-| `ci.yml`              | push / PR     | typecheck · lint · format:check · test (coverage) · build · проверка кэша · attw · size-limit |
-| `release.yml`         | push в `main` | changesets: открывает PR «Version Packages»; при его мерже публикует в npm                    |
-| `docs.yml`            | push в `main` | собирает доку и деплоит на GitHub Pages (через Actions-артефакт)                              |
-| `pr-preview.yml`      | pull_request  | собирает доку PR и грузит её скачиваемым артефактом                                           |
-| `pkg-pr-new.yml`      | push / PR     | публикует канарейку через pkg.pr.new                                                          |
-| `release-codemod.yml` | ручной запуск | публикует пакет `effector-refetch-codemod` (из `codemod/`) в npm                              |
+| Воркфлоу              | Триггер       | Что делает                                                                                |
+| --------------------- | ------------- | ----------------------------------------------------------------------------------------- |
+| `ci.yml`              | push / PR     | typecheck · lint · format · coverage · build · кэш · attw · размер · совместимость пакета |
+| `release.yml`         | push в `main` | changesets: открывает PR «Version Packages»; при его мерже публикует в npm                |
+| `docs.yml`            | push в `main` | собирает доку и деплоит на GitHub Pages (через Actions-артефакт)                          |
+| `pr-preview.yml`      | pull_request  | собирает доку PR и грузит её скачиваемым артефактом                                       |
+| `pkg-pr-new.yml`      | push / PR     | публикует канарейку через pkg.pr.new                                                      |
+| `release-codemod.yml` | ручной запуск | публикует пакет `effector-refetch-codemod` (из `codemod/`) в npm                          |
+
+### Совместимость ядра {#packed-core}
+
+CI собирает один npm-архив и устанавливает его в десяти изолированных окружениях. Для каждой версии Node.js (18, 20, 22, 24 и 26) проверяются Effector 23.0.0 и версия из lock-файла (`locked`). Обязательная проверка `check` проходит, только если успешны и проверки проекта, и все десять установок с тестами.
+
+В каждом окружении запускаются тесты ESM и CommonJS. Обе версии TypeScript из lock-файла проверяют примеры ядра в форматах `.mts` и `.cts` с разрешением модулей NodeNext. Примеры с React, Vue и Solid проверяет `pnpm typecheck:consumer` в основном проекте.
+
+Чтобы повторить одну проверку, начните в корне репозитория с Node.js ≥ 22.13 и установленными зависимостями. После `cd` можно переключиться на нужную версию Node.js. Для проверки минимальной версии Effector выполните `npm pkg set dependencies.effector=23.0.0` перед `npm install`.
+
+```bash
+pnpm build
+consumer=$(mktemp -d)
+node scripts/prepare-packed.mjs "$consumer"
+cd "$consumer"
+npm install --ignore-scripts --no-audit --no-fund
+npm ls --depth=0
+npm test
+```
 
 ### Что нужно включить в репозитории один раз
 
