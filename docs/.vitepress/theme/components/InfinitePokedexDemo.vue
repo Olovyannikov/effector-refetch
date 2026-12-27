@@ -1,33 +1,14 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useUnit } from 'effector-vue/composition';
-// import straight from source so the demo needs no build step
-import { createInfiniteQuery } from '../../../../src';
+import { createPokedex } from '../../../../examples/pokedex';
 
 const tab = ref<'demo' | 'code'>('demo');
+const pokedex = createPokedex();
 
-interface PokemonListPage {
-  count: number;
-  next: string | null;
-  results: Array<{ name: string; url: string }>;
-}
-
-const PAGE_SIZE = 12;
-
-const pokedex = createInfiniteQuery({
-  effect: async ({ pageParam }: { params: void; pageParam: number }): Promise<PokemonListPage> => {
-    const res = await fetch(`https://pokeapi.co/api/v2/pokemon?offset=${pageParam}&limit=${PAGE_SIZE}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  },
-  initialPageParam: 0,
-  // the API hands us the next-page URL — lift the offset out of it, null = the end
-  getNextPageParam: ({ lastPage }) =>
-    lastPage.next ? Number(new URL(lastPage.next).searchParams.get('offset')) : null,
-});
-
-const { pages, hasNext, fetchingNext, initialLoading, start, fetchNext, reset } = useUnit({
+const { pages, error, hasNext, fetchingNext, initialLoading, start, fetchNext, reset } = useUnit({
   pages: pokedex.$pages,
+  error: pokedex.$error,
   hasNext: pokedex.$hasNextPage,
   fetchingNext: pokedex.$isFetchingNextPage,
   initialLoading: pokedex.$isInitialLoading,
@@ -52,7 +33,14 @@ const spriteOf = (url: string) => {
 
     <div v-show="tab === 'demo'" class="ipd__panel">
       <div class="ipd__bar">
-        <button v-if="pages.length === 0" class="ipd__btn ipd__btn--go" @click="start()">Open pokedex</button>
+        <button
+          v-if="pages.length === 0"
+          class="ipd__btn ipd__btn--go"
+          :disabled="initialLoading"
+          @click="start()"
+        >
+          Open pokedex
+        </button>
         <template v-else>
           <button class="ipd__btn ipd__btn--go" :disabled="!hasNext || fetchingNext" @click="fetchNext()">
             {{ fetchingNext ? 'Loading…' : hasNext ? 'Load more' : 'All loaded' }}
@@ -64,6 +52,7 @@ const spriteOf = (url: string) => {
         </template>
       </div>
 
+      <p v-if="error" role="alert">{{ error.message }}</p>
       <div v-if="initialLoading" class="ipd__skeleton">▒▒▒ loading the first page ▒▒▒</div>
 
       <div v-else-if="pages.length" class="ipd__grid">
@@ -73,7 +62,7 @@ const spriteOf = (url: string) => {
         </div>
       </div>
 
-      <p v-else class="ipd__hint">
+      <p v-else-if="!error" class="ipd__hint">
         Click <em>Open pokedex</em> — the first page shows <code>$isInitialLoading</code> (skeleton), every
         next one shows <code>$isFetchingNextPage</code> on the button while loaded pages stay visible.
       </p>

@@ -6,7 +6,15 @@ import { join, resolve } from 'node:path';
 import { createMarkdownRenderer } from 'vitepress';
 
 const md = await createMarkdownRenderer(resolve('docs'));
-const recipes = ['auth-barrier', 'circuit-breaker', 'groups-and-cache', 'optimistic', 'list-updates'];
+const recipes = [
+  'auth-barrier',
+  'circuit-breaker',
+  'groups-and-cache',
+  'optimistic',
+  'list-updates',
+  'infinite-query',
+  'graphql',
+];
 const dir = mkdtempSync('.recipe-check-');
 const files = new Set([resolve('scripts/recipe-context.d.ts')]);
 
@@ -36,7 +44,13 @@ try {
     console.log(`${recipe}: ${count} examples per language`);
   }
   // Start without the workspace path aliases so imports resolve through package.json to dist.
-  const config = { extends: '../test/consumer/tsconfig.json', include: [], files: [...files] };
+  const config = {
+    extends: '../test/consumer/tsconfig.json',
+    // Resolve sibling imports as if the Markdown snippets were saved next to the included files.
+    compilerOptions: { rootDirs: ['.', '../examples'] },
+    include: [],
+    files: [...files],
+  };
   writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify(config));
   for (const compiler of ['typescript', 'typescript7']) {
     execFileSync(process.execPath, [`node_modules/${compiler}/bin/tsc`, '-p', dir], { stdio: 'inherit' });

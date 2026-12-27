@@ -107,13 +107,14 @@ npx tsx examples/graphql.ts
 Выполните `pnpm build && pnpm typecheck:recipes`. Оба компилятора TypeScript проверяют
 примеры на английском и русском по декларациям из `dist`. Проверка охватывает
 [авторизацию](/ru/recipes/auth-barrier), [circuit breaker](/ru/recipes/circuit-breaker),
-[группы и кэш](/ru/recipes/groups-and-cache), [обновление списков](/ru/recipes/list-updates)
-и [оптимистические правки](/ru/recipes/optimistic).
+[группы и кэш](/ru/recipes/groups-and-cache), [обновление списков](/ru/recipes/list-updates),
+[оптимистические правки](/ru/recipes/optimistic), [пагинацию](/ru/recipes/infinite-query)
+и [GraphQL](/ru/recipes/graphql).
 
 Каждый блок `ts` проверяется отдельно. Имя временного файла содержит язык, рецепт и номер
 строки с началом блока. Типы данных приложения и переменных из предыдущих блоков заданы
-в `scripts/recipe-context.d.ts`. Команда `pnpm test` также запускает тесты для подключённых
-примеров `examples/scoped-request.ts` и `examples/optimistic-todos.ts`.
+в `scripts/recipe-context.d.ts`. Относительные импорты разрешаются рядом с файлами из `examples/`.
+Команда `pnpm test` проверяет примеры на локальных ответах.
 
 ### Размер ядра {#core-size}
 

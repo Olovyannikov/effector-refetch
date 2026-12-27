@@ -1,45 +1,33 @@
 # Infinite query: a live pokedex
 
-`createInfiniteQuery` over PokeAPI's offset/limit pagination — the next page
-param is lifted out of the `next` URL the API returns, `null` ends the list.
-The 0.15 loading flavors drive the UI: `$isInitialLoading` shows the first-page
-skeleton, `$isFetchingNextPage` puts the spinner on the "load more" button while
-already-loaded pages stay visible.
+PokeAPI returns the next page URL in `next`. The query takes its `offset` from that
+URL. Loading stops when `next` is `null` or the offset stops advancing. Open **Code**
+to see the `createPokedex` function used by the demo. Save it in `pokedex.ts`.
 
 <InfinitePokedexDemo>
 <template #code>
 
-```ts
-import { createInfiniteQuery } from 'effector-refetch';
-
-interface PokemonListPage {
-  count: number;
-  next: string | null;
-  results: Array<{ name: string; url: string }>;
-}
-
-const PAGE_SIZE = 12;
-
-const pokedex = createInfiniteQuery({
-  effect: async ({ pageParam }: { params: void; pageParam: number }): Promise<PokemonListPage> => {
-    const res = await fetch(`https://pokeapi.co/api/v2/pokemon?offset=${pageParam}&limit=${PAGE_SIZE}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  },
-  initialPageParam: 0,
-  // the API hands us the next-page URL — lift the offset out of it, null = the end
-  getNextPageParam: ({ lastPage }) =>
-    lastPage.next ? Number(new URL(lastPage.next).searchParams.get('offset')) : null,
-});
-
-pokedex.start(); //          first page  -> $isInitialLoading while it flies
-pokedex.fetchNext(); //      next page   -> $isFetchingNextPage; $pages accumulate
-pokedex.$hasNextPage; //     false once `next` is null
-pokedex.reset(); //          back to empty
-```
+<<< @/../examples/pokedex.ts
 
 </template>
 </InfinitePokedexDemo>
+
+In the UI, call `start()` when opening the list and `fetchNext()` on a button click
+when `$hasNextPage` is true. The cursor is unavailable until the first response
+arrives. In a script, wait for that response with `startAsync()`.
+
+```ts
+import { createPokedex } from './pokedex.js';
+
+const pokedex = createPokedex();
+const first = await pokedex.startAsync();
+const pages = (await pokedex.fetchNextAsync()) ?? first;
+const names = pages.flatMap((page) => page.results.map((item) => item.name));
+```
+
+If there is no next page, `fetchNextAsync()` resolves to `null` without a request.
+A failed next-page request leaves loaded pages visible. Call `pokedex.reset()`
+when you want to clear the list.
 
 ## Notes
 
