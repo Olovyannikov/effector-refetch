@@ -806,6 +806,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       return cacheKeyOf(options.cache, mapOf(params, $mapSrc.getState()));
     };
     const readFx = createEffect<Params, Hit, unknown>(read);
+    // Effector 23.0 can bind an effect but cannot bind a plain callback.
+    // Re-enter the writing fork before checking for invalidation and committing.
+    const finishWriteFx = parser && createEffect((commit: () => ReturnType<typeof writeKey>) => commit());
     const writeFx = createEffect<{ params: Params; value: Result }, void, unknown>(({ params, value }) => {
       const key = keyOf(params);
       const commit = (decoded: Result) => {
@@ -813,12 +816,13 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         if (error) throw error;
         return writeKey(key, value, true);
       };
-      if (!parser) return commit(value);
+      if (!parser || !finishWriteFx) return commit(value);
       const version = cacheVersion();
       const source = $mapSrc.getState();
       const token = epoch();
-      const finish = scopeBind(
-        (decoded: Result) => {
+      const finish = scopeBind(finishWriteFx, { safe: true });
+      return parseResponse(parser, value, NEVER_ABORTED).then((decoded) =>
+        finish(() => {
           if (
             cacheLocked() ||
             token !== epoch() ||
@@ -827,10 +831,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
           )
             throw new Error('Cache write invalidated');
           return commit(decoded);
-        },
-        { safe: true },
+        }),
       );
-      return parseResponse(parser, value, NEVER_ABORTED).then(finish);
     });
     const removeFx = createEffect<Params, void, unknown>((params) => removeKey(keyOf(params)));
     return { read: readFx, write: writeFx, remove: removeFx };

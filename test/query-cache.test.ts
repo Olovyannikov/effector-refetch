@@ -177,6 +177,26 @@ describe('query.cache', () => {
     expect(q.$status.getState()).toBe('initial');
   });
 
+  it('propagates the scoped adapter failure after parsing without writing to the default cache', async () => {
+    const error = new Error('storage');
+    const adapter: CacheAdapter = {
+      ...inMemoryCache(),
+      async set() {
+        throw error;
+      },
+    };
+    const q = createQuery({
+      handler: (id: number) => String(id),
+      contract: createContract({ parse: async (raw) => Number(raw) }),
+      cache: true,
+    });
+    const scope = fork({ values: [[$queryCache, adapter]] });
+    const write = scopeBind(q.cache.write, { scope });
+    await expect(write({ params: 1, value: '42' })).rejects.toBe(error);
+    expect(await q.cache.read(1)).toBeNull();
+    expect(scope.getState(q.$status)).toBe('initial');
+  });
+
   it.each(['store', 'adapter'])('prevents older prefetches from undoing edits in the %s', async (kind) => {
     const handler = deferredEffect<number, string>();
     const q = createQuery({

@@ -21,6 +21,15 @@ jobs:
       - run: pnpm format:check
       - run: pnpm test:coverage
       - run: pnpm build
+      - name: Test packed core with the minimum Effector peer
+        run: |
+          consumer=$(mktemp -d)
+          archive=$(npm pack --silent --ignore-scripts --pack-destination "$consumer")
+          cp test/packed/*.mjs "$consumer/"
+          cd "$consumer"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund "./$archive" effector@23.0.0
+          node --test *.mjs
       - run: node scripts/bench-store-cache.mjs --check
       - run: pnpm typecheck:consumer
       - run: pnpm exec attw --pack . # published types resolve under node10 / node16 / bundler
