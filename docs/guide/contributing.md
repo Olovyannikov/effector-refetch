@@ -30,7 +30,7 @@ pnpm install
 | `pnpm format`        | Prettier write (`format:check` to verify only)          |
 | `pnpm test`          | Run the Vitest suite once (`test:watch` for watch)      |
 | `pnpm test:coverage` | Run tests with v8 coverage (thresholds enforced)        |
-| `pnpm size`          | Check bundle budgets (size-limit)                       |
+| `pnpm size`          | [Check bundle budgets](#core-size)                      |
 | `pnpm attw`          | Build + check published types (`@arethetypeswrong/cli`) |
 | `pnpm docs:dev`      | Run this documentation site locally                     |
 | `pnpm docs:build`    | Build the docs (also checks for dead links)             |
@@ -99,6 +99,19 @@ Workflows under `.github/workflows/`:
 | `pr-preview.yml`      | pull_request    | builds the PR docs and uploads them as a downloadable artifact                                  |
 | `pkg-pr-new.yml`      | push / PR       | publishes a canary via pkg.pr.new                                                               |
 | `release-codemod.yml` | manual dispatch | publishes the `effector-refetch-codemod` package (in `codemod/`) to npm                         |
+
+### Core bundle size {#core-size}
+
+Run `pnpm build && pnpm size` from the repository root. CI checks the full `dist/index.mjs` entry and three individual named imports. For each import, esbuild removes unused code and minifies the result. Size Limit measures the Brotli-compressed output. All four checks exclude Effector.
+
+| Import                |    Limit |
+| --------------------- | -------: |
+| `createQuery`         | 11.75 kB |
+| `createMutation`      |    12 kB |
+| `createInfiniteQuery` |    15 kB |
+| Full core             | 20.25 kB |
+
+The imports share code, so adding their sizes would count some bytes twice. To compare two builds in bytes, run `pnpm exec size-limit --json` after each build. If only one import grows, check which additional code it pulls in before changing its limit in `.size-limit.json`.
 
 ### Packed core compatibility {#packed-core}
 

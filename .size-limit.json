@@ -6,6 +6,27 @@
     "ignore": ["effector"]
   },
   {
+    "name": "core (createQuery only)",
+    "path": "dist/index.mjs",
+    "limit": "11.75 kB",
+    "ignore": ["effector"],
+    "import": "{ createQuery }"
+  },
+  {
+    "name": "core (createMutation only)",
+    "path": "dist/index.mjs",
+    "limit": "12 kB",
+    "ignore": ["effector"],
+    "import": "{ createMutation }"
+  },
+  {
+    "name": "core (createInfiniteQuery only)",
+    "path": "dist/index.mjs",
+    "limit": "15 kB",
+    "ignore": ["effector"],
+    "import": "{ createInfiniteQuery }"
+  },
+  {
     "name": "react binding",
     "path": "dist/react.mjs",
     "limit": "1.35 kB",
