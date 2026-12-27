@@ -51,14 +51,12 @@ const authBarrier = createBarrier({ perform: refreshTokenFx });
 
 const fetchPostsPageFx = createEffect(
   async ({ pageParam }: { params: void; pageParam: number }): Promise<PostsPage> => {
+    // Capture the current fork while the effect handler is still running synchronously.
+    const lock = scopeBind(authBarrier.lock, { safe: true });
     try {
       return await getPosts(pageParam);
     } catch (error) {
-      if (error instanceof HttpError && error.status === 401) {
-        // `scopeBind`: this handler is outside effector's call stack once it awaits,
-        // and an unbound call would lock the scope-less app instead of this fork
-        scopeBind(authBarrier.lock, { safe: true })();
-      }
+      if (error instanceof HttpError && error.status === 401) lock();
       throw error;
     }
   },

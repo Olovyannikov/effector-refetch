@@ -173,6 +173,7 @@
     "build": "vite build && node scripts/dual-dts.mjs && node scripts/check-dist.mjs",
     "bench:cache": "pnpm run build && node --expose-gc scripts/bench-store-cache.mjs",
     "bench:concurrency": "pnpm run build && node scripts/bench-concurrency.mjs",
+    "typecheck:recipes": "node scripts/check-recipes.mjs",
     "typecheck:consumer": "node node_modules/typescript/bin/tsc -p test/consumer && node node_modules/typescript7/bin/tsc -p test/consumer",
     "typecheck": "node ./node_modules/typescript7/bin/tsc --noEmit",
     "lint": "eslint .",
