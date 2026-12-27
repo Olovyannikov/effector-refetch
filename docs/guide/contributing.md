@@ -21,20 +21,21 @@ pnpm install
 
 ## Scripts
 
-| script               | what it does                                            |
-| -------------------- | ------------------------------------------------------- |
-| `pnpm build`         | Build the library (`dist/`) — all entries + `.d.ts`     |
-| `pnpm bench:cache`   | [Compare cache policies](/guide/cache-benchmarks)       |
-| `pnpm typecheck`     | `tsc --noEmit`                                          |
-| `pnpm lint`          | ESLint (incl. `eslint-plugin-effector`)                 |
-| `pnpm format`        | Prettier write (`format:check` to verify only)          |
-| `pnpm test`          | Run the Vitest suite once (`test:watch` for watch)      |
-| `pnpm test:coverage` | Run tests with v8 coverage (thresholds enforced)        |
-| `pnpm size`          | [Check bundle budgets](#core-size)                      |
-| `pnpm attw`          | Build + check published types (`@arethetypeswrong/cli`) |
-| `pnpm docs:dev`      | Run this documentation site locally                     |
-| `pnpm docs:build`    | Build the docs (also checks for dead links)             |
-| `pnpm changeset`     | Record a changeset for your change (drives releases)    |
+| script                   | what it does                                            |
+| ------------------------ | ------------------------------------------------------- |
+| `pnpm build`             | Build the library (`dist/`) — all entries + `.d.ts`     |
+| `pnpm bench:cache`       | [Compare cache policies](/guide/cache-benchmarks)       |
+| `pnpm bench:concurrency` | [Concurrent queries](/guide/concurrency-benchmarks)     |
+| `pnpm typecheck`         | `tsc --noEmit`                                          |
+| `pnpm lint`              | ESLint (incl. `eslint-plugin-effector`)                 |
+| `pnpm format`            | Prettier write (`format:check` to verify only)          |
+| `pnpm test`              | Run the Vitest suite once (`test:watch` for watch)      |
+| `pnpm test:coverage`     | Run tests with v8 coverage (thresholds enforced)        |
+| `pnpm size`              | [Check bundle budgets](#core-size)                      |
+| `pnpm attw`              | Build + check published types (`@arethetypeswrong/cli`) |
+| `pnpm docs:dev`          | Run this documentation site locally                     |
+| `pnpm docs:build`        | Build the docs (also checks for dead links)             |
+| `pnpm changeset`         | Record a changeset for your change (drives releases)    |
 
 ## Making a change
 
@@ -45,6 +46,7 @@ pnpm install
    ```bash
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
      pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
+     node scripts/bench-concurrency.mjs --check &&
      pnpm typecheck:consumer && pnpm exec attw --pack . && pnpm size
    ```
 

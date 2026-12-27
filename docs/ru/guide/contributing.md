@@ -21,20 +21,21 @@ pnpm install
 
 ## Скрипты
 
-| скрипт               | что делает                                                    |
-| -------------------- | ------------------------------------------------------------- |
-| `pnpm build`         | Сборка библиотеки (`dist/`) — все точки входа + `.d.ts`       |
-| `pnpm bench:cache`   | [Сравнение настроек кэша](/ru/guide/cache-benchmarks)         |
-| `pnpm typecheck`     | `tsc --noEmit`                                                |
-| `pnpm lint`          | ESLint (вкл. `eslint-plugin-effector`)                        |
-| `pnpm format`        | Prettier (запись; `format:check` — только проверка)           |
-| `pnpm test`          | Прогон тестов Vitest (`test:watch` — в watch-режиме)          |
-| `pnpm test:coverage` | Тесты с покрытием v8 (пороги обязательны)                     |
-| `pnpm size`          | [Проверка размера бандла](#core-size)                         |
-| `pnpm attw`          | Сборка + проверка публикуемых типов (`@arethetypeswrong/cli`) |
-| `pnpm docs:dev`      | Запуск этой документации локально                             |
-| `pnpm docs:build`    | Сборка доки (заодно проверка битых ссылок)                    |
-| `pnpm changeset`     | Запись changeset для изменения (управляет релизами)           |
+| скрипт                   | что делает                                                    |
+| ------------------------ | ------------------------------------------------------------- |
+| `pnpm build`             | Сборка библиотеки (`dist/`) — все точки входа + `.d.ts`       |
+| `pnpm bench:cache`       | [Сравнение настроек кэша](/ru/guide/cache-benchmarks)         |
+| `pnpm bench:concurrency` | [Параллельные запросы](/ru/guide/concurrency-benchmarks)      |
+| `pnpm typecheck`         | `tsc --noEmit`                                                |
+| `pnpm lint`              | ESLint (вкл. `eslint-plugin-effector`)                        |
+| `pnpm format`            | Prettier (запись; `format:check` — только проверка)           |
+| `pnpm test`              | Прогон тестов Vitest (`test:watch` — в watch-режиме)          |
+| `pnpm test:coverage`     | Тесты с покрытием v8 (пороги обязательны)                     |
+| `pnpm size`              | [Проверка размера бандла](#core-size)                         |
+| `pnpm attw`              | Сборка + проверка публикуемых типов (`@arethetypeswrong/cli`) |
+| `pnpm docs:dev`          | Запуск этой документации локально                             |
+| `pnpm docs:build`        | Сборка доки (заодно проверка битых ссылок)                    |
+| `pnpm changeset`         | Запись changeset для изменения (управляет релизами)           |
 
 ## Как внести изменение
 
@@ -45,6 +46,7 @@ pnpm install
    ```bash
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
      pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
+     node scripts/bench-concurrency.mjs --check &&
      pnpm typecheck:consumer && pnpm exec attw --pack . && pnpm size
    ```
 
