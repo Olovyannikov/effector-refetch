@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { allSettled, createEffect, fork } from 'effector';
-import { createQuery, createRequestFx } from '../src';
+import { createQuery, createRequestFx, isTimeoutError } from '../src';
 
 describe('timeout', () => {
   it('fails the run when the request exceeds the deadline', async () => {
@@ -26,11 +26,17 @@ describe('timeout', () => {
         }),
     );
     const q = createQuery({ effect: fx, timeout: 10 });
+    const events: string[] = [];
+    q.aborted.watch(() => events.push('aborted'));
+    q.finished.fail.watch(() => events.push('finished.fail'));
+    q.settled.watch(({ status }) => events.push('settled.' + status));
     const scope = fork();
 
     await allSettled(q.start, { scope, params: undefined });
 
     expect(aborted).toBe(true);
+    expect(isTimeoutError(scope.getState(q.$error))).toBe(true);
+    expect(events.sort()).toEqual(['finished.fail', 'settled.fail']);
     expect(scope.getState(q.$status)).toBe('fail');
   });
 

@@ -109,10 +109,11 @@ Russian examples against the declarations in `dist`. The checks cover
 [authentication](/recipes/auth-barrier), [circuit breakers](/recipes/circuit-breaker),
 [groups and cache](/recipes/groups-and-cache), [list updates](/recipes/list-updates),
 [optimistic updates](/recipes/optimistic), [pagination](/recipes/infinite-query),
-[offset pagination](/recipes/offset-pagination)
+[offset pagination](/recipes/offset-pagination),
+[dependent queries](/recipes/dependent-queries), [cancellation](/recipes/cancellation)
 and [GraphQL](/recipes/graphql).
 
-Each `ts` fence is a separate module. The temporary filename identifies the language, recipe
+Each `ts` or `tsx` fence is a separate module. The temporary filename identifies the language, recipe
 and opening line. The types of app inputs and values from earlier blocks live in
 `scripts/recipe-context.d.ts`. Relative imports resolve next to the included files in
 `examples/`. Run `pnpm test` to check the examples with local responses.

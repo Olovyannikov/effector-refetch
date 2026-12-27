@@ -24,6 +24,13 @@ declare global {
   function addTodoOnServer(draft: Draft): Promise<Todo>;
 
   const fetchItemFx: Effect<number, { id: number }>;
+  const userQuery: Query<number, { id: number }, Error>;
+  const settingsQuery: Query<void, { theme: string }, Error>;
+  const dashboardQuery: Query<{ id: number; theme: string }, string, Error>;
+  const userRoute: {
+    opened: EventCallable<{ params: { id: string } }>;
+    closed: EventCallable<void>;
+  };
   const usersQuery: Query<void, string[], Error>;
   const ordersQuery: Query<void, number[], Error>;
   const breaker: Barrier;
