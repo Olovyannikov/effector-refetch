@@ -30,7 +30,7 @@ pnpm install
 | `pnpm format`        | Prettier (запись; `format:check` — только проверка)           |
 | `pnpm test`          | Прогон тестов Vitest (`test:watch` — в watch-режиме)          |
 | `pnpm test:coverage` | Тесты с покрытием v8 (пороги обязательны)                     |
-| `pnpm size`          | Проверка бюджета бандла (size-limit)                          |
+| `pnpm size`          | [Проверка размера бандла](#core-size)                         |
 | `pnpm attw`          | Сборка + проверка публикуемых типов (`@arethetypeswrong/cli`) |
 | `pnpm docs:dev`      | Запуск этой документации локально                             |
 | `pnpm docs:build`    | Сборка доки (заодно проверка битых ссылок)                    |
@@ -99,6 +99,19 @@ npx tsx examples/graphql.ts
 | `pr-preview.yml`      | pull_request  | собирает доку PR и грузит её скачиваемым артефактом                                       |
 | `pkg-pr-new.yml`      | push / PR     | публикует канарейку через pkg.pr.new                                                      |
 | `release-codemod.yml` | ручной запуск | публикует пакет `effector-refetch-codemod` (из `codemod/`) в npm                          |
+
+### Размер ядра {#core-size}
+
+Запустите `pnpm build && pnpm size` из корня репозитория. CI проверяет весь модуль `dist/index.mjs` и три отдельных именованных импорта. Для каждого импорта esbuild удаляет неиспользуемый код и минифицирует результат. Size Limit измеряет размер после сжатия Brotli. Сам Effector в замеры не входит.
+
+| Импорт                |    Лимит |
+| --------------------- | -------: |
+| `createQuery`         | 11,75 кБ |
+| `createMutation`      |    12 кБ |
+| `createInfiniteQuery` |    15 кБ |
+| Всё ядро              | 20,25 кБ |
+
+У импортов есть общий код, поэтому складывать их размеры нельзя. Для сравнения двух сборок с точностью до байта запустите `pnpm exec size-limit --json` после каждой сборки. Если вырос только один импорт, проверьте, какой дополнительный код он стал подключать, прежде чем менять лимит в `.size-limit.json`.
 
 ### Совместимость ядра {#packed-core}
 
