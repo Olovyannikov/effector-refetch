@@ -1,8 +1,8 @@
 import DefaultTheme from 'vitepress/theme';
-import { defineAsyncComponent } from 'vue';
 import { defineClientComponent } from 'vitepress';
 import TwoslashFloatingVue from '@shikijs/vitepress-twoslash/client';
 import '@shikijs/vitepress-twoslash/style.css';
+import { defineClientDemo } from './client-demo';
 import './custom.css';
 
 export default {
@@ -20,28 +20,27 @@ export default {
     );
     app.component(
       'LanesDemo',
-      defineClientComponent(() => import('./components/LanesDemo.vue')),
+      defineClientDemo(() => import('./components/LanesDemo.vue')),
     );
     app.component(
       'InfinitePokedexDemo',
-      defineClientComponent(() => import('./components/InfinitePokedexDemo.vue')),
+      defineClientDemo(() => import('./components/InfinitePokedexDemo.vue')),
     );
-    // The recipe wraps this in ClientOnly so Vue can forward the named code slot.
     app.component(
       'OptimisticTodosDemo',
-      defineAsyncComponent(() => import('./components/OptimisticTodosDemo.vue')),
+      defineClientDemo(() => import('./components/OptimisticTodosDemo.vue')),
     );
     app.component(
       'AuthBarrierDemo',
-      defineClientComponent(() => import('./components/AuthBarrierDemo.vue')),
+      defineClientDemo(() => import('./components/AuthBarrierDemo.vue')),
     );
     app.component(
       'InfiniteAuthBarrierDemo',
-      defineClientComponent(() => import('./components/InfiniteAuthBarrierDemo.vue')),
+      defineClientDemo(() => import('./components/InfiniteAuthBarrierDemo.vue')),
     );
     app.component(
       'GraphqlCountriesDemo',
-      defineClientComponent(() => import('./components/GraphqlCountriesDemo.vue')),
+      defineClientDemo(() => import('./components/GraphqlCountriesDemo.vue')),
     );
   },
 };

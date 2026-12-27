@@ -9,7 +9,6 @@
 Через 600 мс сервер вернёт каждой задаче свой ID. Включите отказ сервера и добавьте
 ещё одну задачу с таким же текстом. После отката первые две останутся на месте.
 
-<ClientOnly>
 <OptimisticTodosDemo>
 <template #code>
 
@@ -21,7 +20,6 @@ addTodo.mutate({ clientId: crypto.randomUUID(), text: 'Купить молоко
 
 </template>
 </OptimisticTodosDemo>
-</ClientOnly>
 
 ## Как сопоставить ответ и правку {#паттерн}
 
