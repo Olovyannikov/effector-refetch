@@ -25,6 +25,33 @@ function migrationProject() {
   });
 }
 
+const responseFormats = `import { createJsonQuery as read, createJsonMutation as write, createContract } from 'effector-refetch';
+const request = { url: '/v' };
+const format = 'text';
+const contract = createContract<string | null>({ isData: raw => typeof raw === 'string' });
+export const notes = read({ request, response: { format, contract } });
+export const page = write({ request, response: { 'format': 'text', 'contract': contract } });
+export const user = read({ request, response: { format: 'json' } });
+export const file = write({ request, response: { format: 'blob' } });
+export const bytes = read({ request, response: { ['format']: 'arrayBuffer' } });
+export const parsed = write({
+  request,
+  response: { format: 'text', contract: createContract({ parse: raw => Number(raw) }) },
+  mapData: ({ result }) => result.toFixed(),
+});`;
+
+const legacyResponse = `import { createJsonQuery as read, createContract as check } from '@farfetched/core';
+const contract = check<number>({ isData: raw => typeof raw === 'number' });
+export const count = read({
+  request: { url: '/count' },
+  response: {
+    format: 'json',
+    contract,
+    validate: ({ result }) => result > 0,
+    mapData: ({ result }) => result.toFixed(),
+  },
+});`;
+
 describe('farfetched → effector-refetch codemod', () => {
   it('rewrites the import source', () => {
     const out = run(`import { createQuery, connectQuery } from '@farfetched/core';`);
@@ -211,12 +238,47 @@ const q = createJsonQuery({
     expect(out).not.toContain('@farfetched/core');
   });
 
+  it('leaves supported response formats and contracts byte-identical', () => {
+    expect(run(responseFormats)).toBe(responseFormats);
+  });
+
+  it('keeps the format and legacy predicate contract together when hoisting callbacks', () => {
+    const out = run(legacyResponse);
+    expect(out).not.toContain('TODO');
+    expect(out).toContain("from 'effector-refetch'");
+    expect(out).toMatch(/response: \{\s*format: 'json',\s*contract,?\s*\}/);
+    expect(out).toContain('validate: ({ result }) => result > 0');
+    expect(out).toContain('mapData: ({ result }) => result.toFixed()');
+  });
+
+  it.each(["'arraybuffer'", "('xml' as const)", '{ source: $format, fn: read }', 'false'])(
+    'flags an unsupported response format without changing %s',
+    (value) => {
+      const out = run(`import { createJsonMutation } from '@farfetched/core';
+const m = createJsonMutation({ request, response: { format: ${value} } });`);
+      expect(out).toContain(`format: ${value}`);
+      expect(out).toContain('response.format');
+      expect(out).toContain('arrayBuffer');
+      expect(out.match(/TODO\(effector-refetch-codemod\)/g)).toHaveLength(1);
+    },
+  );
+
+  it('preserves both callbacks when a nested response mapping conflicts with the top level', () => {
+    const out = run(`import { createJsonQuery } from '@farfetched/core';
+const q = createJsonQuery({ request, 'mapData': outer, response: { 'format': 'text', 'mapData': inner } });`);
+    expect(out).toContain("'mapData': outer");
+    expect(out).toContain("'mapData': inner");
+    expect(out).toContain('response.mapData');
+    expect(out).not.toContain('response.format');
+  });
+
   it('flags sourced response.mapData and unknown response fields instead of hoisting', () => {
     const out = run(`
 import { createJsonQuery } from '@farfetched/core';
 const q = createJsonQuery({
   request: { url: '/x', method: 'GET' },
   response: {
+    format: 'text',
     mapData: { source: $lang, fn: (lang, { result }) => result[lang] },
     status: { expected: [200] },
   },
@@ -224,6 +286,7 @@ const q = createJsonQuery({
 `);
     expect(out).toContain('response.mapData with { source } has no equivalent');
     expect(out).toContain('response.status has no equivalent');
+    expect(out).not.toContain('response.format');
     // the sourced mapData is left in place for hand-migration
     expect(out).toMatch(/response:[\s\S]*mapData:[\s\S]*source: \$lang/);
   });
@@ -477,6 +540,8 @@ const auth = createBarrier({ active: { source: $user, fn: isAnonymous } });`);
 
   it('typechecks the migrated modules together against the current public exports', () => {
     const project = migrationProject();
+    project.createSourceFile('test/migration/formats.ts', run(responseFormats));
+    project.createSourceFile('test/migration/predicate.ts', run(legacyResponse));
     project.createSourceFile('test/migration/late-options.ts', run(lateOptions));
     project.createSourceFile('test/migration/model.ts', run(model));
     project.createSourceFile('test/migration/external.ts', run(external));

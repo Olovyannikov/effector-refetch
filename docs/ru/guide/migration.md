@@ -29,6 +29,31 @@ retry(query, { times });
 retry(query, { times: 3 });
 ```
 
+### Форматы ответа и контракты {#response-contracts}
+
+В JSON-запросах и мутациях кодмод из репозитория сохраняет
+[`response.format`](/ru/api/http#форматы-ответа) и `response.contract` рядом.
+Существующие предикаты `isData` продолжают проверять декодированное значение.
+Для преобразования данных в контракте используйте `parse`. В примере показан
+результат переноса `validate` и `mapData` на верхний уровень.
+
+```ts
+import { createContract, createJsonQuery } from 'effector-refetch';
+
+const contract = createContract<number>({ isData: (raw) => typeof raw === 'number' });
+export const count = createJsonQuery({
+  request: { url: '/count' },
+  response: { format: 'json', contract },
+  validate: ({ result }) => result > 0,
+  mapData: ({ result }) => result.toFixed(),
+});
+```
+
+Если кодмод пометил формат комментарием TODO, проверьте его написание.
+Поддерживаются `json`, `text`, `blob` и `arrayBuffer`. Для форматов из переменных
+и вызовов функций запустите проверку типов. Если один обработчик задан на обоих
+уровнях, кодмод оставляет обе версии для ручного выбора.
+
 ### Барьеры и таймауты
 
 Эти исправления доступны в репозитории. До следующего выпуска кодмода запускайте

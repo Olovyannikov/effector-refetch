@@ -33,6 +33,31 @@ For JSON requests, it drops `params: declareParams<T>()` and moves `response.map
 and `response.validate` to the top level. It also converts unused
 `chainRoute({ route, ...startChain(q) })` wiring to `attachToRoute({ route, query })`.
 
+### Response formats and contracts {#response-contracts}
+
+The repository codemod keeps [`response.format`](/api/http#response-formats) and
+`response.contract` together on JSON queries and mutations. Existing `isData`
+predicates still validate the decoded value. Use `parse` when the contract needs
+to transform it. The example shows the result after moving `validate` and
+`mapData` out of `response`.
+
+```ts
+import { createContract, createJsonQuery } from 'effector-refetch';
+
+const contract = createContract<number>({ isData: (raw) => typeof raw === 'number' });
+export const count = createJsonQuery({
+  request: { url: '/count' },
+  response: { format: 'json', contract },
+  validate: ({ result }) => result > 0,
+  mapData: ({ result }) => result.toFixed(),
+});
+```
+
+Check the spelling of literal formats in TODOs. Supported values are `json`,
+`text`, `blob` and `arrayBuffer`. Typecheck formats supplied by variables or
+function calls. If the same callback appears at both levels, the codemod
+keeps both definitions for you to reconcile.
+
 ### Barriers and timeouts
 
 These fixes are available in the repository. Until the next codemod release, run
