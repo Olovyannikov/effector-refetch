@@ -108,6 +108,43 @@ const CONTRACT_PACKAGES = {
 const TIME_WARNING = "farfetched Time strings ('5min') must become numbers (ms)";
 const TIME_STRING = /['"`]\s*\d+\s*(ms|sec|min|h|d)\s*['"`]/;
 
+// Keep the standalone CLI in sync with ResponseFormat in src/json-query.ts.
+const RESPONSE_FORMATS = ['json', 'text', 'blob', 'arrayBuffer'];
+
+function stringLiteral(node) {
+  if (node && (Node.isStringLiteral(node) || Node.isNoSubstitutionTemplateLiteral(node))) {
+    return node.getLiteralText();
+  }
+}
+
+// Do not evaluate variables or calls. Leave their values for the application's typecheck.
+function unsupportedFormat(value) {
+  if (!value) return false;
+  if (
+    Node.isAsExpression(value) ||
+    Node.isParenthesizedExpression(value) ||
+    Node.isSatisfiesExpression(value) ||
+    Node.isTypeAssertion(value)
+  ) {
+    return unsupportedFormat(value.getExpression());
+  }
+  if (Node.isLiteralExpression(value)) return !RESPONSE_FORMATS.includes(stringLiteral(value));
+  return (
+    Node.isObjectLiteralExpression(value) ||
+    Node.isArrayLiteralExpression(value) ||
+    Node.isNullLiteral(value) ||
+    value.isKind(SyntaxKind.TrueKeyword) ||
+    value.isKind(SyntaxKind.FalseKeyword)
+  );
+}
+
+function responseKey(prop) {
+  const name = prop.getNameNode?.();
+  if (!name) return;
+  const key = Node.isComputedPropertyName(name) ? name.getExpression() : name;
+  return stringLiteral(key) ?? prop.getName();
+}
+
 // Resolve the binding, not the spelling. A parameter named like an imported
 // operator, or a same-named function from another library, is unrelated.
 function importedName(expression) {
@@ -260,7 +297,7 @@ export function transformSourceFile(sf) {
 
   // 1.5) farfetched createJsonQuery / createJsonMutation structural migration:
   //      drop `params: declareParams<T>()`, hoist `response.mapData` / `response.validate`
-  //      to the top level (supported inline since 0.17), flag everything else in `response`.
+  //      to the top level and keep the response format and contract together.
   //      Runs before the import split so a now-unused `declareParams` import can vanish.
   for (const call of sf.getDescendantsOfKind(SyntaxKind.CallExpression)) {
     if (call.wasForgotten()) continue;
@@ -287,11 +324,11 @@ export function transformSourceFile(sf) {
       changed = true;
     }
 
-    const respProp = cfg.getProperty('response');
+    const respProp = cfg.getProperty((p) => responseKey(p) === 'response');
     const resp = respProp?.getInitializer?.();
     if (resp && resp.getKind() === SyntaxKind.ObjectLiteralExpression) {
       for (const key of ['mapData', 'validate']) {
-        const prop = resp.getProperty(key);
+        const prop = resp.getProperty((p) => responseKey(p) === key);
         const init = prop?.getInitializer?.();
         if (!init) continue;
         if (init.getKind() === SyntaxKind.ObjectLiteralExpression) {
@@ -299,14 +336,25 @@ export function transformSourceFile(sf) {
           notes.push(`response.${key} with { source } has no equivalent — read the store in the ${key} fn`);
           continue;
         }
-        if (!cfg.getProperty(key)) cfg.addPropertyAssignment({ name: key, initializer: init.getText() });
+        if (cfg.getProperty((p) => responseKey(p) === key)) {
+          notes.push(`response.${key} conflicts with the top-level ${key} — choose one by hand`);
+          continue;
+        }
+        cfg.addPropertyAssignment({ name: key, initializer: init.getText() });
         prop.remove();
         changed = true;
       }
-      const leftover = resp
-        .getProperties()
-        .map((p) => p.getName?.())
-        .filter((n) => n && n !== 'contract' && n !== 'mapData' && n !== 'validate');
+      const leftover = [];
+      for (const prop of resp.getProperties()) {
+        const key = responseKey(prop);
+        if (key === 'format') {
+          if (unsupportedFormat(prop.getInitializer?.())) {
+            notes.push(`response.format must be one of ${RESPONSE_FORMATS.join(', ')}`);
+          }
+        } else if (key && key !== 'contract' && key !== 'mapData' && key !== 'validate') {
+          leftover.push(prop.getName());
+        }
+      }
       if (leftover.length > 0)
         notes.push(`response.${leftover.join(' / response.')} has no equivalent — migrate by hand`);
       if (resp.getProperties().length === 0) {

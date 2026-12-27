@@ -53,7 +53,9 @@ npx effector-refetch-codemod "src/**/*.ts" --dry   # preview, write nothing
 - Migrates the `createJsonQuery` / `createJsonMutation` shape: drops `params: declareParams<T>()`
   (leaving a TODO pointing at the `createJsonQuery<T, Response>` generics), hoists
   `response.mapData` / `response.validate` to the top level (supported inline since 0.17), and
-  flags remaining `response` fields (`status`, sourced `{ source, fn }` forms) for hand-migration.
+  preserves `response.contract` and `response.format` (`json`, `text`, `blob`, `arrayBuffer`).
+  Check TODOs for unsupported literals, conflicting callbacks, `status` and sourced
+  `{ source, fn }` forms. Typecheck formats supplied by variables or calls.
   Unknown imports that end up unreferenced (a dropped `declareParams`) are removed outright.
 - Migrates `@farfetched/atomic-router`: a `chainRoute({ route, ...startChain(q) })` whose result
   is unused becomes `attachToRoute({ route, query })` (imports cleaned up, `attachToRoute` added);
