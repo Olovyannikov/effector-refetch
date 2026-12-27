@@ -1,134 +1,78 @@
 # Offset pagination
 
-`createInfiniteQuery` is cursor-shaped: you hand it a `pageParam` and it hands you the next
-one. An **offset** is just a cursor that happens to be a position in a server-side list — and
-positions move. The moment items are inserted, removed or reordered, the offsets of the pages
-you have not loaded yet point somewhere else than they did a second ago.
-
-Two kinds of movement, with different fixes:
-
-- **The server moved** — somebody else posted, an item was deleted. Nothing local can prevent
-  the skip or the duplicate; dedupe on append and reload when it matters.
-- **You moved it** — an optimistic insert, an item bumped to the top after an update, a local
-  delete. This one is yours to account for, and it is the one that silently corrupts a feed.
+An offset counts positions in the **server list**. If the server returned two pages
+of two items at offsets 0 and 2, the next request starts at 4. Inserting a draft
+or hiding a row locally leaves that position unchanged.
 
 ## Pick the cursor that doesn't drift
 
-The tempting `getNextPageParam` counts what is already loaded:
+Suppose the server still has `i0` through `i6` in order. Counting visible items
+after an edit gives the wrong offset.
 
-```ts
-// ✗ drifts: a local insert makes the feed think it has loaded one more item than the server gave it
-getNextPageParam: ({ allPages }) => {
-  const loaded = allPages.flatMap((p) => p.items).length;
-  return loaded < total ? loaded : null;
-};
-```
+| Local edit                | Visible items | Request using the count | Request using offset 4 |
+| ------------------------- | ------------- | ----------------------- | ---------------------- |
+| Insert a draft at the top | 5             | `i5, i6` skips `i4`     | `i4, i5`               |
+| Remove `i0`               | 3             | `i3, i4` repeats `i3`   | `i4, i5`               |
 
-Derive it from the page params instead — they record what you actually **requested**, which no
-local edit can change:
+This example assumes the API returns exactly `LIMIT` items on every page except
+the last and reports the total number of matching rows. Use
+`lastPageParam + LIMIT` while it is below `lastPage.total`. If the server can
+return shorter intermediate pages, use its next offset or [next URL](/recipes/infinite-query).
 
-```ts
-// ✓ stable: the next offset follows the last requested one
-getNextPageParam: ({ lastPageParam }) => (lastPageParam + SIZE < total ? lastPageParam + SIZE : null);
-```
+Save the model as `offset-feed.ts`.
 
-The difference, on a feed of 2-item pages after one optimistic insert at the top:
-
-| cursor                       | next request | result                      |
-| ---------------------------- | ------------ | --------------------------- |
-| `allPages.flatMap(…).length` | offset **5** | `i5, i6` — **`i4` is lost** |
-| `lastPageParam + SIZE`       | offset **4** | `i4, i5` — correct          |
-
-The counting form is only safe while `$pages` holds exactly what the server returned, which
-stops being true the first time you patch it locally.
-
-## Deduplicating overlapping pages
-
-Even with a stable cursor, a server-side insert can move the last item of one
-page to the start of the next. Create a list keyed by ID for display.
-
-```ts
-const $items = feed.selectItems((page) => page.items, {
-  dedupeBy: (item) => item.id,
-});
-```
-
-The store keeps the first copy in page order. Use `lastPageParam` to calculate
-the next offset. The length of `$items` can shrink as duplicates disappear,
-while the original pages and page params stay available for `refetchAll`.
+<<< @/../examples/offset-feed.ts
 
 ## After a local insert or delete
 
-A local edit shifts every later offset by one. You have three options, in order of how much
-they cost:
-
-**Accept the drift for inserts at the top and reload instead.** The simplest correct thing: let
-the optimistic insert render, then `feed.start(params)` when the user next pulls to refresh.
-One wasted request, no bookkeeping.
-
-**Carry the shift in the cursor.** Keep a counter of local inserts minus deletes and apply it
-where you compute the next offset:
+The `insert` and `remove` events edit loaded pages only. They leave the page count,
+server totals and `$pageParams` intact. Try this with a fixed list in place of the API.
 
 ```ts
-const $localShift = createStore(0)
-  .on(todoInserted, (n) => n + 1)
-  .on(todoDeleted, (n) => n - 1)
-  .reset(feed.start);
+import { createOffsetFeed } from './offset-feed.js';
+
+const rows = Array.from({ length: 7 }, (_, i) => ({ id: 'i' + i }));
+const { feed, insert, remove, $items } = createOffsetFeed(async (offset, limit) => ({
+  items: rows.slice(offset, offset + limit),
+  total: rows.length,
+}));
+
+await feed.startAsync();
+await feed.fetchNextAsync();
+insert({ id: 'draft' }); // or remove('i0')
+await feed.fetchNextAsync();
+
+console.log(feed.$pageParams.getState()); // [0, 2, 4]
+console.log($items.getState().map((item) => item.id)); // draft, i0, i1, i2, i3, i4, i5
 ```
 
-Read it where the offset is built (a `source` store on the page effect, or in your own
-`fetchNext` wrapper) — `getNextPageParam` is a pure callback and must not read stores.
+Keep a page even if the last item on it was removed. If an `update` patch reduces
+three pages to one, `$pageParams` shrinks from `[0, 2, 4]` to `[0]`.
+A subsequent `refetchAll` only reloads that one page.
 
-Use `update` or `optimisticUpdate` to edit existing pages. The infinite query
-recomputes cursors when the changes are confirmed.
+## Deduplicating overlapping pages
 
-```ts
-update({
-  query: feed,
-  on: addTodo,
-  fn: ({ data, result }) => [{ items: [result, ...data[0].items] }, ...data.slice(1)],
-});
-```
+If the **server** inserts a row at the top after returning `i0, i1`, offset 2 now
+returns `i1, i2`. The model uses `selectItems` with `dedupeBy` to show the first
+copy of each ID. Both copies remain in `$pages`, and the next offset is still 4.
 
-Note what that does to `$pageParams`: they are **truncated to the new page count**. Patch a
-3-page window (`pageParams: [0, 2, 4]`) down to one page and the params become `[0]` — so a
-later `refetchAll` reloads one page, not three. Keep the page count stable when you patch, or
-expect the window to shrink with it.
+If the server deletes `i0` instead, offset 2 returns `i3, i4`. Deduplication
+cannot recover the missing `i2`. Reload once the change is visible on the server.
+A counter of local edits cannot tell you when the server applied a change or
+whether it affected the rows before your next offset.
 
 ## `refetchAll` versus `start` on a reordered window
 
-By default `refetchAll` computes subsequent offsets from fresh responses. To replay
-the same offsets on each refresh, set `refetchPageParams: 'stored'` on
-`createInfiniteQuery`. Both modes restore server order after a local reorder.
-Here is an example with stored offsets 0 and 2.
-
-```
-local window:      MOVED, i0, i1, i2, i3
-refetchAll asks:   offset 0, offset 2
-window after:      i0, i1, i2, i3          ← MOVED dropped, server order restored
-```
-
-That is the right behaviour when you want the truth from the server, and the wrong one when the
-user is still looking at their own optimistic edit. Prefer:
-
-- **`refetchAll`** — a background refresh of a window the user has not edited (polling, tag
-  invalidation, reconnect).
-- **`start`** — after a local edit, or after anything that makes the old offsets meaningless (a
-  filter change, a sort change). It resets the window and loads page one, so nothing stale
-  survives.
+- **`feed.refetchAll()`** refreshes up to the number of retained pages, starting
+  at the first retained offset. By default it computes subsequent offsets from
+  fresh responses. Set `refetchPageParams: 'stored'` to replay the saved offsets.
+  A successful refresh replaces the local edits from `update` in this example.
+- **`feed.start()`** loads just offset 0 in this model. Use it to restart after
+  a sort change or when you need rows before the first retained page. If you enable
+  [window caching](/api/pagination), `start` can restore a cached window.
 
 ## When to ask the backend for a cursor
 
-Offsets are a workaround for a list that changes. If the feed is high-churn — a social timeline,
-a notification list, anything with inserts at the top — none of the above fully fixes it: two
-users can always interleave a post between your page requests. A keyset / cursor API
-(`?after=<id>`) makes the page boundary a _value_ rather than a _position_, so later pages stay
-correct no matter what happens before them.
-
-Worth asking for when you see: duplicates across page boundaries under normal use, items
-missing that the user swears existed, or a `getNextPageParam` accumulating correction factors.
-With a cursor the whole page above collapses into:
-
-```ts
-getNextPageParam: ({ lastPage }) => lastPage.nextCursor ?? null;
-```
+For a frequently reordered feed, prefer a server cursor based on a stable sort key
+and a unique ID. Pass the returned cursor to the next request. This lets the server
+continue after a specific row even when earlier positions change.

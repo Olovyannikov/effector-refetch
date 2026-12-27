@@ -14,8 +14,8 @@ const feed = createInfiniteQuery({
   getNextPageParam: ({ lastPage }) => lastPage.nextCursor ?? null, // null/undefined = done
 });
 
-feed.start({ tag: 'cats' });
-feed.fetchNext(); // appends; skips a busy direction or duplicate cursor
+await feed.startAsync({ tag: 'cats' });
+await feed.fetchNextAsync(); // appends; skips a busy direction or duplicate cursor
 feed.refetchAll(); // refreshes the window using fresh cursors
 ```
 
@@ -29,8 +29,8 @@ Exposes `$pages` (= `$data`), `$pageParams`, `$hasNextPage`, `$hasPreviousPage`,
 `getNextPageParam` receives `{ lastPage, allPages, lastPageParam, allPageParams }` and
 returns the next page param, or `null`/`undefined` when there are no more pages.
 
-Offset feeds need a little more care than cursor feeds — local inserts and reorders shift the
-offsets of the pages you have not loaded yet. See [Offset pagination](/recipes/offset-pagination).
+A local edit changes the visible list. As long as the server list stays the same, the next
+offset stays the same too. See [Offset pagination](/recipes/offset-pagination).
 
 ### Inferring the page type
 

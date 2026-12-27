@@ -14,8 +14,8 @@ const feed = createInfiniteQuery({
   getNextPageParam: ({ lastPage }) => lastPage.nextCursor ?? null, // null/undefined = конец
 });
 
-feed.start({ tag: 'cats' });
-feed.fetchNext(); // докидывает; пропускает занятое направление или повторный курсор
+await feed.startAsync({ tag: 'cats' });
+await feed.fetchNextAsync(); // докидывает; пропускает занятое направление или повторный курсор
 feed.refetchAll(); // обновляет окно по новым курсорам
 ```
 
@@ -29,8 +29,8 @@ feed.refetchAll(); // обновляет окно по новым курсора
 `getNextPageParam` получает `{ lastPage, allPages, lastPageParam, allPageParams }` и
 возвращает параметр следующей страницы либо `null`/`undefined`, когда страниц больше нет.
 
-Ленты на офсетах требуют больше внимания, чем курсорные: локальные вставки и перестановки
-сдвигают офсеты ещё не загруженных страниц. См. [Offset-пагинацию](/ru/recipes/offset-pagination).
+Локальная правка меняет видимый список. Пока порядок и состав данных на сервере прежние,
+следующее смещение остаётся тем же. См. [Offset-пагинацию](/ru/recipes/offset-pagination).
 
 ### Вывод типа страницы
 
