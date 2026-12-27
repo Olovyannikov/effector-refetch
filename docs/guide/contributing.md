@@ -108,7 +108,8 @@ Run `pnpm build && pnpm typecheck:recipes`. Both TypeScript compilers check Engl
 Russian examples against the declarations in `dist`. The checks cover
 [authentication](/recipes/auth-barrier), [circuit breakers](/recipes/circuit-breaker),
 [groups and cache](/recipes/groups-and-cache), [list updates](/recipes/list-updates),
-[optimistic updates](/recipes/optimistic), [pagination](/recipes/infinite-query)
+[optimistic updates](/recipes/optimistic), [pagination](/recipes/infinite-query),
+[offset pagination](/recipes/offset-pagination)
 and [GraphQL](/recipes/graphql).
 
 Each `ts` fence is a separate module. The temporary filename identifies the language, recipe

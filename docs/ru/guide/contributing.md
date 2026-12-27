@@ -108,7 +108,8 @@ npx tsx examples/graphql.ts
 примеры на английском и русском по декларациям из `dist`. Проверка охватывает
 [авторизацию](/ru/recipes/auth-barrier), [circuit breaker](/ru/recipes/circuit-breaker),
 [группы и кэш](/ru/recipes/groups-and-cache), [обновление списков](/ru/recipes/list-updates),
-[оптимистические правки](/ru/recipes/optimistic), [пагинацию](/ru/recipes/infinite-query)
+[оптимистические правки](/ru/recipes/optimistic), [пагинацию](/ru/recipes/infinite-query),
+[offset-пагинацию](/ru/recipes/offset-pagination)
 и [GraphQL](/ru/recipes/graphql).
 
 Каждый блок `ts` проверяется отдельно. Имя временного файла содержит язык, рецепт и номер

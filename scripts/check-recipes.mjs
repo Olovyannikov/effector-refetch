@@ -13,6 +13,7 @@ const recipes = [
   'optimistic',
   'list-updates',
   'infinite-query',
+  'offset-pagination',
   'graphql',
 ];
 const dir = mkdtempSync('.recipe-check-');
