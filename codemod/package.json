@@ -27,6 +27,7 @@
   "files": [
     "bin.mjs",
     "transform.mjs",
+    "engine-access.mjs",
     "README.md"
   ],
   "dependencies": {

@@ -1,4 +1,5 @@
 import { Node, Project, QuoteKind, SyntaxKind } from 'ts-morph';
+import { migrateEngineAccess, namespaceMember } from './engine-access.mjs';
 
 const FARFETCHED = '@farfetched/core';
 const TARGET = 'effector-refetch';
@@ -220,6 +221,9 @@ function annotate(stmt, ...messages) {
  *    `retry.otherwise` / `retry.mapParams`) instead of silently migrating them.
  */
 export function transformSourceFile(sf) {
+  const before = sf.getFullText();
+  // An operation may come from another file with no local package import.
+  if (before.includes('__')) migrateEngineAccess(sf, importedName, annotate);
   // Avoid asking TypeScript for symbols in unrelated application files.
   if (
     !sf.getImportDeclarations().some((imp) => {
@@ -227,9 +231,8 @@ export function transformSourceFile(sf) {
       return source === TARGET || source.startsWith('@farfetched/');
     })
   )
-    return false;
-  const before = sf.getFullText();
-  let changed = false;
+    return before !== sf.getFullText();
+  let changed = before !== sf.getFullText();
 
   // 1) validation adapter packages: @farfetched/zod -> effector-refetch (zodContract), …
   for (const imp of sf.getImportDeclarations()) {
@@ -490,7 +493,8 @@ export function transformSourceFile(sf) {
     if (stmt.getKind() !== SyntaxKind.ExpressionStatement) continue;
     const call = stmt.getExpression();
     if (call.getKind() !== SyntaxKind.CallExpression) continue;
-    const name = importedName(call.getExpression());
+    const member = namespaceMember(call.getExpression());
+    const name = member ?? importedName(call.getExpression());
     if (!FOLDABLE.has(name)) continue;
 
     const args = call.getArguments();
@@ -500,6 +504,9 @@ export function transformSourceFile(sf) {
     if (!cfg) continue; // A standalone timeout still needs its positional argument below.
 
     const retained = standalone.get(name);
+    // Namespace calls include migrated engine setters. Keep them at the
+    // original statement and prevent later overrides from moving ahead.
+    if (member) retained.add(cfg);
     if (retained.has(cfg)) continue;
     const existing = cfg.getProperty(name);
     const initializer = inlineOption(name, args);
