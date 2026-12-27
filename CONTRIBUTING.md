@@ -41,10 +41,14 @@ against source with no build step: `npx tsx examples/graphql.ts`.
 1. **Branch off `main`.**
 2. **Write a test.** The suite runs under `fork()` / `allSettled` for scope-safety (no real timers
    or network in unit tests) — mirror the existing tests in `test/`.
-3. **Run the full gate** (the same checks CI enforces):
+3. **Run the workspace checks** and [test the packed core](https://olovyannikov.github.io/effector-refetch/guide/contributing#packed-core).
+
    ```bash
-   pnpm typecheck && pnpm lint && pnpm format:check && pnpm test:coverage && pnpm build && pnpm attw && pnpm size
+   pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
+     pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
+     pnpm typecheck:consumer && pnpm exec attw --pack . && pnpm size
    ```
+
 4. **Add a changeset:** `pnpm changeset` — pick `patch` / `minor` / `major` and write one line. It
    becomes the changelog entry and drives the release. PRs that change `src/` should include one
    (docs-only changes don't need it).
