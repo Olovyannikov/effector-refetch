@@ -32,6 +32,7 @@ const profile = createQuery({ effect: getProfileFx, barrier: auth });
 
 ```ts
 import { sample } from 'effector';
+import { createBarrier } from 'effector-refetch';
 
 const auth = createBarrier({ active: true });
 sample({ clock: authorized, target: auth.unlock });
@@ -44,6 +45,8 @@ sample({ clock: loggedOut, target: auth.lock });
 пользователь может открыть пост 7, пока приложение ещё определяет активный аккаунт.
 
 ```ts
+import { createBarrier, createQuery } from 'effector-refetch';
+
 const session = createBarrier({ active: $accountId.map((id) => id === null) });
 const post = createQuery({
   effect: loadPostFx,
@@ -150,6 +153,8 @@ dataQuery.start(1); // с протухшим токеном: 401 → lock → р
 ## API
 
 ```ts
+import { createBarrier } from 'effector-refetch';
+
 const barrier = createBarrier();
 barrier.lock();
 barrier.unlock();
@@ -166,6 +171,8 @@ barrier.$locked; // Store<boolean>
 или мутации. Чтобы отсоединить барьер, передайте `null`.
 
 ```ts
+import { applyBarrier, createQuery } from 'effector-refetch';
+
 const q = createQuery({ effect: fx, barrier: authBarrier });
 // или после создания:
 applyBarrier(existingQuery, authBarrier);
@@ -178,6 +185,8 @@ applyBarrier(existingQuery, authBarrier);
 эффект (`fx.failData`) — он стреляет на самом первом `401`:
 
 ```ts
+import { sample } from 'effector';
+
 // ✅ срабатывает на первом 401, до планирования ретрая
 sample({ clock: getProfileFx.failData, filter: (e) => e.status === 401, target: authBarrier.lock });
 
@@ -189,21 +198,12 @@ sample({
 });
 ```
 
-HTTP-слой подходит не хуже — лочьте там, где увидели `401`, перед пробросом ошибки. Этот код
-выполняется вне стека вызовов effector, поэтому привяжите вызов к scope:
+Если HTTP-слой сам обрабатывает `401`, вызовите `scopeBind` внутри обработчика эффекта
+**до первого `await`**. После ответа сервера вызовите сохранённую функцию. Тогда блокировка
+сработает в том же скоупе, из которого запустили запрос. Передайте барьер в
+`createProtectedRequestFx(authBarrier)`, а полученный эффект используйте в запросе.
 
-```ts
-import { scopeBind } from 'effector';
-
-async function request(url: string) {
-  const response = await fetch(url);
-  if (response.status === 401) {
-    scopeBind(authBarrier.lock, { safe: true })();
-    throw Object.assign(new Error('Unauthorized'), { status: 401 });
-  }
-  return response.json();
-}
-```
+<<< @/../examples/scoped-request.ts
 
 ## Бесконечные запросы
 
@@ -213,6 +213,8 @@ async function request(url: string) {
 после обновления токена.
 
 ```ts
+import { createInfiniteQuery } from 'effector-refetch';
+
 const feed = createInfiniteQuery({
   effect: fetchPageFx,
   initialPageParam: 0,
@@ -235,7 +237,7 @@ const feed = createInfiniteQuery({
 <template #code>
 
 ```ts
-import { createEffect } from 'effector';
+import { createEffect, scopeBind } from 'effector';
 import { createBarrier, createInfiniteQuery } from 'effector-refetch';
 
 // рефреш выполняется ОДИН раз на блокировку; барьер откроется по его завершении
@@ -246,9 +248,10 @@ const refreshTokenFx = createEffect(async () => {
 const authBarrier = createBarrier({ perform: refreshTokenFx });
 
 const fetchPageFx = createEffect(async ({ pageParam }: { params: void; pageParam: number }) => {
+  const lock = scopeBind(authBarrier.lock, { safe: true });
   await sleep(450);
   if (token !== 'valid') {
-    authBarrier.lock(); // лочим там, где увидели 401 (так же поступил бы HTTP-слой)
+    lock();
     throw new HttpError(401);
   }
   return { items: postsFor(pageParam), next: pageParam < 4 ? pageParam + 1 : null };
@@ -276,8 +279,8 @@ const feed = createInfiniteQuery<void, number, PostsPage, HttpError>({
 параллельные scope — SSR-запросы, тесты — блокируются и освобождаются независимо. Блокировка
 одного scope не мешает остальным.
 
-::: warning Блокировка извне effector
-`lock()`, вызванный из HTTP-слоя, колбэка SDK или любого другого места вне стека вызовов
-effector, попадёт в **бесскоупное** приложение, и scope-запросы его не увидят. Оборачивайте в
-`scopeBind(barrier.lock, { safe: true })` (как выше) или лочьте декларативно через `sample`.
+::: warning Блокировка после await
+Если вызвать `scopeBind` только после `await`, текущий скоуп уже потерян. С опцией
+`safe: true` событие в этом случае попадёт в глобальное состояние. Привяжите событие
+заранее или используйте `sample` с `fx.failData`.
 :::

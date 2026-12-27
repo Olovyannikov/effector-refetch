@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue';
-import { createEffect } from 'effector';
+import { createEffect, scopeBind } from 'effector';
 import { useUnit } from 'effector-vue/composition';
 // import straight from source so the demo needs no build step
 import { createBarrier, createInfiniteQuery } from '../../../../src';
@@ -35,10 +35,10 @@ const refreshTokenFx = createEffect(async () => {
 const authBarrier = createBarrier({ perform: refreshTokenFx });
 
 const fetchPageFx = createEffect(async ({ pageParam }: { params: void; pageParam: number }) => {
+  const lock = scopeBind(authBarrier.lock, { safe: true });
   await sleep(450);
   if (token !== 'valid') {
-    // lock where the 401 is observed — an HTTP layer would do exactly this
-    authBarrier.lock();
+    lock();
     throw new HttpError(401);
   }
   return {

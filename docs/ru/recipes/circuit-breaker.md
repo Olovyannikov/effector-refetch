@@ -54,10 +54,11 @@ sample({ clock: $failures.updates, filter: (n) => n >= THRESHOLD, target: breake
 
 ## На несколько запросов
 
-Разделите один breaker на группу — кормите его объединёнными ошибками и гейтите каждый запрос:
+Для нескольких запросов замените счётчик и `sample` из первого примера общими.
+Оставьте тот же `breaker` и порог `THRESHOLD`.
 
 ```ts
-import { merge } from 'effector';
+import { createStore, merge, sample } from 'effector';
 import { applyBarrier } from 'effector-refetch';
 
 const anyFailure = merge([usersQuery.finished.fail, ordersQuery.finished.fail]);
@@ -65,6 +66,7 @@ const $failures = createStore(0)
   .on(anyFailure, (n) => n + 1)
   .reset([usersQuery.finished.done, ordersQuery.finished.done]);
 
+sample({ clock: $failures.updates, filter: (n) => n >= THRESHOLD, target: breaker.lock });
 [usersQuery, ordersQuery].forEach((q) => applyBarrier(q, breaker));
 ```
 

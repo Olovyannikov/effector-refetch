@@ -28,6 +28,7 @@ jobs:
       - run: node scripts/bench-store-cache.mjs --check
       - run: node scripts/bench-concurrency.mjs --check
       - run: pnpm typecheck:consumer
+      - run: pnpm typecheck:recipes
       - run: pnpm exec attw --pack . # published types resolve under node10 / node16 / bundler
       - run: pnpm size
       - run: node scripts/prepare-packed.mjs "$RUNNER_TEMP/packed"

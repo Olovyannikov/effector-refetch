@@ -53,10 +53,11 @@ recovery). If you need fail-fast, sample `breaker.$locked` into a guard that rej
 
 ## Across several queries
 
-Share one breaker over a group — feed it the merged failures and gate each query:
+For several queries, replace the counter and `sample` from the first example with a shared
+counter and trigger. Keep the same `breaker` and `THRESHOLD`.
 
 ```ts
-import { merge } from 'effector';
+import { createStore, merge, sample } from 'effector';
 import { applyBarrier } from 'effector-refetch';
 
 const anyFailure = merge([usersQuery.finished.fail, ordersQuery.finished.fail]);
@@ -64,6 +65,7 @@ const $failures = createStore(0)
   .on(anyFailure, (n) => n + 1)
   .reset([usersQuery.finished.done, ordersQuery.finished.done]);
 
+sample({ clock: $failures.updates, filter: (n) => n >= THRESHOLD, target: breaker.lock });
 [usersQuery, ordersQuery].forEach((q) => applyBarrier(q, breaker));
 ```
 

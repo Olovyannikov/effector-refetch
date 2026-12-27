@@ -32,6 +32,7 @@ Without a separate store, set the initial lock and control it with events.
 
 ```ts
 import { sample } from 'effector';
+import { createBarrier } from 'effector-refetch';
 
 const auth = createBarrier({ active: true });
 sample({ clock: authorized, target: auth.unlock });
@@ -44,6 +45,8 @@ Keep the public input separate from the account ID. For example, a click on post
 arrive before the app knows which account is active.
 
 ```ts
+import { createBarrier, createQuery } from 'effector-refetch';
+
 const session = createBarrier({ active: $accountId.map((id) => id === null) });
 const post = createQuery({
   effect: loadPostFx,
@@ -149,6 +152,8 @@ dataQuery.start(1); // with an expired token: 401 → lock → refresh → retry
 ## API
 
 ```ts
+import { createBarrier } from 'effector-refetch';
+
 const barrier = createBarrier();
 barrier.lock();
 barrier.unlock();
@@ -165,6 +170,8 @@ Gate a single query without a factory — via the config option, or the `applyBa
 on an already-created query/mutation (pass `null` to detach):
 
 ```ts
+import { applyBarrier, createQuery } from 'effector-refetch';
+
 const q = createQuery({ effect: fx, barrier: authBarrier });
 // or, after creation:
 applyBarrier(existingQuery, authBarrier);
@@ -178,6 +185,8 @@ Drive the lock from the raw effect instead (`fx.failData`), which fires on the v
 `401`:
 
 ```ts
+import { sample } from 'effector';
+
 // ✅ fires on the first 401, before the retry is scheduled
 sample({ clock: getProfileFx.failData, filter: (e) => e.status === 401, target: authBarrier.lock });
 
@@ -189,21 +198,12 @@ sample({
 });
 ```
 
-An HTTP layer works just as well — lock where you see the `401`, before rethrowing. Because
-that code runs outside effector's call stack, bind it to the scope:
+If the HTTP layer handles the `401`, call `scopeBind` inside the effect handler
+**before the first `await`**. Invoke the bound function when the response arrives.
+This locks the same scope that started the request. Call `createProtectedRequestFx(authBarrier)`
+and use the returned effect in your query.
 
-```ts
-import { scopeBind } from 'effector';
-
-async function request(url: string) {
-  const response = await fetch(url);
-  if (response.status === 401) {
-    scopeBind(authBarrier.lock, { safe: true })();
-    throw Object.assign(new Error('Unauthorized'), { status: 401 });
-  }
-  return response.json();
-}
-```
+<<< @/../examples/scoped-request.ts
 
 ## Infinite queries
 
@@ -212,6 +212,8 @@ async function request(url: string) {
 page fetch waits too — that is what replays the `401` page after the refresh.
 
 ```ts
+import { createInfiniteQuery } from 'effector-refetch';
+
 const feed = createInfiniteQuery({
   effect: fetchPageFx,
   initialPageParam: 0,
@@ -234,7 +236,7 @@ the refresh runs once, and the page retry resumes when it opens:
 <template #code>
 
 ```ts
-import { createEffect } from 'effector';
+import { createEffect, scopeBind } from 'effector';
 import { createBarrier, createInfiniteQuery } from 'effector-refetch';
 
 // the refresh runs ONCE per lock; the barrier re-opens when it settles
@@ -245,9 +247,10 @@ const refreshTokenFx = createEffect(async () => {
 const authBarrier = createBarrier({ perform: refreshTokenFx });
 
 const fetchPageFx = createEffect(async ({ pageParam }: { params: void; pageParam: number }) => {
+  const lock = scopeBind(authBarrier.lock, { safe: true });
   await sleep(450);
   if (token !== 'valid') {
-    authBarrier.lock(); // lock where the 401 is observed (an HTTP layer would do this)
+    lock();
     throw new HttpError(401);
   }
   return { items: postsFor(pageParam), next: pageParam < 4 ? pageParam + 1 : null };
@@ -275,9 +278,8 @@ The barrier is fork-safe: both the lock flag and the queue of waiting runs live 
 so concurrent scopes — SSR requests, tests — block and release independently. Locking one
 scope leaves the others running.
 
-::: warning Locking from outside effector
-A `lock()` called from an HTTP layer, an SDK callback or anything else outside effector's
-call stack lands on the **scope-less** app, and scoped queries never see it. Wrap it in
-`scopeBind(barrier.lock, { safe: true })` (as above), or drive the lock declaratively with
-`sample`.
+::: warning Locking after await
+Calling `scopeBind` after `await` is too late to capture the original scope. With
+`safe: true` the event then runs in the global state. Bind the event before waiting
+or use `sample` with `fx.failData`.
 :::

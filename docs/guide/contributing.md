@@ -47,7 +47,7 @@ pnpm install
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
      pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
      node scripts/bench-concurrency.mjs --check &&
-     pnpm typecheck:consumer && pnpm exec attw --pack . && pnpm size
+     pnpm typecheck:consumer && pnpm typecheck:recipes && pnpm exec attw --pack . && pnpm size
    ```
 
 4. Add a changeset: `pnpm changeset` (pick `patch`/`minor`/`major` and write a line — it becomes
@@ -101,6 +101,15 @@ Workflows under `.github/workflows/`:
 | `pr-preview.yml`      | pull_request    | builds the PR docs and uploads them as a downloadable artifact                                  |
 | `pkg-pr-new.yml`      | push / PR       | publishes a canary via pkg.pr.new                                                               |
 | `release-codemod.yml` | manual dispatch | publishes the `effector-refetch-codemod` package (in `codemod/`) to npm                         |
+
+### Recipe checks {#recipe-checks}
+
+Run `pnpm build && pnpm typecheck:recipes`. Both TypeScript compilers check the English
+and Russian [authentication](/recipes/auth-barrier) and [circuit breaker](/recipes/circuit-breaker)
+recipes against the declarations in `dist`. Each `ts` fence is a separate module. The temporary
+filename identifies the language, recipe and opening line. The types of app inputs and values
+from earlier blocks live in `scripts/recipe-context.d.ts`. Both pages about authentication
+include `examples/scoped-request.ts` directly. The `pnpm test` suite checks it in two forks.
 
 ### Core bundle size {#core-size}
 

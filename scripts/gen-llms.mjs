@@ -58,7 +58,12 @@ function urlFor(relPath) {
 const files = walk(DOCS)
   .map((path) => {
     const rel = path.slice(DOCS.length + 1);
-    const body = stripFrontmatter(readFileSync(path, 'utf8')).trim();
+    const body = stripFrontmatter(readFileSync(path, 'utf8'))
+      .trim()
+      // Expand full TypeScript examples included by VitePress in the plain-text guide too.
+      .replace(/^<<< @\/\.\.\/examples\/([\w-]+\.ts)$/gm, (_, file) =>
+        ['```ts', readFileSync(join('examples', file), 'utf8').trimEnd(), '```'].join('\n'),
+      );
     const section = rel.includes('/') ? rel.split('/')[0] : 'root';
     return {
       rel,

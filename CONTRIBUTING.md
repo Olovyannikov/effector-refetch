@@ -47,7 +47,7 @@ against source with no build step: `npx tsx examples/graphql.ts`.
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
      pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
      node scripts/bench-concurrency.mjs --check &&
-     pnpm typecheck:consumer && pnpm exec attw --pack . && pnpm size
+     pnpm typecheck:consumer && pnpm typecheck:recipes && pnpm exec attw --pack . && pnpm size
    ```
 
 4. **Add a changeset:** `pnpm changeset` — pick `patch` / `minor` / `major` and write one line. It

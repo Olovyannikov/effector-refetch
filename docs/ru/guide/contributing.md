@@ -47,7 +47,7 @@ pnpm install
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
      pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
      node scripts/bench-concurrency.mjs --check &&
-     pnpm typecheck:consumer && pnpm exec attw --pack . && pnpm size
+     pnpm typecheck:consumer && pnpm typecheck:recipes && pnpm exec attw --pack . && pnpm size
    ```
 
 4. Добавьте changeset: `pnpm changeset` (выберите `patch`/`minor`/`major` и напишите строку — она
@@ -101,6 +101,16 @@ npx tsx examples/graphql.ts
 | `pr-preview.yml`      | pull_request  | собирает доку PR и грузит её скачиваемым артефактом                                       |
 | `pkg-pr-new.yml`      | push / PR     | публикует канарейку через pkg.pr.new                                                      |
 | `release-codemod.yml` | ручной запуск | публикует пакет `effector-refetch-codemod` (из `codemod/`) в npm                          |
+
+### Проверка рецептов {#recipe-checks}
+
+Выполните `pnpm build && pnpm typecheck:recipes`. Оба компилятора TypeScript проверят
+английскую и русскую версии [авторизации](/ru/recipes/auth-barrier) и
+[автоматического выключателя](/ru/recipes/circuit-breaker) по декларациям из `dist`.
+Каждый блок `ts` проверяется отдельно. Имя временного файла содержит язык, рецепт и номер
+строки с началом блока. Типы данных приложения и переменных из предыдущих блоков заданы
+в `scripts/recipe-context.d.ts`. Пример с HTTP-запросом подключается из
+`examples/scoped-request.ts`. Его поведение в двух скоупах проверяет `pnpm test`.
 
 ### Размер ядра {#core-size}
 
