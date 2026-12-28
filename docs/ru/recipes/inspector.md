@@ -1,46 +1,67 @@
-# effector inspector и логирование
+# Инспекция и логирование запросов
 
-Помимо [визуальных devtools](/ru/api/devtools), effector-refetch дружит с общим
-инструментарием effector — инспектором и любым логгером.
+В [devtools](/ru/api/devtools) можно посмотреть события на временной шкале.
+Чтобы отследить запрос в коде, задайте ему имя и сохраните модель в `users.ts`.
 
-## Именуйте запросы
+<<< @/../examples/users.ts
 
-Дайте запросу `name` (или `debug: true`), чтобы его юниты были подписаны в инспекторе:
+## Инспекция юнитов Effector
 
-```ts
-const todos = createQuery({ effect: fetchTodosFx, name: 'todos' });
-// юниты: todos.start, todos.$data, todos.$status, todos.runFx, todos.inspect.*
-
-const adhoc = createQuery({ effect: fx, debug: true }); // подписаны как query.* без name
-```
-
-## @effector/inspector
+Встроенная функция `inspect` показывает обновления в указанном форке. Фильтр
+по типу юнита и имени запроса оставит в логе такие события, как `users.start` и `users.inspect.run`.
+При `debug: true` без имени префиксом будет `query.`.
 
 ```ts
-import { inspect } from '@effector/inspector';
+import { allSettled, fork } from 'effector';
+import { inspect } from 'effector/inspect';
+import { users } from './users.js';
 
-inspect(); // рендерит инспектор; именованные юниты сгруппированы и читаемы
-```
-
-## Своё логирование через attachQueryLogger
-
-Для безголового логирования (серверные логи, аналитика, своя панель) подпишитесь на поток
-жизненного цикла:
-
-```ts
-import { attachQueryLogger } from 'effector-refetch';
-
-attachQueryLogger(todos, {
-  name: 'todos',
-  handler: (entry) => logger.debug('query', entry),
-  // entry: { query, type, params?, attempt?, error?, durationMs? }
+const scope = fork();
+const stop = inspect({
+  scope,
+  fn({ kind, name }) {
+    if (kind === 'event' && name?.startsWith('users.')) console.debug(kind, name);
+  },
 });
+
+try {
+  await allSettled(users.start, { scope });
+} finally {
+  stop();
+}
 ```
 
-`type` — одно из `start | run | done | fail | aborted | cache-hit | cache-miss | cache-error | retry`.
-Форвардите в breadcrumbs Sentry, свой таймлайн или `console`.
+## Логирование одного запроса или мутации
 
-## Низкоуровневый поток
+По умолчанию `attachQueryLogger` слушает **все скоупы**. На сервере передайте
+`scope` текущего запроса и отпишитесь при его завершении. Метка логгера задаётся
+отдельно от имён юнитов. Обработчик опускает параметры и ошибки, поскольку они
+могут содержать конфиденциальные данные.
 
-Если нужны сырые события effector (например, чтобы завести свой `sample`), используйте
-`query.inspect` — см. [Интроспекцию](/ru/api/introspection).
+```ts
+import { allSettled, fork } from 'effector';
+import { attachQueryLogger } from 'effector-refetch';
+import { users } from './users.js';
+
+const scope = fork();
+const stop = attachQueryLogger(users, {
+  scope,
+  name: 'users',
+  handler: ({ query, type, attempt, durationMs }) => {
+    console.debug({ query, type, attempt, durationMs });
+  },
+});
+
+try {
+  await allSettled(users.start, { scope });
+} finally {
+  stop();
+}
+```
+
+Обычный запрос оставляет в логе `start`, `run` и `done`. Также возможны `retry`,
+`recovered`, `fail`, `aborted`, `cache-hit`, `cache-miss` и `cache-error`.
+`durationMs` показывает время последней попытки конкретного запуска, даже если
+два форка используют одинаковые параметры. При чтении из кэша без `run` замера нет.
+
+Чтобы подключить события к `sample`, используйте [`query.inspect`](/ru/api/introspection).

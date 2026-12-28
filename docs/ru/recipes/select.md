@@ -1,47 +1,49 @@
-# Выбор срезов (select)
+# Выбор части данных
 
-Иногда компоненту нужен только **срез** данных запроса, и ре-рендериться он должен лишь при
-изменении этого среза (в TanStack это `select`). Добавлять ничего не нужно — `$data` запроса это
-обычный стор effector, и нативные примитивы уже это умеют.
+Строке в списке пользователей нужно только одно имя. В React и Vue используйте
+`useStoreMap`, в Solid — `createMemo`. При изменении соседней строки
+селектор может выполниться снова, но компоненту не придётся перерисовываться. Если преобразование нужно **всем**
+потребителям запроса, используйте `mapData`.
 
-::: tip select vs `mapData`
-`mapData` меняет форму данных для **всего запроса** (все потребители видят преобразованное
-значение). Срез — **per-consumer**: каждый компонент выводит свой вид, не трогая запрос. Берите
-`mapData`, когда форма глобальна, и срез — когда локальна.
-:::
+## Выбор имени по ID
 
-## В компоненте — `useStoreMap`
+Сохраните модель в `users.ts`. До загрузки в сторе лежит `null`, а после
+обновления пользователь может исчезнуть из списка. В обоих случаях возвращайте
+`null`. Хук `useStoreMap` в React может пропустить обновление с `undefined`, и на экране
+останется прежнее имя.
 
-`useStoreMap` есть у каждого биндинга: он подписывается на производное значение и обновляется
-только при его реальном изменении.
+<<< @/../examples/users.ts
+
+## React
+
+Вызовите `useUserName(id)` в компоненте. Передайте `id` в `keys`, чтобы при
+смене пропа хук выбрал новую строку, даже если список остался прежним.
+
+<<< @/../examples/react-user-name.ts
+
+## Solid
+
+Вызовите `const name = useUserName(() => props.id)` в компоненте, а в JSX
+читайте значение через `name()`. Функция `createMemo` следит и за данными
+запроса, и за ID.
+
+<<< @/../examples/solid-user-name.ts
+
+## Vue
+
+Вызовите `const name = useUserName(() => props.id)` в `setup`. В коде читайте
+`name.value`, в шаблоне достаточно `name`. Благодаря производному стору
+`useStoreMap` получает массив с первого рендера, до загрузки и после сброса.
+
+<<< @/../examples/vue-user-name.ts
+
+## Вне компонента
+
+Если ID постоянный, создайте производный стор один раз на уровне модуля.
 
 ```ts
-// React — effector-react
-import { useStoreMap } from 'effector-react';
-const name = useStoreMap(userQuery.$data, (u) => u?.name ?? '');
+import { users, userName } from './users.js';
 
-// Solid — effector-solid (возвращает accessor — вызывайте: name())
-import { useStoreMap } from 'effector-solid';
-const name = useStoreMap(userQuery.$data, (u) => u?.name ?? '');
+const adminId = 1;
+export const $adminName = users.$data.map((rows) => userName(rows, adminId));
 ```
-
-```ts
-// Vue — effector-vue/composition (форма с конфигом; возвращает ComputedRef — name.value)
-import { useStoreMap } from 'effector-vue/composition';
-const name = useStoreMap({ store: userQuery.$data, fn: (u) => u?.name ?? '' });
-```
-
-Нужны параметры в ключе селектора (например, взять элемент по id)? Передайте `keys`:
-`useStoreMap({ store, keys: [id], fn: (list, [id]) => list.find((x) => x.id === id) })`
-(React/Solid принимают и короткую форму `useStoreMap(store, fn)`).
-
-## Headless / код модели
-
-Вне компонента выведите стор один раз через `.map` — он обновляется только при изменении среза:
-
-```ts
-const $userName = userQuery.$data.map((u) => u?.name ?? null);
-```
-
-Это тот самый строительный блок, что используют биндинги; создавайте его на уровне модуля (не на
-каждый рендер) и подписывайтесь где угодно.

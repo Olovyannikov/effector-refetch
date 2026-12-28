@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { allSettled, createEffect, createWatch, fork, is } from 'effector';
+import { allSettled, createEffect, createWatch, fork, is, scopeBind } from 'effector';
+import { abortableDeferred, deferredEffect } from './support/harness';
 import {
   attachQueryLogger,
   createJsonQuery,
@@ -186,6 +187,84 @@ describe('attachQueryLogger', () => {
     const doneB = entries.find((e) => e.type === 'done' && e.params === 'b');
     expect(doneA?.durationMs).toBe(200); // from run a's own timestamp, not run b's
     expect(doneB?.durationMs).toBe(300);
+  });
+
+  it('measures identical params in overlapping forks with independent global and scoped clocks', async () => {
+    const work = deferredEffect<number, string>();
+    const query = createQuery({ effect: work.fx });
+    const a = fork();
+    const b = fork();
+    let time = 0;
+    const global: QueryLogEntry[] = [];
+    const local: QueryLogEntry[] = [];
+    const stop = attachQueryLogger(
+      { inspect: query.inspect },
+      {
+        now: () => time,
+        handler: (entry) => global.push(entry),
+      },
+    );
+    const stopLocal = attachQueryLogger(query, {
+      scope: a,
+      now: () => 2 * time,
+      handler: (entry) => local.push(entry),
+    });
+    const first = allSettled(query.start, { scope: a, params: 1 });
+    time = 10;
+    const second = allSettled(query.start, { scope: b, params: 1 });
+    time = 25;
+    work.resolve(0, 'a');
+    await first;
+    stopLocal();
+    time = 40;
+    work.resolve(1, 'b');
+    await second;
+    stop();
+    expect(global.filter((e) => e.type === 'done').map((e) => e.durationMs)).toEqual([25, 30]);
+    expect(local.map((e) => e.type)).toEqual(['start', 'run', 'done']);
+    expect(local[2].durationMs).toBe(50);
+  });
+
+  it('times equal mutation params separately when the second write fails first', async () => {
+    const work = deferredEffect<number, string>();
+    const save = createMutation({ effect: work.fx });
+    const scope = fork();
+    let time = 100;
+    const log: QueryLogEntry[] = [];
+    const stop = attachQueryLogger(save, { scope, now: () => time, handler: (e) => log.push(e) });
+    const write = scopeBind(save.mutateAsync, { scope });
+    const first = write(1);
+    time = 110;
+    const second = write(1);
+    time = 130;
+    work.reject(1, new Error('conflict'));
+    await expect(second).rejects.toThrow('conflict');
+    time = 180;
+    work.resolve(0, 'saved');
+    await first;
+    stop();
+    expect(log.filter((e) => e.type === 'fail' || e.type === 'done').map((e) => e.durationMs)).toEqual([
+      20, 80,
+    ]);
+  });
+
+  it('does not attribute cancelled time to the next cache hit', async () => {
+    const work = abortableDeferred<number, string>();
+    const query = createQuery({ effect: work.fx, cache: true });
+    const scope = fork();
+    let time = 10;
+    const log: QueryLogEntry[] = [];
+    const stop = attachQueryLogger(query, { scope, now: () => time, handler: (e) => log.push(e) });
+    const pending = allSettled(query.refresh, { scope, params: 1 });
+    expect(work.started).toEqual([1]);
+    await allSettled(query.cancel, { scope });
+    await pending;
+    await allSettled(query.cache.write, { scope, params: { params: 1, value: 'cached' } });
+    time = 500;
+    await allSettled(query.start, { scope, params: 1 });
+    stop();
+    expect(log.some((e) => e.type === 'cache-hit')).toBe(true);
+    expect(log.find((e) => e.type === 'done')?.durationMs).toBeUndefined();
   });
 
   it('duration on retry is measured from the last run', async () => {

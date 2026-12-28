@@ -1,46 +1,67 @@
-# effector inspector & logging
+# Inspecting and logging queries
 
-Beyond the [visual devtools](/api/devtools), effector-refetch plays well with the broader
-effector tooling — the inspector and any logger.
+Use [devtools](/api/devtools) for a visual timeline. To trace a request in code,
+give the query a name and save the model as `users.ts`.
 
-## Name your queries
+<<< @/../examples/users.ts
 
-Give each query a `name` (or `debug: true`) so its units show up labelled in the inspector:
+## Inspect Effector units
 
-```ts
-const todos = createQuery({ effect: fetchTodosFx, name: 'todos' });
-// units: todos.start, todos.$data, todos.$status, todos.runFx, todos.inspect.*
-
-const adhoc = createQuery({ effect: fx, debug: true }); // labelled as query.* without a name
-```
-
-## @effector/inspector
+Effector's built-in `inspect` reports updates in the specified fork. Filter by
+event kind and query name to see `users.start` and `users.inspect.run`.
+With `debug: true` and no name, the prefix is `query.`.
 
 ```ts
-import { inspect } from '@effector/inspector';
+import { allSettled, fork } from 'effector';
+import { inspect } from 'effector/inspect';
+import { users } from './users.js';
 
-inspect(); // renders the inspector; named query units are grouped and readable
-```
-
-## Custom logging with attachQueryLogger
-
-For headless logging (server logs, analytics, your own panel), subscribe to the
-lifecycle stream:
-
-```ts
-import { attachQueryLogger } from 'effector-refetch';
-
-attachQueryLogger(todos, {
-  name: 'todos',
-  handler: (entry) => logger.debug('query', entry),
-  // entry: { query, type, params?, attempt?, error?, durationMs? }
+const scope = fork();
+const stop = inspect({
+  scope,
+  fn({ kind, name }) {
+    if (kind === 'event' && name?.startsWith('users.')) console.debug(kind, name);
+  },
 });
+
+try {
+  await allSettled(users.start, { scope });
+} finally {
+  stop();
+}
 ```
 
-`type` is one of `start | run | done | fail | aborted | cache-hit | cache-miss | cache-error | retry`.
-Forward these into Sentry breadcrumbs, a custom timeline, or `console`.
+## Log one query or mutation
 
-## Low-level stream
+`attachQueryLogger` observes **all scopes** by default. On a server, pass the
+request's `scope` and unsubscribe when it finishes. The logger label is separate
+from the query's unit names. This handler omits params and errors, which can
+contain sensitive data.
 
-If you need the raw effector events (e.g. to wire your own `sample`), use
-`query.inspect` — see [Introspection](/api/introspection).
+```ts
+import { allSettled, fork } from 'effector';
+import { attachQueryLogger } from 'effector-refetch';
+import { users } from './users.js';
+
+const scope = fork();
+const stop = attachQueryLogger(users, {
+  scope,
+  name: 'users',
+  handler: ({ query, type, attempt, durationMs }) => {
+    console.debug({ query, type, attempt, durationMs });
+  },
+});
+
+try {
+  await allSettled(users.start, { scope });
+} finally {
+  stop();
+}
+```
+
+A typical request logs `start`, `run` and `done`. Other entries include `retry`,
+`recovered`, `fail`, `aborted`, `cache-hit`, `cache-miss` and `cache-error`.
+`durationMs` measures the last attempt of that execution, even when two forks
+use identical params. A cache hit without a run has no duration.
+
+To wire lifecycle events into `sample`, see [`query.inspect`](/api/introspection).

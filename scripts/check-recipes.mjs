@@ -21,6 +21,8 @@ const recipes = [
   'error-handling',
   'defaults',
   'shared-factory',
+  'select',
+  'inspector',
 ];
 const dir = mkdtempSync('.recipe-check-');
 const files = new Set([resolve('scripts/recipe-context.d.ts')]);

@@ -56,7 +56,7 @@ import {
 import { admit, complete, resume, type Slot } from './engine/scheduler';
 import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { setupPolling } from './engine/polling';
-import { setupIntrospection } from './engine/introspection';
+import { inspected, setupIntrospection } from './engine/introspection';
 
 /** Private feed workers keep their runtime state out of snapshots. */
 export interface WorkerOptions<P, R> {
@@ -1389,17 +1389,17 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({ clock: released, filter: (r) => !!r.next, fn: (r) => r.next!, target: proceed });
   const finishedDone = sample({
     clock: succeeded,
-    fn: ({ params, result }) => ({ params, result }),
+    fn: (run) => inspected(run, { params: run.params, result: run.result }),
     name: evName('finished.done'),
   });
   const finishedRecovered = sample({
     clock: dataRecovered,
-    fn: ({ params, result, originalError }) => ({ params, result, originalError }),
+    fn: (run) => inspected(run, { params: run.params, result: run.result, originalError: run.originalError }),
     name: evName('finished.recovered'),
   });
   const finishedFail = sample({
     clock: rejected,
-    fn: ({ params, error }) => ({ params, error }),
+    fn: (run) => inspected(run, { params: run.params, error: run.error }),
     name: evName('finished.fail'),
   });
   sample({ clock: discarded, fn: ({ params, reason }) => ({ params, reason }), target: aborted });
