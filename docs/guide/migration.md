@@ -164,6 +164,11 @@ use `mapError`, apply the guard before converting it to your public error type.
 Exceptions in `mapParams` and `mapData` now arrive as `MappingError`.
 Use `isMappingError(error)` and inspect `stage` and `cause`.
 
+For [queries and mutations backed by typed effects](/api/queries#effect-errors),
+check for processing failures before reading a domain field such as `error.code`.
+Update explicit `retry.filter` and `fallback` parameter types to include
+`ValidationError` if the operation validates its response.
+
 Use `isRequestError(error)` to narrow the [JSON operation error](/api/http#json-operation-errors) before reading `kind` or `status`.
 
 ### Update state fixtures

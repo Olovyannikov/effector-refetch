@@ -35,7 +35,7 @@ const read = createQuery({
   mapParams: (key: string, n) => key.length + n,
   contract: createContract({ parse: (raw) => Number(raw) }),
   mapData: ({ result }) => result > 0,
-  mapError: ({ error, params }) => ({ key: params, code: error.status }),
+  mapError: ({ error, params }) => ({ key: params, code: 'status' in error ? error.status : 0 }),
   initialData: false,
 });
 type Read = typeof read;
@@ -52,7 +52,7 @@ const empty: DataOf<Read> = null;
 const write = createMutation({
   effect,
   mapData: ({ result }) => result.length,
-  mapError: ({ error }) => error.status,
+  mapError: ({ error }) => ('status' in error ? error.status : 0),
 });
 type Write = typeof write;
 type WriteInput = Check<Equal<ParamsOf<Write>, number>>;

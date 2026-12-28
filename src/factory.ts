@@ -1,8 +1,8 @@
 import { createEvent, is, sample, type EventCallable, type Store, type Unit } from 'effector';
 import { definedOptions } from './defaults';
 import { wireInvalidation, type InvalidationPolicy } from './invalidate';
-import { createQuery } from './create-query';
-import { createMutation } from './create-mutation';
+import { buildQuery, type createQuery } from './create-query';
+import { buildMutation, type createMutation } from './create-mutation';
 import {
   createJsonQuery,
   createJsonMutation,
@@ -141,26 +141,19 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
 
   function factoryQuery<Params, Result, Error = unknown, Mapped = Result>(
     config:
-      | CreateQueryConfig<Params, Result, Error, Mapped>
-      | CreateQueryHandlerConfig<Params, Result, Error, Mapped>,
+      | CreateQueryConfig<Params, Result, Error, Mapped, Result, Error, never>
+      | CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, Error, never>,
   ): Query<Params, Result, Error, Mapped> {
-    // branch so each call hits the matching createQuery overload with full type
-    // checking (a factory config is structurally a subset of a query config)
-    const query =
-      'effect' in config
-        ? createQuery<Params, Result, Error, Mapped>(readOptions(config))
-        : createQuery<Params, Result, Error, Mapped>(readOptions(config));
+    const query = buildQuery<Params, Result, Error, Mapped>(readOptions(config));
     return register(query);
   }
 
   function factoryMutation<Params, Result, Error = unknown, Mapped = Result>(
     config:
-      | CreateMutationConfig<Params, Result, Error, Mapped>
-      | CreateMutationHandlerConfig<Params, Result, Error, Mapped>,
+      | CreateMutationConfig<Params, Result, Error, Mapped, Result, Error, never>
+      | CreateMutationHandlerConfig<Params, Result, Error, Mapped, Result, Error, never>,
   ): Mutation<Params, Result, Error, Mapped> {
-    return 'effect' in config
-      ? createMutation<Params, Result, Error, Mapped>({ ...mutationDefaults, ...definedOptions(config) })
-      : createMutation<Params, Result, Error, Mapped>({ ...mutationDefaults, ...definedOptions(config) });
+    return buildMutation<Params, Result, Error, Mapped>({ ...mutationDefaults, ...definedOptions(config) });
   }
 
   function factoryJsonQuery<P, R, M, E>(config: CreateJsonQueryConfig<P, R, M, R, E>) {

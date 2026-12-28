@@ -37,7 +37,8 @@ const signatureOf = (name, decl) => {
   const calls = decl.getType().getCallSignatures();
   if (!calls.length) return '';
   // Prefer a callable API over a leading inference-only overload.
-  const c = calls.find((call) => !call.getReturnType().isNever()) ?? calls[0];
+  const c =
+    calls.find((call) => !call.getReturnType().isNever() && !call.getReturnType().isUnknown()) ?? calls[0];
   const params = c
     .getParameters()
     .map((p) => p.getValueDeclaration()?.getNameNode?.()?.getText() ?? p.getName())

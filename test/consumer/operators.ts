@@ -2,6 +2,7 @@
 import { createEffect, createStore, type Effect, type Event, type EventCallable, type Store } from 'effector';
 import {
   type QueryInspect,
+  type MappingError,
   type RunStarted,
   type RunSettled,
   applyBarrier,
@@ -184,7 +185,7 @@ expectAssignable<string | null>(useVueQuery(name).errorParams.value);
 expectAssignable<string | null>(useSolidQuery(name).dataParams());
 expectAssignable<string>(useReactQuery(name).data);
 expectAssignable<string>(useSuspenseQuery(name, '1'));
-expectAssignable<string>(useSuspenseQuery<string, User, Failure, string>(name, '1'));
+expectAssignable<string>(useSuspenseQuery<string, User, Failure | MappingError, string>(name, '1'));
 // @ts-expect-error Suspense takes the public key, not the mapped effect params
 useSuspenseQuery(name, 1);
 expectAssignable<boolean>(useReactQuery(name).recovered);
@@ -194,7 +195,7 @@ expectAssignable<string>(useVueQuery(name).data.value);
 expectAssignable<string>(useSolidQuery(name).data());
 
 expectAssignable<Event<RunStarted<string>>>(name.started);
-expectAssignable<Event<RunSettled<string, string, Failure>>>(name.settled);
+expectAssignable<Event<RunSettled<string, string, Failure | MappingError, Failure>>>(name.settled);
 expectAssignable<Event<RunStarted<number>>>(save.started);
 expectAssignable<Event<RunSettled<number, User, Failure>>>(save.settled);
 
@@ -209,7 +210,7 @@ name.settled.watch((outcome) => {
       outcome.result.id;
       break;
     case 'fail':
-      expectAssignable<Failure>(outcome.error);
+      expectAssignable<Failure | MappingError>(outcome.error);
       break;
     case 'skipped':
       expectAssignable<'disabled'>(outcome.reason);
@@ -226,7 +227,7 @@ name.settled.watch((outcome) => {
 
 // Raw effects and public events use different input and output types.
 expectAssignable<Effect<number, User, Failure>>(name.effect);
-expectAssignable<QueryInspect<string, string, Failure>>(name.inspect);
+expectAssignable<QueryInspect<string, string, Failure | MappingError, Failure>>(name.inspect);
 expectAssignable<Promise<User>>(name.effect(1));
 // @ts-expect-error mapParams converts the public string before the raw effect runs
 name.effect('1');
@@ -238,7 +239,7 @@ name.inspect.done.watch(({ params, result }) => {
   // @ts-expect-error inspecting a success yields the mapped name
   result.id;
 });
-name.inspect.fail.watch(({ error }) => expectAssignable<Failure>(error));
+name.inspect.fail.watch(({ error }) => expectAssignable<Failure | MappingError>(error));
 expectAssignable<Effect<number, User, Failure>>(save.effect);
 expectAssignable<QueryInspect<number, User, Failure>>(save.inspect);
 expectAssignable<typeof save.inspect>(save.__.inspect);

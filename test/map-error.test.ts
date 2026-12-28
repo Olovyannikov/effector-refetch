@@ -8,6 +8,8 @@ import {
   createBarrier,
   createContract,
   createMutation,
+  createQueryFactory,
+  isMappingError,
   ValidationError,
 } from '../src';
 
@@ -117,6 +119,62 @@ describe('mapError', () => {
     expect(seen.mock.calls[0]![0]).toBe(mapped);
     expect(seen.mock.calls[0]![1]).toBe(mapped);
     expect(scope.getState(q.$data)).toBe(42);
+  });
+
+  it('passes validation failures from a typed effect to retry, fallback and recovery', async () => {
+    const effect = createEffect<void, number, { code: string }>(async () => -1);
+    const filter = vi.fn(() => false);
+    const fallback = vi.fn(() => 0);
+    const query = createQuery({
+      effect,
+      validate: ({ result }) => result >= 0,
+      retry: { times: 1, filter },
+      fallback,
+    });
+    const scope = fork();
+    const recovered = vi.fn();
+    const failed = vi.fn();
+    createWatch({ unit: query.finished.recovered, scope, fn: recovered });
+    createWatch({ unit: effect.fail, scope, fn: failed });
+    expect(await allSettled(query.startAsync, { scope })).toEqual({ status: 'done', value: 0 });
+    expect(failed).not.toHaveBeenCalled();
+    const original = recovered.mock.calls[0]![0].originalError;
+    expect(original).toBeInstanceOf(ValidationError);
+    expect(filter).toHaveBeenCalledWith(expect.objectContaining({ error: original }));
+    expect(fallback).toHaveBeenCalledWith(expect.objectContaining({ error: original }));
+    expect(scope.getState(query.$error)).toBeNull();
+  });
+
+  it('maps factory input and output failures without retrying the typed effect', async () => {
+    const api = createQueryFactory();
+    const run = vi.fn(async () => -1);
+    const effect = createEffect<void, number, { code: string }>(run);
+    const filter = vi.fn(() => true);
+    const retry = { times: 1, filter };
+    const read = api.createQuery({
+      effect,
+      retry,
+      mapParams: (_key: string) => {
+        throw new Error('invalid key');
+      },
+    });
+    const write = api.createMutation({
+      effect,
+      retry,
+      mapData: () => {
+        throw new Error('invalid result');
+      },
+      mapError: ({ error }) => (isMappingError(error) ? error.stage : error.code),
+    });
+    const scope = fork();
+    const outcome = await allSettled(read.startAsync, { scope, params: 'key' });
+    expect(outcome).toMatchObject({ status: 'fail', value: { name: 'MappingError', stage: 'mapParams' } });
+    expect(scope.getState(read.$error)).toBe(outcome.value);
+    expect(run).not.toHaveBeenCalled();
+    expect(await allSettled(write.mutateAsync, { scope })).toEqual({ status: 'fail', value: 'mapData' });
+    expect(scope.getState(write.$error)).toBe('mapData');
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(filter).not.toHaveBeenCalled();
   });
 
   it('maps HTTP failures and parser failures on reads and writes', async () => {

@@ -164,6 +164,11 @@ export const write = user.setData;
 Исключения из `mapParams` и `mapData` теперь обёрнуты в `MappingError`.
 После проверки `isMappingError(error)` доступны `stage` и `cause`.
 
+В [запросах и мутациях с типизированным эффектом](/ru/api/queries#effect-errors)
+перед чтением полей вроде `error.code` исключите ошибки обработки.
+Если операция проверяет ответ и вы явно указали типы параметров `retry.filter`
+или `fallback`, добавьте в них `ValidationError`.
+
 Перед чтением `kind` или `status` сузьте [тип ошибки JSON-операции](/ru/api/http#json-operation-errors) через `isRequestError(error)`.
 
 ### Обновите ожидаемое состояние в тестах

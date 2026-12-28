@@ -7,9 +7,9 @@ import {
   readRetryAfter,
   RequestError,
 } from './request';
-import { createQuery } from './create-query';
+import { buildQuery } from './create-query';
 import type { Barrier } from './barrier';
-import { createMutation } from './create-mutation';
+import { buildMutation } from './create-mutation';
 import type {
   AbortableEffect,
   CacheConfig,
@@ -446,7 +446,7 @@ export const createJsonQuery: JsonQueryCreator = function createJsonQuery<
     config.name,
   );
 
-  return createQuery<Params, Response, RequestError, Mapped, MappedError>({
+  return buildQuery<Params, Response, RequestError, Mapped, MappedError>({
     effect: effectFx,
     contract: config.response?.contract,
     mapData: config.mapData,
@@ -563,7 +563,7 @@ export const createJsonMutation: JsonMutationCreator = function createJsonMutati
     config.name,
   );
 
-  return createMutation<Params, Response, RequestError, Mapped, MappedError>({
+  return buildMutation<Params, Response, RequestError, Mapped, MappedError>({
     effect: effectFx,
     contract: config.response?.contract,
     mapData: config.mapData,

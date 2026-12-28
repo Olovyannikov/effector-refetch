@@ -1,5 +1,6 @@
+import type { MappingError } from './mapping-error';
 import type { Effect, Event, EventCallable, Store } from 'effector';
-import type { Contract, ParserContract } from './validation';
+import type { Contract, ParserContract, ValidationError } from './validation';
 import type { AbortError } from './abort';
 import type { Barrier } from './barrier';
 
@@ -143,13 +144,23 @@ export interface CacheConfig<Params = unknown> {
   dedupe?: boolean;
 }
 
+// A widened configuration can include both stages. Constructor overloads narrow
+// them for object literals, including calls with explicit type arguments.
+export type ProcessingFailure = ValidationError | MappingError;
+export type Stages<Extra> = (MappingError extends Extra ? unknown : { mapData?: never }) &
+  (ValidationError extends Extra ? unknown : { validate?: never; contract?: never });
+export type ProcessingError<E, Extra> = E | Exclude<Extra, E>;
+// Mapping failures are terminal. An effect can itself throw any E, including MappingError.
+type Recoverable<E, Extra> = ProcessingError<E, Extract<Extra, ValidationError>>;
+
 export interface CreateQueryConfig<
   Params,
   Result,
   Error,
   Mapped = Result,
   Parsed = Result,
-  MappedError = Error,
+  MappedError = ProcessingError<Error, ProcessingFailure>,
+  Extra extends ProcessingFailure = ProcessingFailure,
 > {
   /** Primary input: a real effector Effect (plain or abort-aware). */
   effect: QueryEffect<Params, Result, Error>;
@@ -162,13 +173,13 @@ export interface CreateQueryConfig<
   /** Map a successful result before writing it to $data. */
   mapData?: (ctx: { result: Parsed; params: Params }) => Mapped;
   /** Map raw failures for state, events and async callers. Retry and fallback receive the original. */
-  mapError?: (ctx: { error: Error; params: Params }) => MappedError;
+  mapError?: (ctx: { error: ProcessingError<Error, Extra>; params: Params }) => MappedError;
   /** Validate the response against a schema; failure -> ValidationError. */
   contract?: Contract<Parsed> | ParserContract<Parsed>;
   /** Custom validation: return true/void = ok, false or string[] = invalid. */
   validate?: (ctx: { result: Parsed; params: Params }) => boolean | string[] | void;
 
-  retry?: number | RetryConfig<Error>;
+  retry?: number | RetryConfig<Recoverable<Error, Extra>>;
   cache?: boolean | CacheConfig<Params>;
   /** Accepts a reactive `Store<ConcurrencyStrategy>`, or the object form with a lane `key`. */
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy> | ConcurrencyConfig<Params>;
@@ -188,7 +199,7 @@ export interface CreateQueryConfig<
    * cache (it isn't server truth). Aborts/skips are exempt. A function form receives
    * `{ error, params }`.
    */
-  fallback?: Result | ((ctx: { error: Error; params: Params }) => Result);
+  fallback?: Result | ((ctx: { error: Recoverable<Error, Extra>; params: Params }) => Result);
   /** Preserve referential identity of unchanged parts of the result (fewer re-renders). */
   structuralSharing?: boolean;
   /** Wait for the barrier before mapping params, reading the cache and calling the effect. */
@@ -236,8 +247,9 @@ export interface CreateQueryConfigWithInitial<
   Params,
   Result,
   Error,
-  MappedError = Error,
-> extends CreateQueryConfig<Params, Result, Error, Result, Result, MappedError> {
+  MappedError = ProcessingError<Error, ProcessingFailure>,
+  Extra extends ProcessingFailure = ProcessingFailure,
+> extends CreateQueryConfig<Params, Result, Error, Result, Result, MappedError, Extra> {
   mapData?: undefined;
   initialData: Result;
 }
@@ -248,8 +260,9 @@ export interface CreateQueryConfigWithInitialMapped<
   Result,
   Error,
   Mapped,
-  MappedError = Error,
-> extends CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError> {
+  MappedError = ProcessingError<Error, ProcessingFailure>,
+  Extra extends ProcessingFailure = ProcessingFailure,
+> extends CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError, Extra> {
   mapData: (ctx: { result: Result; params: Params }) => Mapped;
   initialData: Mapped;
 }
@@ -259,8 +272,9 @@ export interface CreateQueryHandlerConfigWithInitial<
   Params,
   Result,
   Error,
-  MappedError = Error,
-> extends CreateQueryHandlerConfig<Params, Result, Error, Result, Result, MappedError> {
+  MappedError = ProcessingError<Error, ProcessingFailure>,
+  Extra extends ProcessingFailure = ProcessingFailure,
+> extends CreateQueryHandlerConfig<Params, Result, Error, Result, Result, MappedError, Extra> {
   mapData?: undefined;
   initialData: Result;
 }
@@ -271,8 +285,9 @@ export interface CreateQueryHandlerConfigWithInitialMapped<
   Result,
   Error,
   Mapped,
-  MappedError = Error,
-> extends CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError> {
+  MappedError = ProcessingError<Error, ProcessingFailure>,
+  Extra extends ProcessingFailure = ProcessingFailure,
+> extends CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError, Extra> {
   mapData: (ctx: { result: Result; params: Params }) => Mapped;
   initialData: Mapped;
 }
@@ -283,8 +298,9 @@ export interface CreateQueryHandlerConfig<
   Error,
   Mapped = Result,
   Parsed = Result,
-  MappedError = Error,
-> extends Omit<CreateQueryConfig<Params, Result, Error, Mapped, Parsed, MappedError>, 'effect'> {
+  MappedError = ProcessingError<Error, ProcessingFailure>,
+  Extra extends ProcessingFailure = ProcessingFailure,
+> extends Omit<CreateQueryConfig<Params, Result, Error, Mapped, Parsed, MappedError, Extra>, 'effect'> {
   handler: (params: Params) => Promise<Result> | Result;
 }
 
@@ -306,8 +322,12 @@ export interface CreateQueryMappedConfig<
   Error,
   Mapped = Result,
   Parsed = Result,
-  MappedError = Error,
-> extends Omit<CreateQueryConfig<Params, Result, Error, Mapped, Parsed, MappedError>, 'effect' | 'cache'> {
+  MappedError = ProcessingError<Error, ProcessingFailure>,
+  Extra extends ProcessingFailure = ProcessingFailure,
+> extends Omit<
+  CreateQueryConfig<Params, Result, Error, Mapped, Parsed, MappedError, Extra>,
+  'effect' | 'cache'
+> {
   effect: QueryEffect<EffectParams, Result, Error>;
   /** Cache key is computed from the *mapped* (effect-level) params. */
   cache?: boolean | CacheConfig<EffectParams>;
@@ -331,9 +351,10 @@ export type CreateQueryMappedHandlerConfig<
   Error = unknown,
   Mapped = Result,
   Parsed = Result,
-  MappedError = Error,
+  MappedError = ProcessingError<Error, ProcessingFailure>,
+  Extra extends ProcessingFailure = ProcessingFailure,
 > = WithMappedHandler<
-  CreateQueryMappedConfig<Params, EffectParams, Src, Result, Error, Mapped, Parsed, MappedError>,
+  CreateQueryMappedConfig<Params, EffectParams, Src, Result, Error, Mapped, Parsed, MappedError, Extra>,
   EffectParams,
   Result
 >;
@@ -652,18 +673,19 @@ export interface CreateMutationConfig<
   Error,
   Mapped = Result,
   Parsed = Result,
-  MappedError = Error,
+  MappedError = ProcessingError<Error, ProcessingFailure>,
+  Extra extends ProcessingFailure = ProcessingFailure,
 > {
   /** Primary input: a real effector Effect (plain or abort-aware). */
   effect: QueryEffect<Params, Result, Error>;
   enabled?: Store<boolean>;
   mapData?: (ctx: { result: Parsed; params: Params }) => Mapped;
-  mapError?: (ctx: { error: Error; params: Params }) => MappedError;
+  mapError?: (ctx: { error: ProcessingError<Error, Extra>; params: Params }) => MappedError;
   /** Validate the response against a schema; failure -> ValidationError. */
   contract?: Contract<Parsed> | ParserContract<Parsed>;
   /** Custom validation: return true/void = ok, false or string[] = invalid. */
   validate?: (ctx: { result: Parsed; params: Params }) => boolean | string[] | void;
-  retry?: number | RetryConfig<Error>;
+  retry?: number | RetryConfig<Recoverable<Error, Extra>>;
   /** Default: 'TAKE_EVERY' — independent mutations should not cancel each other. Accepts a reactive `Store<ConcurrencyStrategy>`, or the object form with a lane `key`. */
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy> | ConcurrencyConfig<Params>;
   /** Gate execution on a barrier (e.g. token refresh). */
@@ -681,8 +703,9 @@ export interface CreateMutationHandlerConfig<
   Error,
   Mapped = Result,
   Parsed = Result,
-  MappedError = Error,
-> extends Omit<CreateMutationConfig<Params, Result, Error, Mapped, Parsed, MappedError>, 'effect'> {
+  MappedError = ProcessingError<Error, ProcessingFailure>,
+  Extra extends ProcessingFailure = ProcessingFailure,
+> extends Omit<CreateMutationConfig<Params, Result, Error, Mapped, Parsed, MappedError, Extra>, 'effect'> {
   handler: (params: Params) => Promise<Result> | Result;
 }
 
@@ -773,16 +796,24 @@ export type ExposedError<Raw, Mapped> = [Mapped] extends [void]
     : Mapped;
 
 // Keep raw transport and public failure types separate at the factory boundary.
-export type QueryOutput<P, R, E, M, ME, Data = M | null, EP = P> = Query<
+export type QueryOutput<P, R, E, M, ME, Data = M | null, EP = P, Extra = never> = Query<
   P,
   R,
-  ExposedError<E, ME>,
+  ExposedError<ProcessingError<E, Extra>, ME>,
   M,
   Data,
   EP,
-  E
+  E,
+  Recoverable<E, Extra>
 >;
-export type MutationOutput<P, R, E, M, ME> = Mutation<P, R, ExposedError<E, ME>, M, E>;
+export type MutationOutput<P, R, E, M, ME, Extra = never> = Mutation<
+  P,
+  R,
+  ExposedError<ProcessingError<E, Extra>, ME>,
+  M,
+  E,
+  Recoverable<E, Extra>
+>;
 
 // ---- type-level helpers ----
 
