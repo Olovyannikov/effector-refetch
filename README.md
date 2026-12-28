@@ -279,30 +279,21 @@ sample({
 
 ### Composing from a shared factory
 
-Bake `baseURL` + headers/auth into a factory once, then declare endpoints in one
-line each — the FSD `shared/api` pattern. `createRequestFactory` here is a small helper you
-write on top of `createRequestFx` (shown in full in the example), not a library export:
+The [request helper](./examples/request-factory.ts) uses `attach` to read HTTP
+headers from the calling scope. It passes the abort signal to `ofetch` and disables
+client retries so the query controls the retry budget.
 
 ```ts
-const createCommonRequestFx = createRequestFactory({
-  baseURL: API_URL,
-  headers: () => ({ 'X-API-KEY': apiKey }),
-});
+import { allSettled, fork } from 'effector';
+import { getProductsQuery, setApiKey } from './examples/shared-factory.js';
 
-export const getProductsQuery = createQuery({
-  effect: createCommonRequestFx<ProductsRequest, Product[]>((params) => ({ url: '/products', params })),
-  cache: { staleAfter: 30_000 },
-});
-concurrency(getProductsQuery, { strategy: 'TAKE_LATEST' });
-
-export const likeProductMutation = createMutation({
-  effect: createInternalRequestFx<number, Product>((id) => ({ url: `/products/${id}/likes`, method: 'PUT' })),
-});
-invalidate({ on: likeProductMutation, refetch: getProductsQuery });
+const scope = fork();
+await allSettled(setApiKey, { scope, params: apiKey });
+await allSettled(getProductsQuery.start, { scope, params: { search: 'phone' } });
 ```
 
-Full runnable version (with the `createRequestFactory` helper, api-key vs bearer
-factories, and product endpoints): [`examples/shared-factory.ts`](./examples/shared-factory.ts).
+The [product model](./examples/shared-factory.ts) uses separate stores for the API
+key and bearer token. Set your own base URL before running it.
 
 ### Real cancellation
 

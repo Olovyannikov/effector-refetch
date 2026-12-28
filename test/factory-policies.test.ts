@@ -85,6 +85,50 @@ describe('factory read and write policies', () => {
     expect(handler).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps all four operations behind their inherited barrier when a wrapper passes undefined', async () => {
+    const barrier = createBarrier({ active: true });
+    const factory = createQueryFactory({ read: { barrier }, write: { barrier } });
+    const handler = vi.fn(() => 1);
+    const fetch = vi.fn(async () => Response.json(1));
+    vi.stubGlobal('fetch', fetch);
+    const operations = [
+      factory.createQuery({ handler, barrier: undefined }),
+      factory.createMutation({ handler, barrier: undefined }),
+      factory.createJsonQuery({ request: { url: '/read' }, barrier: undefined }),
+      factory.createJsonMutation({ request: { url: '/write' }, barrier: undefined }),
+    ];
+    const a = fork();
+    const b = fork();
+    for (const scope of [a, b]) {
+      for (const operation of operations) scopeBind(operation.start, { scope })();
+    }
+    expect(handler).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    await allSettled(barrier.unlock, { scope: a });
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const operation of operations) expect(b.getState(operation.$pending)).toBe(true);
+    await allSettled(barrier.unlock, { scope: b });
+    expect(handler).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+
+  it('inherits optional retry and cache fields but respects explicit zero and false', async () => {
+    const factory = createQueryFactory({ retry: 2, read: { retry: 1, cache: true } });
+    const handler = vi.fn((id: number) => {
+      if (!id) throw new Error('offline');
+      return id;
+    });
+    const inherited = factory.createQuery({ handler, retry: undefined, cache: undefined });
+    const disabled = factory.createQuery({ handler, retry: 0, cache: false });
+    const scope = fork();
+    for (const query of [inherited, disabled]) {
+      handler.mockClear();
+      for (const params of [0, 1, 1]) await allSettled(query.start, { scope, params });
+      expect(handler.mock.calls.flat()).toEqual(query === inherited ? [0, 0, 1] : [0, 1, 1]);
+    }
+  });
+
   it('replaces flat read settings and accepts false and zero at either level', async () => {
     const logout = createEvent();
     const options = {

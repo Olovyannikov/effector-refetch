@@ -1,149 +1,56 @@
-/**
- * Composing endpoints from a shared request factory — FSD `shared/api` style.
- *
- * A base factory bakes in baseURL + headers (api-key / auth token), then each
- * endpoint is one declarative line:
- *
- *     createCommonRequestFx<In, Out>((params) => ({ url, params, method }))
- *
- * wrapped by createQuery / createMutation. This mirrors the pattern from
- * https://github.com/Olovyannikov/FSD-example (shared/api/product/api.ts),
- * but built on effector-refetch's own `createRequestFx`.
- */
-import { ofetch } from 'ofetch';
-import {
-  concurrency,
-  createMutation,
-  createQuery,
-  createRequestFx,
-  invalidate,
-  type RequestContext,
-} from '../src';
+import { createEvent, createStore } from 'effector';
+import { createQueryFactory, invalidate } from 'effector-refetch';
+import { createRequestFactory } from './request-factory.js';
 
-// ---------------------------------------------------------------------------
-// shared/api — the common factory
-// ---------------------------------------------------------------------------
+const baseURL = 'https://example.test/api';
+export const setApiKey = createEvent<string>();
+export const setAuthToken = createEvent<string>();
+const $apiKey = createStore('', { serialize: 'ignore' }).on(setApiKey, (_, key) => key);
+const $authToken = createStore('', { serialize: 'ignore' }).on(setAuthToken, (_, token) => token);
 
-export const HTTP_METHODS = {
-  GET: 'GET',
-  POST: 'POST',
-  PUT: 'PUT',
-  PATCH: 'PATCH',
-  DELETE: 'DELETE',
-} as const;
-type HttpMethod = (typeof HTTP_METHODS)[keyof typeof HTTP_METHODS];
+export const createCommonRequestFx = createRequestFactory(
+  baseURL,
+  $apiKey.map((key) => ({ 'X-API-KEY': key })),
+);
+export const createInternalRequestFx = createRequestFactory(
+  baseURL,
+  $authToken.map((token) => ({ Authorization: `Bearer ${token}` })),
+);
 
-interface RequestDescriptor {
-  url: string;
-  method?: HttpMethod;
-  params?: Record<string, unknown>;
-  body?: unknown;
-}
+type Product = { id: number; slug: string; title: string; likesCount: number };
+type ProductsRequest = { search?: string; limit?: number };
 
-interface FactoryOptions {
-  baseURL: string;
-  /** Computed per request, so auth tokens / api keys stay fresh. */
-  headers?: () => Record<string, string>;
-}
-
-/**
- * Build a preconfigured request-effect factory. The returned function turns an
- * endpoint descriptor into an abort-aware effector effect (real cancellation,
- * normalized RequestError) — ready for `createQuery` / `createMutation`.
- */
-function createRequestFactory(options: FactoryOptions) {
-  return function requestFx<Params = void, Response = unknown>(
-    descriptor: (params: Params) => RequestDescriptor,
-  ) {
-    return createRequestFx<Params, Response>((params: Params, { signal }: RequestContext) => {
-      const { url, method = 'GET', params: query, body } = descriptor(params);
-      return ofetch<Response>(url, {
-        baseURL: options.baseURL,
-        method,
-        query,
-        body: body as Record<string, unknown> | undefined,
-        headers: options.headers?.(),
-        signal,
-      });
-    });
-  };
-}
-
-const API_URL = 'https://api.v2.react-learning.ru';
-
-// shared config (set once at app start)
-let apiKey = '';
-let authToken = '';
-export const setApiKey = (key: string) => {
-  apiKey = key;
-};
-export const setAuthToken = (token: string) => {
-  authToken = token;
-};
-
-/** Public endpoints — authenticate with an API key header. */
-export const createCommonRequestFx = createRequestFactory({
-  baseURL: API_URL,
-  headers: () => ({ 'X-API-KEY': apiKey }),
+const api = createQueryFactory({
+  read: { cache: { staleAfter: 30_000 }, concurrency: 'TAKE_LATEST' },
+  resetOn: setApiKey,
 });
 
-/** Authenticated endpoints — bearer token. */
-export const createInternalRequestFx = createRequestFactory({
-  baseURL: API_URL,
-  headers: () => ({ Authorization: `Bearer ${authToken}` }),
+export const getProductsQuery = api.createQuery({
+  effect: createCommonRequestFx<ProductsRequest, Product[]>((params) => ({ url: '/products', params })),
 });
 
-// ---------------------------------------------------------------------------
-// entities/product — endpoints composed from the shared factories
-// ---------------------------------------------------------------------------
-
-interface Product {
-  id: number;
-  slug: string;
-  title: string;
-  likesCount: number;
-}
-interface ProductsRequest {
-  search?: string;
-  limit?: number;
-}
-
-export const getProductsQuery = createQuery({
-  effect: createCommonRequestFx<ProductsRequest, Product[]>((params) => ({
-    url: '/products',
-    params: { ...params },
-  })),
-  cache: { staleAfter: 30_000 },
-});
-// keystroke-driven search: keep only the latest in-flight request
-concurrency(getProductsQuery, { strategy: 'TAKE_LATEST' });
-
-export const getProductBySlugQuery = createQuery({
+export const getProductBySlugQuery = api.createQuery({
   effect: createCommonRequestFx<string, Product>((slug) => ({
-    url: `/products/by-slug/${slug}`,
+    url: `/products/by-slug/${encodeURIComponent(slug)}`,
   })),
-  cache: true,
   retry: 2,
 });
 
-export const likeProductMutation = createMutation({
+export const likeProductMutation = api.createMutation({
   effect: createInternalRequestFx<number, Product>((id) => ({
     url: `/products/${id}/likes`,
-    method: HTTP_METHODS.PUT,
+    method: 'PUT',
   })),
 });
 
-export const unlikeProductMutation = createMutation({
+export const unlikeProductMutation = api.createMutation({
   effect: createInternalRequestFx<number, { id: number }>((id) => ({
     url: `/products/${id}/likes`,
-    method: HTTP_METHODS.DELETE,
+    method: 'DELETE',
   })),
 });
 
-// likes change the list -> refetch it after either mutation succeeds
-invalidate({ on: [likeProductMutation, unlikeProductMutation], refetch: getProductsQuery });
-
-// Usage (in a component / model):
-//   setApiKey(import.meta.env.VITE_API_KEY);
-//   getProductsQuery.start({ search: 'phone' });
-//   likeProductMutation.mutate(42); // -> getProductsQuery refetches
+invalidate({
+  on: [likeProductMutation, unlikeProductMutation],
+  refetch: [getProductsQuery, getProductBySlugQuery],
+});

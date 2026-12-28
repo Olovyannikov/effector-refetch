@@ -108,6 +108,27 @@ describe('$queryDefaults', () => {
     expect(calls).toBe(3); // no retries in the scope without defaults
   });
 
+  it('preserves undefined fields in a scoped patch and applies zero only to that fork', async () => {
+    const base = { retry: 1, timeout: 5000 };
+    const a = fork({ values: [[$queryDefaults, base]] });
+    const b = fork({ values: [[$queryDefaults, base]] });
+    const calls: string[] = [];
+    const query = createQuery({
+      handler: (name: string) => {
+        calls.push(name);
+        throw new Error('unavailable');
+      },
+    });
+    await allSettled(setQueryDefaults, { scope: a, params: { retry: undefined, timeout: 0 } });
+    expect(a.getState($queryDefaults)).toEqual({ retry: 1, timeout: 0 });
+    await allSettled(query.start, { scope: a, params: 'inherited' });
+    await allSettled(setQueryDefaults, { scope: a, params: { retry: 0 } });
+    await allSettled(query.start, { scope: a, params: 'disabled' });
+    await allSettled(query.start, { scope: b, params: 'other' });
+    expect(b.getState($queryDefaults)).toEqual({ retry: 1, timeout: 5000 });
+    expect(calls).toEqual(['inherited', 'inherited', 'disabled', 'other', 'other']);
+  });
+
   it('setQueryDefaults merges patches', async () => {
     const scope = fork();
     await allSettled(setQueryDefaults, { scope, params: { retry: 2 } });

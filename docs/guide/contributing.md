@@ -111,7 +111,8 @@ Russian examples against the declarations in `dist`. The checks cover
 [optimistic updates](/recipes/optimistic), [pagination](/recipes/infinite-query),
 [offset pagination](/recipes/offset-pagination),
 [dependent queries](/recipes/dependent-queries), [cancellation](/recipes/cancellation),
-[auto-refetch](/recipes/auto-refetch), [error handling](/recipes/error-handling)
+[auto-refetch](/recipes/auto-refetch), [error handling](/recipes/error-handling),
+[factory defaults](/recipes/defaults), [shared request factories](/recipes/shared-factory)
 and [GraphQL](/recipes/graphql).
 
 Each `ts` or `tsx` fence is a separate module. The temporary filename identifies the language, recipe

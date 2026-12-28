@@ -42,8 +42,10 @@ The first applicable value wins in the following order.
 
 Existing flat options keep working. For example, top-level `concurrency` applies
 to reads and writes. Move `TAKE_LATEST` to `read.concurrency` to limit cancellation
-to reads. Inside `read` and `write`, `undefined` keeps the shared setting while
-`false` and `0` override it. The `cache` and `retry` objects are replaced as a whole.
+to reads. An `undefined` field on an operation or in `read` or `write`
+keeps the inherited setting. For example, `barrier: undefined` still waits on the
+factory barrier. Explicit `false` and `0` override inherited values.
+The `cache` and `retry` objects are replaced as a whole.
 Include `purge` in a replacement `cache` object to keep clearing that cache on logout.
 
 ## JSON queries and mutations {#json-factory}
@@ -85,16 +87,20 @@ The mutation still waits for login. Call `addTodo.cancel()` to cancel the write 
 
 ## Make every query poll
 
-The motivating case — one place to give all queries a polling interval:
+Set a shared interval and override it for one query. After each call finishes,
+`stats` waits 30 seconds and `todos` waits five seconds. Use `refetchInterval: 0`
+to turn off polling for an individual query.
 
 ```ts
-const { createQuery } = createQueryFactory({ refetchInterval: 30_000 });
+import { createQueryFactory } from 'effector-refetch';
 
-const stats = createQuery({ effect: fetchStatsFx }); // polls every 30s
-const feed = createQuery({ effect: fetchFeedFx, refetchInterval: 5_000 }); // override to 5s
+const { createQuery } = createQueryFactory({ refetchInterval: 30_000 });
+const stats = createQuery({ effect: fetchStatsFx });
+const todos = createQuery({ effect: fetchTodosFx, refetchInterval: 5_000 });
 ```
 
-See the runnable [`examples/polling.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/polling.ts).
+For a polling query with scoped logging, see
+[`examples/polling.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/polling.ts).
 
 ## Invalidate a group
 
@@ -103,6 +109,8 @@ have run. Use a predicate to narrow the group and the [invalidation options](/ap
 to control eviction and revalidation.
 
 ```ts
+import { createQueryFactory } from 'effector-refetch';
+
 const factory = createQueryFactory({ cache: true });
 const list = factory.createQuery({ effect: fetchTodosFx });
 factory.invalidate({ predicate: (query) => query === list, keys: 'current', revalidate: false });
@@ -120,46 +128,33 @@ Set [`resetOn`](/recipes/groups-and-cache#group-reset) on the factory itself.
 For example, `createQueryFactory({ resetOn: loggedOut })` resets regular and JSON
 queries on logout. Mutations keep their state.
 
-Need different policies per area (e.g. `shared/api` vs `internal/api`)? Just create
-multiple factories.
-
-::: tip Why not a global client?
-effector is decentralized — a god-object `QueryClient` fights that model. A factory gives
-you the same "defaults in one place" ergonomics while every query stays a plain, testable
-effector unit.
-:::
-
 ## Run-time defaults: `$queryDefaults`
 
-The factory works at **creation time**. `$queryDefaults` is a plain store read at
-**run time**, so tests and SSR can change behavior per scope without rebuilding
-queries — fork-correct by construction:
+The factory supplies options when an operation is created. At run time, the query
+reads missing settings from `$queryDefaults` in the current scope. Use `allSettled`
+to patch an existing fork.
 
 ```ts
+import { allSettled, fork } from 'effector';
 import { $queryDefaults, setQueryDefaults } from 'effector-refetch';
-import { fork } from 'effector';
 
-// per-scope: tests / SSR
 const scope = fork({ values: [[$queryDefaults, { timeout: 5_000, retry: 2 }]] });
-
-// or patch the running app (merge semantics)
-setQueryDefaults({ retry: 1 });
+await allSettled(setQueryDefaults, { scope, params: { timeout: 0, retry: undefined } });
 ```
 
-Supported keys: `concurrency`, `retry` (count; delay 0, intermediate errors
-suppressed), `staleAfter` (for cached queries), `timeout`.
+This fork now has no deadline and still allows two retries. Omitted fields and
+`undefined` preserve the previous values. Other forks keep their own settings.
 
-Precedence (highest first):
+Explicit query options, including factory settings and operators, take precedence
+over the store. A setting missing from both falls back to the built-in value.
 
-1. the query's own config — inline option, `Store` option, standalone operator,
-   **including factory defaults** (a factory sets options explicitly at creation);
-2. `$queryDefaults`;
-3. built-ins (`TAKE_LATEST`, no retry, `staleAfter: Infinity`, no timeout).
+| Field         | Built-in query default        |
+| ------------- | ----------------------------- |
+| `concurrency` | `TAKE_LATEST`                 |
+| `retry`       | 0 retries                     |
+| `staleAfter`  | `Infinity` for cached queries |
+| `timeout`     | 0, no deadline                |
 
-An explicit value always opts out of the store — e.g. `timeout: 0` disables the
-deadline even when `$queryDefaults.timeout` is set. Mutations pin
-`concurrency: 'TAKE_EVERY'` at creation, so `$queryDefaults.concurrency` never
-affects them.
-
-The classic use: give every query a retry budget and a deadline in tests without
-touching application code — one `fork` value instead of N query edits.
+Retries use the [default filter](/api/operators#retry). Mutations default to
+`TAKE_EVERY` and ignore `concurrency` and `retry` in `$queryDefaults`.
+For per-scope headers, see the [shared request factory](/recipes/shared-factory).

@@ -1,64 +1,50 @@
 # Общая фабрика запросов
 
-Заложите `baseURL` + заголовки/авторизацию в фабрику один раз, а дальше объявляйте эндпоинты
-одной строкой — паттерн FSD `shared/api`.
+В примере работают две фабрики. Локальная функция `createRequestFactory`
+настраивает HTTP-клиент. Библиотечная [`createQueryFactory`](/ru/recipes/defaults)
+задаёт правила кэширования и параллельного запуска запросов к каталогу.
+
+## Настройка транспорта
+
+Сохраните функцию в файле `request-factory.ts`. Она использует `ofetch` и `attach`
+из Effector. При каждом вызове эффект получает заголовки из текущего скоупа
+и передаёт сигнал отмены в HTTP-клиент. При `retry: false` на клиенте число
+HTTP-попыток определяют настройки запроса.
+
+<<< @/../examples/request-factory.ts
+
+## Описание запросов
+
+Сохраните модель в файле `shared-factory.ts` рядом с функцией. Замените
+базовый URL на адрес своего API. Для чтения каталога используется ключ API,
+для записи — Bearer-токен. Оба стора исключены из `serialize(scope)`.
+
+<<< @/../examples/shared-factory.ts
+
+Для списка действует общее время свежести кэша 30 секунд. Для карточки товара
+разрешены ещё и две повторные попытки. Смена ключа API сбрасывает оба запроса
+и очищает их кэш в текущем скоупе. После установки или снятия лайка кэш обоих
+запросов сбрасывается, а уже запущенные ранее запросы повторяются.
+
+## Начало сессии
+
+Создайте отдельный скоуп для каждой сессии или серверного запроса. До начала
+загрузки задайте ключ и токен в этом скоупе. Если хранить их в переменных
+модуля, параллельные запросы получат последнее записанное значение.
 
 ```ts
-import { ofetch } from 'ofetch';
-import { createRequestFx, createQuery, createMutation, concurrency, invalidate } from 'effector-refetch';
+import { allSettled, fork } from 'effector';
+import { getProductsQuery, setApiKey, setAuthToken } from './shared-factory.js';
 
-const HTTP_METHODS = { GET: 'GET', POST: 'POST', PUT: 'PUT', DELETE: 'DELETE' } as const;
-
-function createRequestFactory(opts: { baseURL: string; headers?: () => Record<string, string> }) {
-  return <Params = void, Response = unknown>(
-    descriptor: (params: Params) => {
-      url: string;
-      method?: string;
-      params?: Record<string, unknown>;
-      body?: unknown;
-    },
-  ) =>
-    createRequestFx<Params, Response>((params, { signal }) => {
-      const { url, method = 'GET', params: query, body } = descriptor(params);
-      return ofetch<Response>(url, {
-        baseURL: opts.baseURL,
-        method,
-        query,
-        body,
-        headers: opts.headers?.(),
-        signal,
-      });
-    });
+export async function openCatalog(apiKey: string, token: string) {
+  const scope = fork();
+  await allSettled(setApiKey, { scope, params: apiKey });
+  await allSettled(setAuthToken, { scope, params: token });
+  await allSettled(getProductsQuery.start, { scope, params: { search: 'phone' } });
+  return scope;
 }
-
-let apiKey = '';
-export const createCommonRequestFx = createRequestFactory({
-  baseURL: API_URL,
-  headers: () => ({ 'X-API-KEY': apiKey }),
-});
-export const createInternalRequestFx = createRequestFactory({
-  baseURL: API_URL,
-  headers: () => ({ Authorization: `Bearer ${token}` }),
-});
 ```
 
-Эндпоинты:
-
-```ts
-export const getProductsQuery = createQuery({
-  effect: createCommonRequestFx<ProductsRequest, Product[]>((params) => ({ url: '/products', params })),
-  cache: { staleAfter: 30_000 },
-});
-concurrency(getProductsQuery, { strategy: 'TAKE_LATEST' });
-
-export const likeProductMutation = createMutation({
-  effect: createInternalRequestFx<number, Product>((id) => ({
-    url: `/products/${id}/likes`,
-    method: HTTP_METHODS.PUT,
-  })),
-});
-
-invalidate({ on: likeProductMutation, refetch: getProductsQuery });
-```
-
-Полный рабочий пример: [`examples/shared-factory.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/shared-factory.ts).
+Используйте возвращённый скоуп и для следующих действий, включая мутации.
+При гидратации нового клиентского скоупа задайте ключ и токен заново.
+В снимке этих значений нет.
