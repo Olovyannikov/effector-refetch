@@ -23,6 +23,8 @@ const recipes = [
   'shared-factory',
   'select',
   'inspector',
+  'file-uploads',
+  'streaming',
 ];
 const dir = mkdtempSync('.recipe-check-');
 const files = new Set([resolve('scripts/recipe-context.d.ts')]);

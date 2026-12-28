@@ -1,42 +1,17 @@
-/**
- * FormData upload as a mutation (multipart/form-data) via createRequestFx.
- *
- * Run: npx tsx examples/form-data.ts
- */
+// Run with npx tsx examples/form-data.ts. The echo endpoint returns its own URL.
 import { allSettled, fork } from 'effector';
-import { createMutation, createRequestFx } from '../src';
+import { createUpload } from './upload.js';
 
-interface UploadResult {
-  url: string;
-  files: Record<string, string>;
-  form: Record<string, string>;
-}
-
-// Build FormData per call. Do NOT set Content-Type — the runtime adds the
-// multipart boundary automatically.
-const uploadFx = createRequestFx<{ file: Blob; name: string; tags: string[] }, UploadResult>(
-  ({ file, name, tags }, { signal }) => {
-    const body = new FormData();
-    body.append('file', file, 'upload.txt');
-    body.append('name', name);
-    tags.forEach((tag) => body.append('tags', tag));
-    return fetch('https://httpbin.org/post', { method: 'POST', body, signal }).then((r) => r.json());
-  },
-);
-
-export const uploadMutation = createMutation({ effect: uploadFx, retry: 1 });
+export const uploadMutation = createUpload('https://httpbin.org/post');
 
 async function main() {
   const scope = fork();
   const file = new Blob(['hello effector-refetch'], { type: 'text/plain' });
-
-  await allSettled(uploadMutation.mutate, {
+  const outcome = await allSettled(uploadMutation.mutateAsync, {
     scope,
-    params: { file, name: 'demo', tags: ['a', 'b'] },
+    params: { file, name: 'demo.txt', tags: ['a', 'b'] },
   });
-
-  console.log('status:', scope.getState(uploadMutation.$status));
-  console.log('echoed form:', scope.getState(uploadMutation.$data)?.form);
+  console.log(outcome.status, outcome.value);
 }
 
-main().catch((e) => console.error('demo failed:', e));
+main().catch((e) => console.error('demo failed', e));
