@@ -98,6 +98,27 @@ produces a `ValidationError`. A throwing lane `key` selects the single lane.
 The `connectQuery` and `invalidate` predicates treat exceptions as `false`.
 :::
 
+## Errors from typed effects {#effect-errors}
+
+With `createQuery({ effect })` or `createMutation({ effect })`, the operation starts
+with the effect's declared error type `E`. Extra options can add failures even
+when the effect succeeds. The same rules apply to factory methods.
+
+| Option                                            | Additional failure | Where it can appear                                                                 |
+| ------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------- |
+| `contract` or `validate`                          | `ValidationError`  | `retry.filter`, query `fallback`, `finished.recovered.originalError` and `mapError` |
+| Query `mapParams` or either operation's `mapData` | `MappingError`     | `mapError`. The operation skips retries and fallback for this failure.              |
+
+The effect itself keeps `E`. Without `mapError`, `$error`, `finished.fail` and
+`ErrorOf` include the applicable failures. A mapper can replace them with a
+public error. Returning `undefined` or throwing preserves the original failure.
+Async callers can also receive `AbortError` on cancellation.
+
+For example, if `E` is `{ code: string }` and a query validates the response,
+check `isValidationError(error)` before reading `error.code`. If `E` is `unknown`,
+the union stays `unknown`. An annotation such as `CreateQueryConfig<P, R, E>`
+allows both stages. Let TypeScript infer the options to keep the narrowest type.
+
 ## Operation types {#operation-types}
 
 Import the helpers as types from `effector-refetch`. Use `typeof user` to derive

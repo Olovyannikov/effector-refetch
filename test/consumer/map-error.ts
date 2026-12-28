@@ -12,6 +12,7 @@ import {
   type ErrorOf,
   type AbortError,
   type RequestError,
+  type ValidationError,
 } from 'effector-refetch';
 import { useQuery } from 'effector-refetch/react';
 
@@ -46,14 +47,17 @@ const mapped = createQuery({
   contract: createContract({ parse: (raw) => Number(raw) }),
   mapData: ({ result }) => result > 0,
   initialData: false,
-  mapError: ({ error, params }) => ({ id: params, code: error.status }),
+  mapError: ({ error, params }) => ({ id: params, code: 'status' in error ? error.status : 0 }),
 });
 type Mapped = Check<Equal<ErrorOf<typeof mapped>, { id: string; code: number }>>;
-type Recovery = { params: string; result: boolean; originalError: Raw };
+type Recovery = { params: string; result: boolean; originalError: Raw | ValidationError };
 type FinishedRecovery = Check<Equal<EventPayload<typeof mapped.finished.recovered>, Recovery>>;
 type InspectedRecovery = Check<Equal<EventPayload<typeof mapped.inspect.recovered>, Recovery>>;
 type SettledRecovery = Check<
-  Equal<Extract<EventPayload<typeof mapped.settled>, { status: 'recovered' }>['originalError'], Raw>
+  Equal<
+    Extract<EventPayload<typeof mapped.settled>, { status: 'recovered' }>['originalError'],
+    Raw | ValidationError
+  >
 >;
 type Data = Check<Equal<StoreValue<typeof mapped.$data>, boolean>>;
 const mutation = createMutation({ effect, mapError: ({ error }) => error.status });

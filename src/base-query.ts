@@ -98,8 +98,8 @@ function resolveOption<T>(value: T | Store<T>): T {
 
 export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result, MappedError = Error>(
   config:
-    | CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError>
-    | CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError>,
+    | CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError, never>
+    | CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError, never>,
   { runtimeOnly = false, readWindow }: WorkerOptions<Params, Result> = {},
 ): QueryOutput<Params, Result, Error, Mapped, MappedError> {
   type PublicError = ExposedError<Error, MappedError>;
