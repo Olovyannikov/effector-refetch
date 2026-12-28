@@ -192,6 +192,7 @@
     "docs:gen": "node scripts/gen-api.mjs && node scripts/gen-llms.mjs",
     "docs:dev": "pnpm docs:gen && vitepress dev docs",
     "docs:build": "pnpm docs:gen && vitepress build docs",
+    "docs:versions": "node scripts/build-docs-versions.mjs && node scripts/check-docs-versions.mjs",
     "docs:preview": "vitepress preview docs",
     "typecheck:tsc": "node ./node_modules/typescript/bin/tsc --noEmit"
   },
