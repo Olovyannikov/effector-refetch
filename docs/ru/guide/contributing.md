@@ -111,7 +111,8 @@ npx tsx examples/graphql.ts
 [оптимистические правки](/ru/recipes/optimistic), [пагинацию](/ru/recipes/infinite-query),
 [offset-пагинацию](/ru/recipes/offset-pagination),
 [зависимые запросы](/ru/recipes/dependent-queries), [отмену запросов](/ru/recipes/cancellation),
-[автообновление](/ru/recipes/auto-refetch), [обработку ошибок](/ru/recipes/error-handling)
+[автообновление](/ru/recipes/auto-refetch), [обработку ошибок](/ru/recipes/error-handling),
+[настройки фабрики](/ru/recipes/defaults), [общую фабрику запросов](/ru/recipes/shared-factory)
 и [GraphQL](/ru/recipes/graphql).
 
 Каждый блок `ts` или `tsx` проверяется отдельно. Имя временного файла содержит язык, рецепт и номер

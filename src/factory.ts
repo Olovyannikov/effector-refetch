@@ -1,4 +1,5 @@
 import { createEvent, is, sample, type EventCallable, type Store, type Unit } from 'effector';
+import { definedOptions } from './defaults';
 import { wireInvalidation, type InvalidationPolicy } from './invalidate';
 import { createQuery } from './create-query';
 import { createMutation } from './create-mutation';
@@ -123,7 +124,7 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
     return query;
   }
 
-  function readOptions<T>(config: T) {
+  function readOptions<T extends object>(config: T) {
     const { read } = defaults;
     return {
       // Preserve the existing flat config passed through to regular queries.
@@ -134,7 +135,7 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
       refetchInterval: read?.refetchInterval ?? defaults.refetchInterval,
       structuralSharing: read?.structuralSharing ?? defaults.structuralSharing,
       enabled: read?.enabled ?? defaults.enabled,
-      ...config,
+      ...definedOptions(config),
     };
   }
 
@@ -158,8 +159,8 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
       | CreateMutationHandlerConfig<Params, Result, Error, Mapped>,
   ): Mutation<Params, Result, Error, Mapped> {
     return 'effect' in config
-      ? createMutation<Params, Result, Error, Mapped>({ ...mutationDefaults, ...config })
-      : createMutation<Params, Result, Error, Mapped>({ ...mutationDefaults, ...config });
+      ? createMutation<Params, Result, Error, Mapped>({ ...mutationDefaults, ...definedOptions(config) })
+      : createMutation<Params, Result, Error, Mapped>({ ...mutationDefaults, ...definedOptions(config) });
   }
 
   function factoryJsonQuery<P, R, M, E>(config: CreateJsonQueryConfig<P, R, M, R, E>) {
@@ -167,7 +168,7 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
   }
 
   function factoryJsonMutation<P, R, M, E>(config: CreateJsonMutationConfig<P, R, M, R, E>) {
-    return createJsonMutation<P, R, M, E>({ ...mutationDefaults, ...config });
+    return createJsonMutation<P, R, M, E>({ ...mutationDefaults, ...definedOptions(config) });
   }
 
   return {

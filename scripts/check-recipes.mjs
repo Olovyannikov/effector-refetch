@@ -19,6 +19,8 @@ const recipes = [
   'cancellation',
   'auto-refetch',
   'error-handling',
+  'defaults',
+  'shared-factory',
 ];
 const dir = mkdtempSync('.recipe-check-');
 const files = new Set([resolve('scripts/recipe-context.d.ts')]);

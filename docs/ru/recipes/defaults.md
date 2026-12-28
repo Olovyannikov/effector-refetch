@@ -42,8 +42,10 @@ const save = api.createJsonMutation<Todo, Todo>({
 Настройки верхнего уровня продолжают работать. Например, `concurrency` на верхнем
 уровне действует и на чтение, и на запись. Если нужно отменять только предыдущие
 запросы на чтение, перенесите `TAKE_LATEST` в `read.concurrency`.
-Внутри `read` и `write` значение `undefined` сохраняет общую настройку, а `false` и
-`0` её заменяют. Объекты `cache` и `retry` заменяются целиком. Если хотите сохранить
+Значение `undefined` в настройках операции, `read` или `write` сохраняет
+унаследованную настройку. Например, при `barrier: undefined` операция по-прежнему
+ждёт открытия барьера фабрики. Явные `false` и `0` заменяют общую настройку.
+Объекты `cache` и `retry` заменяются целиком. Если хотите сохранить
 очистку кеша при выходе, укажите `purge` и в новом объекте `cache`.
 
 ## JSON-запросы и мутации {#json-factory}
@@ -83,18 +85,22 @@ const addTodo = api.createJsonMutation<string, Todo>({
 если вызвать `api.cancel()` до авторизации, ожидающий запрос списка отменится,
 а мутация останется в очереди. Чтобы отменить и запись, вызовите `addTodo.cancel()`.
 
-## Чтобы все запросы поллились
+## Опрос по таймеру
 
-Тот самый кейс — одно место, где всем запросам задаётся интервал поллинга:
+Задайте общий интервал и переопределите его для одного запроса. После завершения
+каждого вызова `stats` ждёт 30 секунд, а `todos` ждёт 5 секунд до следующей загрузки.
+Чтобы отключить таймер, задайте `refetchInterval: 0`.
 
 ```ts
-const { createQuery } = createQueryFactory({ refetchInterval: 30_000 });
+import { createQueryFactory } from 'effector-refetch';
 
-const stats = createQuery({ effect: fetchStatsFx }); // поллит каждые 30с
-const feed = createQuery({ effect: fetchFeedFx, refetchInterval: 5_000 }); // переопределили на 5с
+const { createQuery } = createQueryFactory({ refetchInterval: 30_000 });
+const stats = createQuery({ effect: fetchStatsFx });
+const todos = createQuery({ effect: fetchTodosFx, refetchInterval: 5_000 });
 ```
 
-См. рабочий пример [`examples/polling.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/polling.ts).
+См. пример опроса и логирования в одном скоупе в файле
+[`examples/polling.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/polling.ts).
 
 ## Инвалидация группы
 
@@ -103,6 +109,8 @@ const feed = createQuery({ effect: fetchFeedFx, refetchInterval: 5_000 }); // п
 чтобы управлять очисткой кэша и повторным запуском.
 
 ```ts
+import { createQueryFactory } from 'effector-refetch';
+
 const factory = createQueryFactory({ cache: true });
 const list = factory.createQuery({ effect: fetchTodosFx });
 factory.invalidate({ predicate: (query) => query === list, keys: 'current', revalidate: false });
@@ -120,45 +128,35 @@ factory.invalidate({ predicate: (query) => query === list, keys: 'current', reva
 Например, `createQueryFactory({ resetOn: loggedOut })` сбрасывает обычные и JSON-запросы
 при выходе пользователя. Мутации сохраняют своё состояние.
 
-Нужны разные политики по областям (например, `shared/api` и `internal/api`)? Просто создайте
-несколько фабрик.
+## Настройки во время выполнения — `$queryDefaults`
 
-::: tip Почему не глобальный клиент?
-effector децентрализован — god-object `QueryClient` противоречит модели. Фабрика даёт ту же
-эргономику «дефолты в одном месте», при этом каждый запрос остаётся обычным тестируемым
-юнитом effector.
-:::
-
-## Runtime-дефолты: `$queryDefaults`
-
-Фабрика работает на **этапе создания**. `$queryDefaults` — обычный стор, который читается
-в **момент запуска**, поэтому тесты и SSR меняют поведение per-scope, не пересобирая
-запросы — fork-корректно по построению:
+Фабрика задаёт настройки при создании операций. При запуске запроса оставшиеся
+значения берутся из `$queryDefaults` текущего скоупа. Для изменения настроек
+в существующем скоупе вызовите `setQueryDefaults` через `allSettled`.
 
 ```ts
+import { allSettled, fork } from 'effector';
 import { $queryDefaults, setQueryDefaults } from 'effector-refetch';
-import { fork } from 'effector';
 
-// per-scope: тесты / SSR
 const scope = fork({ values: [[$queryDefaults, { timeout: 5_000, retry: 2 }]] });
-
-// или патч работающего приложения (семантика merge)
-setQueryDefaults({ retry: 1 });
+await allSettled(setQueryDefaults, { scope, params: { timeout: 0, retry: undefined } });
 ```
 
-Поддерживаемые ключи: `concurrency`, `retry` (количество; delay 0, промежуточные ошибки
-подавляются), `staleAfter` (для кэшируемых запросов), `timeout`.
+Теперь в этом скоупе отключён таймаут и по-прежнему разрешены две повторные
+попытки. Пропущенные поля и `undefined` сохраняют прежние значения. Остальные
+скоупы не меняются.
 
-Приоритет (сверху вниз):
+Явные настройки запроса, включая настройки фабрики и операторов, имеют приоритет
+над стором. Если значение не задано и в сторе, применяются встроенные настройки.
 
-1. собственный конфиг query — инлайн-опция, `Store`-опция, standalone-оператор,
-   **включая дефолты фабрики** (фабрика задаёт опции явно при создании);
-2. `$queryDefaults`;
-3. встроенные значения (`TAKE_LATEST`, без ретраев, `staleAfter: Infinity`, без таймаута).
+| Поле          | Встроенное значение для запросов |
+| ------------- | -------------------------------- |
+| `concurrency` | `TAKE_LATEST`                    |
+| `retry`       | 0 повторов                       |
+| `staleAfter`  | `Infinity` для запросов с кэшем  |
+| `timeout`     | 0, без таймаута                  |
 
-Явное значение всегда выключает слой стора — например, `timeout: 0` отключает дедлайн,
-даже если задан `$queryDefaults.timeout`. Мутации фиксируют `concurrency: 'TAKE_EVERY'`
-при создании, так что `$queryDefaults.concurrency` их не трогает.
-
-Классический сценарий: дать всем запросам ретраи и дедлайн в тестах, не касаясь кода
-приложения, — одно значение в `fork` вместо N правок.
+Для повторов действует [стандартный фильтр](/ru/api/operators#retry).
+У мутаций по умолчанию действует `TAKE_EVERY`. Они не наследуют `concurrency`
+и `retry` из `$queryDefaults`. Заголовки для каждого скоупа показаны в
+[примере общей фабрики запросов](/ru/recipes/shared-factory).

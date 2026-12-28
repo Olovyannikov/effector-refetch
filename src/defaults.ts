@@ -22,7 +22,7 @@ import type { ConcurrencyStrategy } from './types';
 export interface QueryDefaults {
   /** Default concurrency strategy for queries that didn't pick one. */
   concurrency?: ConcurrencyStrategy;
-  /** Default retry count (delay 0, all failures, intermediate errors suppressed). */
+  /** Default retry count (default retry filter, zero local delay, intermediate errors suppressed). */
   retry?: number;
   /** Default cache freshness window (ms) for cached queries without `staleAfter`. */
   staleAfter?: number;
@@ -35,9 +35,16 @@ export const $queryDefaults = createStore<QueryDefaults>(
   { name: 'refetch/$queryDefaults', sid: 'er/$queryDefaults' },
 );
 
+// A wrapper may pass optional fields explicitly. Keep zero and false as real overrides.
+export function definedOptions<T extends object>(options: T) {
+  const copy = { ...options };
+  for (const key in copy) if (copy[key] === undefined) delete copy[key];
+  return copy;
+}
+
 /** Merge a patch into `$queryDefaults` (pass `undefined` values to keep, use a fresh fork value to clear). */
 export const setQueryDefaults = createEvent<QueryDefaults>('refetch/setQueryDefaults');
-$queryDefaults.on(setQueryDefaults, (prev, patch) => ({ ...prev, ...patch }));
+$queryDefaults.on(setQueryDefaults, (prev, patch) => ({ ...prev, ...definedOptions(patch) }));
 
 /**
  * Opt a request fork into SSR. No background polling and a finite barrier wait
