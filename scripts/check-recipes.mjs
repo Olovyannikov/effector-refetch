@@ -27,6 +27,8 @@ const recipes = [
   'streaming',
   'ssr-and-testing',
   'router',
+  'vite',
+  'vike',
 ];
 const dir = mkdtempSync('.recipe-check-');
 const files = new Set([resolve('scripts/recipe-context.d.ts')]);
@@ -37,6 +39,13 @@ function extract(recipe, language) {
   const blocks = tokens.filter((token) => token.type === 'fence' && /^tsx?\b/.test(token.info));
   assert.ok(blocks.length, `No TypeScript examples in ${path}`);
   for (const block of blocks) {
+    if (recipe === 'vike') {
+      // The standalone app has its own Vite version. Its test command checks these
+      // sources with both compilers and builds the actual server and client.
+      assert.ok(block.src, 'Include the tested Vike app source in ' + path);
+      assert.match(block.src[0], /\/examples\/vike\/(?:pages\/.*|src\/.*|vite\.config)\.tsx?$/);
+      continue;
+    }
     if (block.src) {
       // A VitePress <<< include is already a source file, shared with the runtime test.
       files.add(block.src[0]);

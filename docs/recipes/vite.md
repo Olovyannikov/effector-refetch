@@ -1,8 +1,8 @@
 # Vite (SPA)
 
-The simplest setup — no SSR, no plugins, no providers required. Queries are plain effector
-units, so a Vite + React/Vue/Solid SPA needs nothing beyond the model itself. Two upgrades are
-worth making from day one though: an **app entry event** and a **scope**.
+In a Vite React app, start the first request from the entry module. React
+can render the loading state straight away. Rendering the component again
+doesn't start a second request.
 
 ```bash
 npm i effector effector-react effector-refetch
@@ -10,36 +10,29 @@ npm i effector effector-react effector-refetch
 
 ## The model
 
-Same shape as every other recipe: entry events in, queries out, components only render.
+Save this as `src/vite-users.ts`. The example expects `GET /api/users` to
+return a JSON array such as `[{"id":1,"name":"Ada"}]`.
 
-```ts
-// src/model.ts
-import { createEvent, sample } from 'effector';
-import { createJsonQuery } from 'effector-refetch';
+<<< @/../examples/vite-users.ts
 
-export const usersQuery = createJsonQuery<void, User[]>({
-  name: 'users',
-  request: { url: '/api/users' }, // relative URLs are fine — it's all browser
-});
+## Start and render in one scope
 
-/** Fired once from the entry point. */
-export const appStarted = createEvent();
-sample({ clock: appStarted, target: usersQuery.start });
-```
+Save the component as `src/vite-app.tsx` and the entry as `src/main.tsx`.
+`scopeBind` starts the model in the same fork that `Provider` passes to
+`useUnit`. The retry button uses `refresh` to bypass the cached result.
 
-## The entry: fork even in a SPA
-
-You don't _have_ to fork in a client-only app — but doing it makes the app testable (the same
-`appStarted` drives integration tests via `allSettled`) and keeps you one step from SSR:
+<<< @/../examples/vite-app.tsx
 
 ```tsx
 // src/main.tsx
-import { allSettled, fork } from 'effector';
+import { scopeBind } from 'effector';
 import { Provider } from 'effector-react';
-import { appStarted } from './model';
+import { createRoot } from 'react-dom/client';
+import { App } from './vite-app.js';
+import { appStarted, createAppScope } from './vite-users.js';
 
-const scope = fork();
-void allSettled(appStarted, { scope });
+const scope = createAppScope();
+scopeBind(appStarted, { scope })();
 
 createRoot(document.getElementById('root')!).render(
   <Provider value={scope}>
@@ -48,27 +41,32 @@ createRoot(document.getElementById('root')!).render(
 );
 ```
 
-Components use `useUnit` as usual — with the `Provider` in place they read the scope
-automatically.
+## Reuse public data across reloads
 
-## Nice extras for a SPA
+For a public directory, change the call to `createAppScope(true)`. The query
+enables caching and sets the freshness window to one minute. The adapter
+keeps entries in browser storage for up to an hour. Installing an adapter
+alone does not enable caching on a query.
 
-- **Persistence across reloads**: point the scope's cache at web storage —
-  `fork({ values: [[$queryCache, localStorageCache({ version: 1, maxAge: 3_600_000 })]] })` —
-  cached queries render instantly on the next visit ([details](/recipes/ssr-and-testing)).
-- **Router integration**: `attachToRoute({ route, query })` starts/resets queries on navigation
-  (atomic-router / @effector/router, [recipe](/recipes/router)).
-- **Devtools**: drop in the [devtools panel](/api/devtools) during development.
-- **No effector plugin needed**: sids only matter when state crosses a boundary
-  (`serialize`/`fork({ values })` between server and client). A pure SPA never serializes, and
-  the library's own stores carry explicit sids anyway.
+For account-specific data keep the default in-memory cache and create a
+new scope when the session changes. See [SSR and testing](/recipes/ssr-and-testing)
+for cache transfer, [routers](/recipes/router) for navigation and
+[devtools](/api/devtools) for inspecting requests.
 
-## Testing bonus
+## Test startup
 
-Because the app boots from an event, an integration test is three lines:
+Override the effect in a test fork. `allSettled` waits for the work started
+by the event before you read the result.
 
 ```ts
-const scope = fork();
-await allSettled(appStarted, { scope });
-expect(scope.getState(usersQuery.$status)).toBe('done');
+import { allSettled, fork } from 'effector';
+import { expect, it } from 'vitest';
+import { appStarted, usersQuery } from './vite-users.js';
+
+it('loads the directory on startup', async () => {
+  const users = [{ id: 1, name: 'Ada' }];
+  const scope = fork({ handlers: [[usersQuery.effect, () => users]] });
+  await allSettled(appStarted, { scope });
+  expect(scope.getState(usersQuery.$data)).toEqual(users);
+});
 ```

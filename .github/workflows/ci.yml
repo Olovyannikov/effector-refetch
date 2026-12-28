@@ -29,6 +29,8 @@ jobs:
       - run: node scripts/bench-concurrency.mjs --check
       - run: pnpm typecheck:consumer
       - run: pnpm typecheck:recipes
+      - run: pnpm -C examples/vike install --frozen-lockfile
+      - run: pnpm -C examples/vike test
       - run: pnpm exec attw --pack . # published types resolve under node10 / node16 / bundler
       - run: pnpm size
       - run: node scripts/prepare-packed.mjs "$RUNNER_TEMP/packed"

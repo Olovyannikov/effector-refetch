@@ -47,7 +47,9 @@ pnpm install
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
      pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
      node scripts/bench-concurrency.mjs --check &&
-     pnpm typecheck:consumer && pnpm typecheck:recipes && pnpm exec attw --pack . && pnpm size
+     pnpm typecheck:consumer && pnpm typecheck:recipes &&
+     pnpm -C examples/vike install --frozen-lockfile && pnpm -C examples/vike test &&
+     pnpm exec attw --pack . && pnpm size
    ```
 
 4. Add a changeset: `pnpm changeset` (pick `patch`/`minor`/`major` and write a line — it becomes
@@ -115,13 +117,23 @@ Russian examples against the declarations in `dist`. The checks cover
 [factory defaults](/recipes/defaults), [shared request factories](/recipes/shared-factory),
 [selecting slices](/recipes/select), [logging](/recipes/inspector),
 [file uploads](/recipes/file-uploads), [streaming](/recipes/streaming),
-[SSR and testing](/recipes/ssr-and-testing), [routers](/recipes/router)
+[SSR and testing](/recipes/ssr-and-testing), [routers](/recipes/router), [Vite](/recipes/vite)
 and [GraphQL](/recipes/graphql).
 
 Each `ts` or `tsx` fence is a separate module. The temporary filename identifies the language, recipe
 and opening line. The types of app inputs and values from earlier blocks live in
 `scripts/recipe-context.d.ts`. Relative imports resolve next to the included files in
 `examples/`. Run `pnpm test` to check the examples with local responses.
+
+The [Vike example](/recipes/vike) uses a separate version of Vite. After building
+the library, run the following commands. Both TypeScript versions check the
+app sources included in the docs. Vike then builds the app and the tests
+exercise server rendering for list and detail pages.
+
+```bash
+pnpm -C examples/vike install --frozen-lockfile
+pnpm -C examples/vike test
+```
 
 ### Core bundle size {#core-size}
 

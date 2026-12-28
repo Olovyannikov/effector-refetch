@@ -1,8 +1,8 @@
 # Vite (SPA)
 
-Самый простой сетап — без SSR, плагинов и провайдеров. Запросы — обычные effector-юниты,
-поэтому Vite + React/Vue/Solid SPA не требует ничего сверх самой модели. Но два апгрейда стоит
-сделать с первого дня: **входной ивент приложения** и **scope**.
+В приложении на Vite и React запустите первый запрос из точки входа.
+React сразу покажет индикатор загрузки. Повторный рендер компонента
+не отправит второй запрос.
 
 ```bash
 npm i effector effector-react effector-refetch
@@ -10,36 +10,29 @@ npm i effector effector-react effector-refetch
 
 ## Модель
 
-Та же форма, что и в остальных рецептах: входные ивенты, запросы, компоненты только рендерят.
+Сохраните код в `src/vite-users.ts`. В примере `GET /api/users` возвращает
+JSON-массив вида `[{"id":1,"name":"Ada"}]`.
 
-```ts
-// src/model.ts
-import { createEvent, sample } from 'effector';
-import { createJsonQuery } from 'effector-refetch';
+<<< @/../examples/vite-users.ts
 
-export const usersQuery = createJsonQuery<void, User[]>({
-  name: 'users',
-  request: { url: '/api/users' }, // относительные URL ок — всё в браузере
-});
+## Запуск и рендер в одном скоупе
 
-/** Вызывается один раз из точки входа. */
-export const appStarted = createEvent();
-sample({ clock: appStarted, target: usersQuery.start });
-```
+Сохраните компонент в `src/vite-app.tsx`, а точку входа в `src/main.tsx`.
+Через `scopeBind` модель запускается в том же форке, который `Provider`
+передаёт в `useUnit`. Кнопка повтора вызывает `refresh` в обход кэша.
 
-## Точка входа: fork даже в SPA
-
-В клиентском приложении форкать _не обязательно_ — но это делает приложение тестируемым (тот же
-`appStarted` гоняет интеграционные тесты через `allSettled`) и оставляет один шаг до SSR:
+<<< @/../examples/vite-app.tsx
 
 ```tsx
 // src/main.tsx
-import { allSettled, fork } from 'effector';
+import { scopeBind } from 'effector';
 import { Provider } from 'effector-react';
-import { appStarted } from './model';
+import { createRoot } from 'react-dom/client';
+import { App } from './vite-app.js';
+import { appStarted, createAppScope } from './vite-users.js';
 
-const scope = fork();
-void allSettled(appStarted, { scope });
+const scope = createAppScope();
+scopeBind(appStarted, { scope })();
 
 createRoot(document.getElementById('root')!).render(
   <Provider value={scope}>
@@ -48,27 +41,31 @@ createRoot(document.getElementById('root')!).render(
 );
 ```
 
-Компоненты используют `useUnit` как обычно — с `Provider` они читают scope автоматически.
+## Публичные данные после перезагрузки
 
-## Полезные бонусы для SPA
+Для общедоступного справочника замените вызов на `createAppScope(true)`.
+Настройка `cache` включает кэширование и задаёт срок свежести в одну минуту.
+Адаптер хранит запись в браузере до часа. Установка одного только адаптера
+не включает кэширование запроса.
 
-- **Персистентность между перезагрузками**: направьте кэш scope в web storage —
-  `fork({ values: [[$queryCache, localStorageCache({ version: 1, maxAge: 3_600_000 })]] })` —
-  закэшированные запросы рендерятся мгновенно при следующем визите
-  ([подробнее](/ru/recipes/ssr-and-testing)).
-- **Интеграция с роутером**: `attachToRoute({ route, query })` стартует/сбрасывает запросы при
-  навигации (atomic-router / @effector/router, [рецепт](/ru/recipes/router)).
-- **Devtools**: подключите [панель devtools](/ru/api/devtools) на время разработки.
-- **Effector-плагин не нужен**: sid важны, только когда состояние пересекает границу
-  (`serialize`/`fork({ values })` между сервером и клиентом). Чистое SPA ничего не сериализует,
-  а сториз самой библиотеки и так несут явные sid.
+Для данных конкретного пользователя оставьте кэш в памяти и создавайте
+новый скоуп при смене сессии. См. [перенос кэша](/ru/recipes/ssr-and-testing),
+[интеграцию с роутерами](/ru/recipes/router) и [devtools](/ru/api/devtools).
 
-## Бонус для тестов
+## Тест запуска
 
-Поскольку приложение стартует с ивента, интеграционный тест — три строки:
+Подмените эффект в тестовом форке. Перед чтением результата `allSettled`
+дождётся завершения работы, запущенной событием.
 
 ```ts
-const scope = fork();
-await allSettled(appStarted, { scope });
-expect(scope.getState(usersQuery.$status)).toBe('done');
+import { allSettled, fork } from 'effector';
+import { expect, it } from 'vitest';
+import { appStarted, usersQuery } from './vite-users.js';
+
+it('loads the directory on startup', async () => {
+  const users = [{ id: 1, name: 'Ada' }];
+  const scope = fork({ handlers: [[usersQuery.effect, () => users]] });
+  await allSettled(appStarted, { scope });
+  expect(scope.getState(usersQuery.$data)).toEqual(users);
+});
 ```
