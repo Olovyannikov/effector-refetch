@@ -36,9 +36,9 @@ const files = new Set([resolve('scripts/recipe-context.d.ts')]);
 const bundled = new Set(['src/api/refetch.gen.ts']);
 const generator = 'openapi-ts.config.ts';
 
-function extract(recipe, language) {
+function extract(recipe, language, section = 'recipes') {
   const sources = ['interop', 'openapi'].includes(recipe) ? bundled : files;
-  const path = resolve(language === 'en' ? 'docs' : 'docs/ru', 'recipes', recipe + '.md');
+  const path = resolve(language === 'en' ? 'docs' : 'docs/ru', section, recipe + '.md');
   const tokens = md.parse(readFileSync(path, 'utf8'), { path });
   const blocks = tokens.filter((token) => token.type === 'fence' && /^tsx?\b/.test(token.info));
   assert.ok(blocks.length, `No TypeScript examples in ${path}`);
@@ -68,6 +68,9 @@ function extract(recipe, language) {
 }
 
 try {
+  const migration = extract('migration', 'en', 'guide');
+  assert.deepEqual(extract('migration', 'ru', 'guide'), migration, 'Migration examples differ');
+  console.log(`guide/migration: ${migration.length} examples per language`);
   for (const recipe of recipes) {
     const examples = extract(recipe, 'en');
     assert.deepEqual(extract(recipe, 'ru'), examples, `Example sources differ for ${recipe}`);

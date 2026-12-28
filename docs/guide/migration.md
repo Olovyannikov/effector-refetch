@@ -1,5 +1,7 @@
 # Migration
 
+Already using the library? Start with [upgrading from 0.27.x](#engine-access).
+
 ## Codemod (automated)
 
 A codemod handles the mechanical parts — rewriting imports and folding the standalone operators
@@ -67,14 +69,9 @@ pointing to your files.
 If `query` comes from another module, the operators stay at the call site.
 Here is the output for `timeout as limit` and `applyBarrier`.
 
-```ts
-import { createBarrier, applyBarrier, timeout as limit } from 'effector-refetch';
-import { query, $unauthorized } from './model';
+Save this as `migration-operators.ts` alongside the [unread count model](#recovery).
 
-const auth = createBarrier({ active: $unauthorized });
-applyBarrier(query, auth);
-limit(query, 5000);
-```
+<<< @/../examples/migration-operators.ts
 
 The store blocks requests while `$unauthorized` is true. Keep `active` as written.
 When the duration comes from a variable, the codemod keeps `limit(query, after)`
@@ -85,7 +82,12 @@ Review spreads and options passed through a variable. Check
 `keepFresh({ automatically })`. Convert time strings like `'5min'` to milliseconds.
 Review the diff, format and typecheck the result.
 
-### Upgrading from 0.27.x {#engine-access}
+## Upgrading from 0.27.x {#engine-access}
+
+The codemod helps with renamed methods. Review retries, fallback subscribers
+and persisted state separately before deploying the new version.
+
+### Replace internal setters
 
 Run the repository CLI on the model files and their consumers together so it can resolve
 imported operations. For queries and mutations, including JSON operations, it replaces
@@ -123,6 +125,101 @@ return values. Old setters returned `void`, while operators return the operation
 Search for remaining `.__` accesses in wrappers, dynamic lookups and files outside the
 glob. Infinite queries have a separate API. Typecheck writes to seeded queries because
 the public events enforce the store's exact data type.
+
+### Review retries and response handling
+
+- **Reads.** A retry count covers transient failures. To retry a failed contract or
+  `validate` check on a read, opt in with `retry.filter`. A custom filter replaces
+  the default selection. Check your HTTP statuses and network errors too.
+- **Writes.** Mutations no longer inherit retries from `createQueryFactory` or
+  `$queryDefaults`. Set `retry` on each mutation that is safe to repeat.
+  Use only one of `mutation.start` and `mutation.mutate` in the same list of
+  targets. Each call now submits a separate operation.
+- **JSON.** Include `null` in the response type and contract for HTTP 204 or 205.
+  A body read or JSON decoding failure after a successful response stops retries.
+  A failed validation after a successful JSON write also stops retries.
+  Schema adapters now return decoded values. Remove any duplicate conversion
+  in `mapData` or use an `isData` contract to keep the raw value.
+
+### Handle fallback separately {#recovery}
+
+An unread count of zero can mean either an empty inbox or an unavailable count.
+Listen to `finished.done` for confirmed results and `finished.recovered` for
+fallbacks. A fallback still resolves `startAsync` and sets `$status` to `'done'`.
+It no longer fires `finished.success` or starts a dependent `connectQuery`.
+Handle `'recovered'` in `finished.finally` too.
+Supply the raw response to `fallback`. The query still applies the contract,
+validation and `mapData` to that value.
+
+Save this example as `migration-model.ts`. Import the [barrier setup](#barriers-and-timeouts)
+once at startup so the first read waits for sign-in. If the server returns `-1`,
+validation fails once despite `retry: 1`. The UI can show `0` with `$recovered`
+set to `true`. The next valid count clears that flag.
+
+<<< @/../examples/migration-model.ts
+
+Replace `as ValidationError` casts with `isValidationError(error)` before
+reading `validationErrors`. The example checks the original failure. If you
+use `mapError`, apply the guard before converting it to your public error type.
+Exceptions in `mapParams` and `mapData` now arrive as `MappingError`.
+Use `isMappingError(error)` and inspect `stage` and `cause`.
+
+### Update state fixtures
+
+If a test constructs a complete `QueryState`, add these fields to the initial
+fixture. For later states, use `dataParams` and `errorParams` for the inputs
+that produced the visible data and error. `params` is the input for replay.
+A blocked call counts toward `inFlight` while `fetching` stays false.
+
+```ts
+import type { QueryState } from 'effector-refetch';
+
+type State = QueryState<number, string, Error>;
+const initialFields = {
+  dataParams: null,
+  errorParams: null,
+  inFlight: 0,
+  fetching: false,
+  recovered: false,
+} satisfies Pick<State, 'dataParams' | 'errorParams' | 'inFlight' | 'fetching' | 'recovered'>;
+```
+
+### Check cache, SSR and UI behavior
+
+- Give each operation a stable, unique `name` for hydration across builds.
+  Use the same name on the server and client. Retire old persisted snapshots
+  and change the storage prefix when migrating persistent caches. To share
+  entries across compatible queries, use the same adapter and `cache.namespace`.
+- Set `$queryServer` to `true` in each server fork to suppress polling. To transfer
+  automatic cache entries as well, opt in with `cache: { serialize: true }`.
+- After `setData` or `updateData`, the next read can fetch the edited key again.
+  Invalidate other affected keys explicitly.
+- `refetchAll` follows fresh cursors by default and drops the remaining pages
+  when a cursor disappears. For fixed offsets, set `refetchPageParams: 'stored'`
+  to replay the previous page parameters.
+- `useSuspenseQuery` schedules automatic starts in a microtask. In tests, wait
+  for the request to start before resolving or cancelling it. Siblings with
+  different parameters can load concurrently.
+
+### Check existing call sites
+
+- On queries and mutations, replace `__.effect` with `effect` and `__.inspect` with `inspect`.
+  The deprecated aliases still reference the same objects.
+- For regular queries, replace `query.__.setData` and `query.__.updateData` with
+  [`query.setData` and `query.updateData`](/api/queries#scoped-writes).
+  When `initialData` rules out `null`, use `typeof query` or the exact data type as
+  the fifth `Query` parameter. A nullable annotation would allow unsafe writes.
+- Locked barriers now delay `mapParams`, cache reads and `prefetch`. For an offline-first
+  view, opt in with `createNetworkBarrier({ allowOfflineCache: true })`. For authentication,
+  [include the account in your cache key](/recipes/auth-barrier#cache-entries-for-different-accounts).
+- For `startAsync` and `mutateAsync`, replace message matching with
+  [`isAbortError(error)` and `error.reason`](/api/queries#async-abort).
+  If you annotate these effects explicitly, use `Effect<Params, Data, E | AbortError>`
+  with the operation's error type `E`, or infer the type from the operation.
+- Cached `start` and `startAsync` calls now [share overlapping reads](/api/queries#sharing-reads)
+  by default. To preserve the previous behavior, replace `cache: true` with
+  `cache: { dedupe: false }` or pass `{ dedupe: false }` to `cache(query, …)`.
+  Existing explicit `true` and `false` settings keep their meaning.
 
 ## From farfetched
 
@@ -166,20 +263,3 @@ Pre-1.0 the API may still change between minor versions; breaking changes are ca
 in the changelog. Notable so far:
 
 - Web-storage cache adapters take an **options object** now: `localStorageCache({ version, maxAge })` (previously a prefix string).
-- On queries and mutations, replace `__.effect` with `effect` and `__.inspect` with `inspect`.
-  The deprecated aliases still reference the same objects.
-- For regular queries, replace `query.__.setData` and `query.__.updateData` with
-  [`query.setData` and `query.updateData`](/api/queries#scoped-writes).
-  When `initialData` rules out `null`, use `typeof query` or the exact data type as
-  the fifth `Query` parameter. A nullable annotation would allow unsafe writes.
-- Locked barriers now delay `mapParams`, cache reads and `prefetch`. For an offline-first
-  view, opt in with `createNetworkBarrier({ allowOfflineCache: true })`. For authentication,
-  [include the account in your cache key](/recipes/auth-barrier#cache-entries-for-different-accounts).
-- For `startAsync` and `mutateAsync`, replace message matching with
-  [`isAbortError(error)` and `error.reason`](/api/queries#async-abort).
-  If you annotate these effects explicitly, use `Effect<Params, Data, E | AbortError>`
-  with the operation's error type `E`, or infer the type from the operation.
-- Cached `start` and `startAsync` calls now [share overlapping reads](/api/queries#sharing-reads)
-  by default. To preserve the previous behavior, replace `cache: true` with
-  `cache: { dedupe: false }` or pass `{ dedupe: false }` to `cache(query, …)`.
-  Existing explicit `true` and `false` settings keep their meaning.

@@ -1,5 +1,7 @@
 # Миграция
 
+Если вы уже используете библиотеку, начните с [инструкции по обновлению с 0.27.x](#engine-access).
+
 ## Кодмод (автоматически)
 
 Кодмод берёт на себя механическую часть — переписывает импорты и сворачивает standalone-операторы
@@ -62,14 +64,9 @@ export const count = createJsonQuery({
 Если `query` импортирован из другого модуля, вызовы остаются на месте.
 Например, для `timeout as limit` и `applyBarrier` результат выглядит так.
 
-```ts
-import { createBarrier, applyBarrier, timeout as limit } from 'effector-refetch';
-import { query, $unauthorized } from './model';
+Ниже модуль `migration-operators.ts` для [примера со счётчиком](#recovery).
 
-const auth = createBarrier({ active: $unauthorized });
-applyBarrier(query, auth);
-limit(query, 5000);
-```
+<<< @/../examples/migration-operators.ts
 
 Стор `$unauthorized` блокирует запросы, пока в нём `true`. Заменять `active` на
 `perform` не нужно. Если длительность задана переменной, кодмод оставляет
@@ -80,7 +77,12 @@ limit(query, 5000);
 ручной проверки. Строки времени вроде `'5min'` переведите в миллисекунды.
 После миграции запустите форматтер и проверку типов.
 
-### Обновление с 0.27.x {#engine-access}
+## Обновление с 0.27.x {#engine-access}
+
+Кодмод поможет заменить устаревшие методы. Перед развёртыванием новой версии
+отдельно проверьте повторы, подписки на запасные данные и сохранённое состояние.
+
+### Замените внутренние методы настройки
 
 Запускайте CLI из репозитория сразу для файлов с моделями и кода, который их использует.
 Так кодмод сможет найти объявления импортированных операций. В запросах и мутациях,
@@ -121,47 +123,89 @@ export const write = user.setData;
 отдельный API. Запустите проверку типов для запросов с `initialData`, поскольку
 публичные события записи учитывают точный тип данных стора.
 
-## С farfetched
+### Проверьте повторы и обработку ответа
 
-Модель близка, поэтому большая часть кода переносится напрямую. Главный сдвиг: **приносите
-свой эффект**, а inline-опции доступны наравне с операторами.
+- **Чтение.** Число повторов относится к временным сбоям. Если при чтении нужно
+  повторить запрос после ошибки контракта или `validate`, задайте `retry.filter`.
+  Свой фильтр заменяет стандартный. Учтите в нём нужные HTTP-статусы и сетевые ошибки.
+- **Запись.** Мутации больше не наследуют повторы от `createQueryFactory` и
+  `$queryDefaults`. Задайте `retry` отдельно для каждой мутации, которую безопасно
+  повторять. В одном списке целей оставьте только один из двух вызовов,
+  `mutation.start` или `mutation.mutate`. Каждый вызов запускает отдельную операцию.
+- **JSON.** Для HTTP 204 и 205 добавьте `null` в тип ответа и контракт.
+  Если после успешного ответа не удалось прочитать тело или разобрать JSON,
+  повторы прекращаются. То же происходит при ошибке валидации после успешной
+  записи через JSON. Адаптеры схем теперь возвращают преобразованные значения.
+  Уберите повторное преобразование из `mapData` или сохраните исходное значение
+  с помощью контракта `isData`.
 
-| farfetched                             | effector-refetch                                                                                  |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `createQuery({ handler })`             | `createQuery({ effect })` (или `{ handler }`)                                                     |
-| `createJsonQuery({ ... })`             | `createJsonQuery({ request, response })`                                                          |
-| `createJsonMutation({ ... })`          | `createJsonMutation({ request, response })`                                                       |
-| `retry(query, { times, delay })`       | `retry(query, …)` **или** inline `createQuery({ retry })`                                         |
-| `cache(query, { ... })`                | `cache(query, …)` **или** inline `createQuery({ cache })`                                         |
-| `concurrency(query, { strategy })`     | `concurrency(query, …)` **или** inline `createQuery({ concurrency })`                             |
-| `timeout(query, { after })`            | `timeout(query, ms)` **или** inline `createQuery({ timeout })`                                    |
-| `keepFresh(query, { triggers })`       | `keepFresh(query, { source, triggers })`                                                          |
-| `connectQuery({ source, fn, target })` | идентично                                                                                         |
-| `createMutation`                       | `createMutation` (+ алиас `mutate`)                                                               |
-| `createBarrier` / `applyBarrier`       | `createBarrier` / `applyBarrier` (или inline `createQuery({ barrier })`)                          |
-| `@farfetched/atomic-router`            | `attachToRoute({ route, query })` (структурно)                                                    |
-| потребители / источники `@@trigger`    | каждый query/mutation реализует `@@trigger`; `keepFresh` его потребляет                           |
-| контракты                              | `zodContract` / `runtypesContract` / `ioTsContract` / `standardSchemaContract` / `createContract` |
-| `finished.{success,failure,skip}`      | те же имена (`success`/`failure` — алиасы `done`/`fail`; `skip` — на гейте `enabled`)             |
-| `$data / $error / $status / $pending`  | те же имена                                                                                       |
+### Обработайте запасные данные отдельно {#recovery}
 
-Заметные отличия:
+Нулевой счётчик непрочитанных писем может означать, что писем нет или что
+счётчик недоступен. Подпишитесь на `finished.done` для подтверждённых результатов
+и на `finished.recovered` для запасных. При подстановке запасного значения
+`startAsync` по-прежнему завершается успешно, а `$status` становится `'done'`.
+При этом событие `finished.success` больше не срабатывает, а `connectQuery`
+не запускает зависимый запрос. В `finished.finally` обработайте статус `'recovered'`.
+В `fallback` передайте данные в формате исходного ответа. К ним по-прежнему
+применяются контракт, валидация и `mapData`.
 
-- Query оборачивает **реальный эффект** (`query.effect`), видимый в devtools.
-- Отмена реальная для эффектов из `createRequestFx` (AbortSignal), а не только discard.
-- Настройки `concurrency.strategy`, `retry.times`, `cache.staleAfter`, `timeout` и `debounce` принимают стор как при создании запроса, так и в [операторах](/ru/api/operators#настройки-в-скоупе). Опция `enabled` также принимает стор. В `createJsonQuery` и `createJsonMutation` можно передать стор для `url`, `query`, `body` и `headers`.
-- `useUnit(query)` работает напрямую в React и Vue через `@@unitShape`.
+Сохраните пример в `migration-model.ts`. При запуске приложения один раз
+подключите [модуль с барьером](#барьеры-и-таимауты), чтобы первый запрос дождался
+авторизации. Если сервер вернёт `-1`, валидация завершится ошибкой без повтора
+даже при `retry: 1`. Интерфейс сможет показать `0` с признаком `$recovered`.
+Следующий корректный ответ сбросит этот признак.
 
-Чего пока нет (в сравнении с farfetched): полная sourced-поверхность на _каждом_ поле (мы делаем
-sourced поля декларативного HTTP + выборочный конфиг) и именно адаптеры superstruct / typed-contracts.
-См. [roadmap](https://github.com/Olovyannikov/effector-refetch/blob/main/ROADMAP.md).
+<<< @/../examples/migration-model.ts
 
-## Внутри 0.x
+Замените приведение `as ValidationError` на проверку `isValidationError(error)`
+перед чтением `validationErrors`. В примере проверяется исходная ошибка. Если
+используете `mapError`, проверьте ошибку до преобразования в публичный тип.
+Исключения из `mapParams` и `mapData` теперь обёрнуты в `MappingError`.
+После проверки `isMappingError(error)` доступны `stage` и `cause`.
 
-До 1.0 API ещё может меняться между минорными версиями; ломающие изменения отмечаются в
-changelog. Из заметного:
+### Обновите ожидаемое состояние в тестах
 
-- Адаптеры web-storage теперь принимают **объект опций**: `localStorageCache({ version, maxAge })` (раньше — строку-префикс).
+Если тест собирает полный объект `QueryState` вручную, добавьте эти поля
+в начальное состояние. В следующих состояниях `dataParams` и `errorParams`
+содержат параметры, которые привели к текущим данным и ошибке. `params`
+используется для повторного запуска. Пока вызов ждёт барьер, он уже входит
+в `inFlight`, а `fetching` остаётся равным `false`.
+
+```ts
+import type { QueryState } from 'effector-refetch';
+
+type State = QueryState<number, string, Error>;
+const initialFields = {
+  dataParams: null,
+  errorParams: null,
+  inFlight: 0,
+  fetching: false,
+  recovered: false,
+} satisfies Pick<State, 'dataParams' | 'errorParams' | 'inFlight' | 'fetching' | 'recovered'>;
+```
+
+### Проверьте кэш, SSR и интерфейс
+
+- Для гидратации между сборками задайте каждой операции уникальное стабильное
+  `name`. На сервере и клиенте имена должны совпадать. При обновлении исключите
+  старые снимки из гидратации и смените префикс постоянного кэша. Чтобы
+  совместимые запросы использовали общие записи, задайте им одинаковые
+  адаптер и `cache.namespace`.
+- В каждом серверном скоупе задайте для `$queryServer` значение `true`, чтобы отключить
+  поллинг. Для переноса записей автоматического кэша дополнительно укажите
+  `cache: { serialize: true }`.
+- После `setData` или `updateData` следующее чтение изменённого ключа может
+  снова вызвать запрос. Остальные затронутые ключи инвалидируйте явно.
+- По умолчанию `refetchAll` использует свежие курсоры и отбрасывает оставшиеся
+  страницы, если курсор исчез. Для фиксированных смещений задайте
+  `refetchPageParams: 'stored'`, чтобы повторно использовать прежние параметры страниц.
+- `useSuspenseQuery` планирует автоматический запуск в микрозадаче. В тестах
+  дождитесь начала запроса перед его завершением или отменой. Соседние компоненты
+  с разными параметрами могут загружать данные параллельно.
+
+### Проверьте существующие вызовы
+
 - В запросах и мутациях замените `__.effect` на `effect`, а `__.inspect` на `inspect`.
   Старые пути помечены как устаревшие и пока ссылаются на те же объекты.
 - В обычных запросах замените `query.__.setData` и `query.__.updateData` на
@@ -179,3 +223,45 @@ changelog. Из заметного:
   [объединяются](/ru/api/queries#sharing-reads). Чтобы сохранить прежнее поведение,
   замените `cache: true` на `cache: { dedupe: false }` или передайте
   `{ dedupe: false }` в `cache(query, …)`. Явные настройки `true` и `false` работают как раньше.
+
+## С farfetched
+
+Модель близка, поэтому большая часть кода переносится напрямую. Главный сдвиг: **приносите
+свой эффект**, а inline-опции доступны наравне с операторами.
+
+| farfetched                             | effector-refetch                                                                                                                            |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createQuery({ handler })`             | `createQuery({ effect })` (или `{ handler }`)                                                                                               |
+| `createJsonQuery({ ... })`             | `createJsonQuery({ request, response })`                                                                                                    |
+| `createJsonMutation({ ... })`          | `createJsonMutation({ request, response })`                                                                                                 |
+| `retry(query, { times, delay })`       | `retry(query, …)` **или** inline `createQuery({ retry })`                                                                                   |
+| `cache(query, { ... })`                | `cache(query, …)` **или** inline `createQuery({ cache })`                                                                                   |
+| `concurrency(query, { strategy })`     | `concurrency(query, …)` **или** inline `createQuery({ concurrency })`                                                                       |
+| `timeout(query, { after })`            | `timeout(query, ms)` **или** inline `createQuery({ timeout })`                                                                              |
+| `keepFresh(query, { triggers })`       | `keepFresh(query, { source, triggers })`                                                                                                    |
+| `connectQuery({ source, fn, target })` | идентично                                                                                                                                   |
+| `createMutation`                       | `createMutation` (+ алиас `mutate`)                                                                                                         |
+| `createBarrier` / `applyBarrier`       | `createBarrier` / `applyBarrier` (или inline `createQuery({ barrier })`)                                                                    |
+| `@farfetched/atomic-router`            | `attachToRoute({ route, query })` (структурно)                                                                                              |
+| потребители / источники `@@trigger`    | каждый query/mutation реализует `@@trigger`; `keepFresh` его потребляет                                                                     |
+| контракты                              | `zodContract` / `runtypesContract` / `ioTsContract` / `superstructContract` / `typedContract` / `standardSchemaContract` / `createContract` |
+| `finished.{success,failure,skip}`      | те же имена (`success`/`failure` — алиасы `done`/`fail`; `skip` — на гейте `enabled`)                                                       |
+| `$data / $error / $status / $pending`  | те же имена                                                                                                                                 |
+
+Заметные отличия:
+
+- Query оборачивает **реальный эффект** (`query.effect`), видимый в devtools.
+- Отмена реальная для эффектов из `createRequestFx` (AbortSignal), а не только discard.
+- Настройки `concurrency.strategy`, `retry.times`, `cache.staleAfter`, `timeout` и `debounce` принимают стор как при создании запроса, так и в [операторах](/ru/api/operators#настройки-в-скоупе). Опция `enabled` также принимает стор. В `createJsonQuery` и `createJsonMutation` можно передать стор для `url`, `query`, `body` и `headers`.
+- `useUnit(query)` работает напрямую в React и Vue через `@@unitShape`.
+
+Чего пока нет (в сравнении с farfetched): полная sourced-поверхность на _каждом_ поле (мы делаем
+sourced поля декларативного HTTP + выборочный конфиг).
+См. [roadmap](https://github.com/Olovyannikov/effector-refetch/blob/main/ROADMAP.md).
+
+## Внутри 0.x
+
+До 1.0 API ещё может меняться между минорными версиями; ломающие изменения отмечаются в
+changelog. Из заметного:
+
+- Адаптеры web-storage теперь принимают **объект опций**: `localStorageCache({ version, maxAge })` (раньше — строку-префикс).
