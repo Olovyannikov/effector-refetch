@@ -2,149 +2,163 @@
 
 ## Polling — `refetchInterval`
 
-Refetch on a timer while the query is started and enabled:
+The timer starts when a call finishes. If a request takes two seconds and the
+interval is five seconds, the next request starts seven seconds after the first.
+Retries belong to the same call. The next poll uses `refresh` with the last
+params and bypasses the cache.
 
 ```ts
-const stats = createQuery({ effect: fetchStatsFx, refetchInterval: 5000 }); // every 5s
+import { createStore } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const $pollMs = createStore(5_000);
+const stats = createQuery({ effect: fetchStatsFx, refetchInterval: $pollMs });
 stats.start();
 ```
 
-After each settle (success or failure) the query waits `refetchInterval` ms, then
-`refresh`es with the last params (bypassing cache). It's paused while `$enabled` is
-`false`, stops on `reset`, and is fork-correct (each scope polls independently). The
-interval can be reactive — pass a `Store<number>` and change it live (e.g. faster while
-a tab is active):
-
-```ts
-createQuery({ effect: fx, refetchInterval: $pollMs });
-```
+Set the interval to zero or disable the query to pause polling. Each fork manages
+its own timer. `cancel` clears the current timer and keeps the last result.
+`reset` also clears the result and returns to `initial`.
 
 ## On window focus / reconnect
 
-Opt-in, browser-only, tree-shakeable:
+These browser listeners refresh a query that has already run and is enabled.
+Pass the fork that owns the query. Omit the second argument for an app without
+scopes. Call `dispose` when the component unmounts.
 
 ```ts
 import { refetchOnWindowFocus, refetchOnReconnect } from 'effector-refetch';
 
-const stop1 = refetchOnWindowFocus(userQuery);
-const stop2 = refetchOnReconnect(userQuery);
-// call stop1() / stop2() to detach
-```
+const stopFocus = refetchOnWindowFocus(userQuery, scope);
+const stopReconnect = refetchOnReconnect(userQuery, scope);
 
-Both refetch with the query's last params, only if it has run and is enabled. Without a
-scope they read the no-scope store (single-client app); pass a `scope` as the second
-argument to run the trigger fork-correctly. Safe to call on every component mount — the
-effector wiring is created once per query, unsubscribe removes only the DOM listener.
+export function dispose() {
+  stopFocus();
+  stopReconnect();
+}
+```
 
 ## Offline / network mode
 
-`createNetworkBarrier()` is a [barrier](/recipes/auth-barrier) that **locks while the browser is
-offline** and unlocks on reconnect. Gate queries with it and their runs pause when the connection
-drops, then resume automatically when it returns — no per-query wiring:
+Save this example as `stats-query.ts`. It polls a dashboard counter and uses
+`null` to signal unavailable data after a failure. See
+[retry and fallback](/recipes/error-handling#poll-recovery) for the timeline.
+
+<<< @/../examples/stats-query.ts
+
+A [network barrier](/recipes/auth-barrier) holds new requests while offline.
+A waiting request stays pending until reconnect or cancellation. Losing the
+connection does not stop a request already sent. Use `network.$online` to
+display the current connection state.
 
 ```ts
-import { createNetworkBarrier, refetchOnReconnect } from 'effector-refetch';
+import { fork, scopeBind } from 'effector';
+import { createNetworkBarrier } from 'effector-refetch';
+import { createStatsQuery } from './stats-query.js';
 
-const offline = createNetworkBarrier();
+const scope = fork();
+const network = createNetworkBarrier({ scope });
+const stats = createStatsQuery(network);
+const start = scopeBind(stats.start, { scope });
+const cancel = scopeBind(stats.cancel, { scope });
 
-const userQuery = createQuery({ effect: fetchUserFx, barrier: offline });
-// or apply it to a whole group: createQueryFactory({ barrier: offline })
+start();
 
-offline.$online; // Store<boolean> — drive an "offline" banner
-refetchOnReconnect(userQuery); // optional: also refresh already-loaded data
-offline.stop(); // detach the online/offline listeners on teardown
+export function dispose() {
+  cancel();
+  network.stop();
+}
 ```
 
-A run started while offline sits in `pending` (the effect body isn't entered) until the network
-returns. Browser-only — on the server the barrier stays open (online).
+Here the barrier releases waiting work on reconnect. A separate
+`refetchOnReconnect` listener would request another refresh. On teardown,
+cancel any waiting work before calling `network.stop()`, which only removes listeners.
 
-By default, the network barrier also pauses cache reads. To show cached data offline,
-use `createNetworkBarrier({ allowOfflineCache: true })`. Cache misses and background
-revalidation still wait for reconnect. Only use this option for data available offline.
-
-In a scoped app (`@effector/next`, any `fork()` setup) pass the scope — the `online`/`offline`
-listeners fire outside effector's call stack, so otherwise the lock lands on the scope-less app
-and the forked queries keep running:
-
-```ts
-const offline = createNetworkBarrier({ scope });
-```
+Cache reads wait too. For data that may be shown offline, pass
+`{ scope, allowOfflineCache: true }` to `createNetworkBarrier`. Cache misses
+and background revalidation still wait for the connection.
 
 ## Refetch on source change — `keepFresh`
 
-Keep a query fresh relative to external state (filters, locale, viewer): `keepFresh` refetches it
-with its **last params** whenever a `source` store changes.
+`keepFresh` reuses the query's last params when a store changes or an event fires.
+It skips disabled queries and queries in the initial state.
 
 ```ts
+import { createEvent } from 'effector';
 import { keepFresh } from 'effector-refetch';
 
-keepFresh(productsQuery, { source: $filters }); // or source: [$filters, $locale]
+const profileUpdated = createEvent();
+keepFresh(userQuery, { source: $locale, triggers: [profileUpdated] });
 ```
 
-No-op until the query has run (`status !== 'initial'`) and while it's disabled. Distinct from
-`refetchInterval` (time-based) — this is dependency-based. (If the source value should actually
-change the request, thread it through the params instead — `connectQuery` / `sample` into `start`.)
+If a new locale must change the params, map the value to `userQuery.start`
+with `sample` instead.
 
 ## Web-API triggers (`@withease/web-api`)
 
-[`@withease/web-api`](https://withease.effector.dev/web-api/) trackers implement the `@@trigger`
-protocol, so they drop **straight** into `keepFresh({ triggers })` — no adapter:
+Pass the same lifecycle events to both trackers. Fire `setup` on mount and
+`teardown` on unmount in the same scope. The tracker events can drive
+`keepFresh` directly.
 
 ```ts
+import { createEvent } from 'effector';
 import { trackPageVisibility, trackNetworkStatus } from '@withease/web-api';
 import { keepFresh } from 'effector-refetch';
 
-const network = trackNetworkStatus();
+export const setup = createEvent();
+export const teardown = createEvent();
+const page = trackPageVisibility({ setup, teardown });
+const network = trackNetworkStatus({ setup, teardown });
 
-// refetch when the tab becomes visible again (tracker fires its `visible` event)
-keepFresh(dashboardQuery, { triggers: [trackPageVisibility()] });
-
-// …or on any plain event the tracker exposes
-keepFresh(dashboardQuery, { triggers: [network.online] });
+keepFresh(dashboardQuery, { triggers: [page.visible, network.online] });
 ```
 
-Tracker **stores** fit the other slots: gate a query while offline with `enabled`, or treat a
-tracker's store as a `source`:
-
-```ts
-createQuery({ effect: fx, enabled: network.$online });
-```
-
-This overlaps the built-in `refetchOnWindowFocus` / `refetchOnReconnect` / `createNetworkBarrier`
-above — use the built-ins for those common cases, and reach for `@withease/web-api` when you want
-more signals (geolocation, media query, screen orientation, …) behind the same `@@trigger` API.
+You can also pass `network.$online` to a query's `enabled` option.
+A disabled query skips a call. A locked barrier keeps it waiting.
 
 ## Compose with patronum
 
-A query's triggers are plain effector events, so you can drive them with any
-[patronum](https://patronum.effector.dev/operators/) operator — no special API needed:
+Use [patronum](https://patronum.effector.dev/operators/) to debounce text input,
+start and stop an interval, or throttle a refresh button. `keepFresh` uses the
+last search term, so a tick before the first search does nothing.
 
 ```ts
-import { interval, debounce, throttle } from 'patronum';
+import { createEvent } from 'effector';
+import { keepFresh } from 'effector-refetch';
+import { interval } from 'patronum/interval';
+import { debounce } from 'patronum/debounce';
+import { throttle } from 'patronum/throttle';
 
-// debounced search-as-you-type
+export const queryChanged = createEvent<string>();
+export const pageOpened = createEvent();
+export const pageClosed = createEvent();
+export const refreshClicked = createEvent();
+
 debounce({ source: queryChanged, timeout: 300, target: searchQuery.start });
-
-// custom polling with start/stop control
 const { tick } = interval({ timeout: 10_000, start: pageOpened, stop: pageClosed });
-sample({ clock: tick, source: searchQuery.$params, target: searchQuery.refetch });
-
-// throttle a refresh button
-throttle({ source: refreshClicked, timeout: 1000, target: dashboard.refresh });
+const refresh = throttle({ source: refreshClicked, timeout: 1000 });
+keepFresh(searchQuery, { triggers: [tick, refresh] });
 ```
-
-Use the built-in `refetchInterval` for the common case; reach for patronum when you want
-explicit start/stop, debounce or throttle semantics.
 
 ### Polling and SSR
 
-`allSettled` waits for the current request. The next poll runs on a separate timer bound to
-the same fork. Calling `cancel` or `reset`, disabling the query or setting the interval to
-zero clears the timer immediately. Use [server mode](/recipes/ssr-and-testing#ssr) to skip scheduling entirely.
+Set [`$queryServer`](/recipes/ssr-and-testing#ssr) in each server fork to skip
+the polling timer. The server barrier stays open even if the runtime exposes
+a partial `navigator`. Replace the example URL with your API's absolute URL.
 
 ```ts
-import { $queryServer } from 'effector-refetch';
+import { allSettled, fork } from 'effector';
+import { $queryServer, createNetworkBarrier } from 'effector-refetch';
+import { createStatsQuery } from './stats-query.js';
 
-const scope = fork({ values: [[$queryServer, true]] });
-await allSettled(stats.start, { scope });
+const stats = createStatsQuery(createNetworkBarrier(), 'https://example.org/api/stats');
+
+export async function loadStats() {
+  const scope = fork({ values: [[$queryServer, true]] });
+  await allSettled(stats.start, { scope });
+  return scope.getState(stats.$data);
+}
 ```
+
+`allSettled` waits for the current call, including any retry delay. The server
+flag suppresses future polls. It leaves retry and fallback enabled.

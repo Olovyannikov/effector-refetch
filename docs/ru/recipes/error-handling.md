@@ -1,12 +1,14 @@
 # Обработка ошибок
 
-Ошибки — полноценные граждане: упавший эффект пишет `$error`, переводит `$status` в `'fail'` и
-эмитит `finished.fail` — всё scope-безопасно. В этом рецепте: как читать ошибки, нормализовать
-их, решать что ретраить и реагировать глобально.
+Ошибка одной попытки ещё не определяет исход вызова. Запрос может повторить
+попытку или показать резервные данные. Для итоговой ошибки используйте
+`finished.fail`, а для наблюдения за каждым вызовом — `settled`.
 
 ## Чтение ошибки
 
 ```ts
+import { createQuery } from 'effector-refetch';
+
 const userQuery = createQuery({ effect: fetchUserFx });
 
 userQuery.$error; // Store<Error | null>
@@ -14,13 +16,25 @@ userQuery.$status; // 'initial' | 'pending' | 'done' | 'fail'
 userQuery.finished.fail; // Event<{ params; error }>
 ```
 
-В компоненте биндинги отдают это напрямую:
+В React хук возвращает значения. Например, можно показать сообщение об ошибке.
+
+```tsx
+import { useQuery } from 'effector-refetch/react';
+
+function UserError() {
+  const { error, isFail } = useQuery(userQuery);
+  return isFail ? <p role="alert">{error?.message}</p> : null;
+}
+```
+
+Во Vue вызовите `useQuery` в `setup`. В JavaScript читайте значения через `.value`.
 
 ```ts
-// React
-const { error, status } = useQuery(userQuery);
-// Vue
+import { computed } from 'vue';
+import { useQuery } from 'effector-refetch/vue';
+
 const { error, isFail } = useQuery(userQuery);
+const message = computed(() => (isFail.value ? error.value?.message : null));
 ```
 
 ## Нормализация через `mapError`
@@ -93,26 +107,30 @@ function describeFailure(error: unknown) {
 
 ## Типизированные транспортные ошибки
 
-`createRequestFx` реджектит [`RequestError`](/ru/api/http) с полями `status` и `data`, так что
-можно ветвиться по HTTP-статусу. Оборачиваете сторонний клиент? `normalizeRequestError` приводит
-ошибки в стиле axios/ofetch к той же форме:
+По умолчанию `createRequestFx` приводит ошибки к типу [`RequestError`](/ru/api/http).
+У HTTP-ошибки есть `status`. В случае с `fetch` проверяйте `res.ok` сами.
+`createJsonRequestFx` делает это за вас и читает заголовок `Retry-After`.
 
 ```ts
-import { createRequestFx, RequestError, normalizeRequestError } from 'effector-refetch';
+import { createRequestFx, RequestError } from 'effector-refetch';
 
 const fetchUserFx = createRequestFx(async (id: number, { signal }) => {
   const res = await fetch(`/api/users/${id}`, { signal });
   if (!res.ok) throw new RequestError(`HTTP ${res.status}`, { status: res.status, data: await res.text() });
   return res.json();
 });
+```
 
-// из axios/ofetch:
-const fetchFx = createRequestFx(async (id: number) => {
-  try {
-    return (await api.get(`/users/${id}`)).data;
-  } catch (e) {
-    throw normalizeRequestError(e); // -> RequestError { status, data }
-  }
+Если клиент сам отклоняет промис при HTTP-ошибке, передайте ему сигнал запроса.
+Для обработки ошибок вне эффекта используйте `normalizeRequestError`.
+
+```ts
+import axios from 'axios';
+import { createRequestFx } from 'effector-refetch';
+
+const fetchUserFx = createRequestFx(async (id: number, { signal }) => {
+  const response = await axios.get(`/api/users/${id}`, { signal });
+  return response.data;
 });
 ```
 
@@ -128,7 +146,7 @@ const message = (e: unknown) => {
   if (isHttpError(e, (s) => s >= 500)) return 'Ошибка сервера — повторите';
   if (isTimeoutError(e)) return 'Таймаут';
   if (isValidationError(e)) return `Плохие данные: ${e.validationErrors.join(', ')}`;
-  if (isRequestError(e)) return e.message; // сетевая ошибка (без status)
+  if (isRequestError(e)) return e.message;
   return 'Неизвестная ошибка';
 };
 ```
@@ -146,13 +164,13 @@ const message = (e: unknown) => {
 только ответы 429 и 503, замените фильтр. `Retry-After` продолжит действовать.
 
 ```ts
-import { isHttpError } from 'effector-refetch';
+import { createJsonQuery, isHttpError } from 'effector-refetch';
 
-const query = createQuery({
-  effect: fetchUserFx,
+const query = createJsonQuery({
+  request: { url: (id: number) => `/api/users/${id}` },
   retry: {
     times: 3,
-    delay: (attempt) => 2 ** attempt * 200,
+    delay: (attempt) => 2 ** (attempt - 1) * 200,
     filter: ({ error }) => isHttpError(error, 429) || isHttpError(error, 503),
   },
 });
@@ -160,6 +178,23 @@ const query = createQuery({
 
 Ошибка [валидации](/ru/api/http) завершает чтение, пока вы явно не разрешите
 повтор через `filter`, например с помощью `isValidationError(error)`.
+
+## Повторные попытки и fallback {#poll-recovery}
+
+В [примере со счётчиком](/ru/recipes/auto-refetch) на один опрос приходится
+не более двух попыток. Поле `times` задаёт число повторов после первой попытки.
+
+1. Сервер отвечает `429` с заголовком `Retry-After: 2`. Запрос ждёт две секунды,
+   хотя локальная задержка равна 500 мс. `$pending` остаётся `true`.
+2. Повторная попытка получает `503`. Срабатывает `fallback`. В `$data` попадает
+   `{ visitors: null }`, `$status` становится `'done'`, а `$recovered` — `true`.
+   Резервный результат не попадает в кэш.
+3. Через пять секунд после этого опрос повторяется. Успешный ответ заменяет
+   резервные данные и сбрасывает `$recovered`.
+
+При восстановлении `startAsync` возвращает резервный результат. Событие
+`finished.recovered` содержит исходную ошибку в `originalError`.
+События `finished.done` и `finished.fail` для этого вызова не срабатывают.
 
 ## Глобальная реакция
 
@@ -175,14 +210,15 @@ sample({
 });
 ```
 
-С [общей фабрикой](/ru/recipes/defaults) это можно подключить один раз для всех запросов группы
-через их события `finished.fail`, а не повторять для каждого.
+Если запросы созданы [фабрикой](/ru/recipes/defaults), соберите события через
+`api.queries.map((query) => query.finished.fail)` после создания запросов.
+Позже добавленные запросы в этот массив автоматически не попадут.
 
 ## 401 → обновление токена → повтор
 
-Для сценария «токен протух, обнови и повтори упавшие запросы» не обрабатывайте это в каждом
-запросе — поставьте всё окружение на паузу через [barrier](/ru/recipes/auth-barrier): на 401 он
-блокируется, обновляет токен и затем отпускает очередь запросов.
+Если сервер вернул 401, [барьер](/ru/recipes/auth-barrier) может задержать новые
+запросы на время обновления токена. Для повтора уже упавшего запроса явно
+разрешите 401 в `retry.filter` и ограничьте число попыток.
 
 Рабочие формы ошибок: [`examples/graphql.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/graphql.ts)
 (GraphQL `errors` → `RequestError`) и [страница HTTP](/ru/api/http).

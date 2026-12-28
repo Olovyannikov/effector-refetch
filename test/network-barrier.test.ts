@@ -105,6 +105,21 @@ describe('createNetworkBarrier', () => {
     },
   );
 
+  it('stays open when the browser has no connectivity hint', () => {
+    Object.defineProperty(navigator, 'onLine', { value: undefined, configurable: true });
+    const net = createNetworkBarrier();
+    try {
+      expect(net.$online.getState()).toBe(true);
+      goOffline();
+      expect(net.$online.getState()).toBe(false);
+      goOnline();
+      expect(net.$online.getState()).toBe(true);
+    } finally {
+      net.stop();
+      delete (navigator as { onLine?: boolean }).onLine;
+    }
+  });
+
   it('starts locked when navigator is already offline', () => {
     Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
     try {

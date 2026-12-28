@@ -2,150 +2,167 @@
 
 ## Поллинг — `refetchInterval`
 
-Перезапрос по таймеру, пока запрос запущен и включён:
+Таймер запускается после завершения вызова. Если загрузка занимает две секунды,
+а интервал равен пяти секундам, следующий запрос начнётся через семь секунд
+после первого. Повторные попытки входят в тот же вызов. При очередном опросе
+`refresh` использует последние параметры и обходит кэш.
 
 ```ts
-const stats = createQuery({ effect: fetchStatsFx, refetchInterval: 5000 }); // каждые 5с
+import { createStore } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const $pollMs = createStore(5_000);
+const stats = createQuery({ effect: fetchStatsFx, refetchInterval: $pollMs });
 stats.start();
 ```
 
-После каждого завершения (успех или ошибка) запрос ждёт `refetchInterval` мс и делает
-`refresh` с последними параметрами (минуя кэш). Пауза, пока `$enabled` = `false`, остановка
-на `reset`, и всё fork-корректно (каждый scope поллит независимо). Интервал может быть
-реактивным — передайте `Store<number>` и меняйте на лету (например, чаще, пока вкладка активна):
-
-```ts
-createQuery({ effect: fx, refetchInterval: $pollMs });
-```
+Чтобы приостановить опрос, задайте нулевой интервал или отключите запрос.
+У каждого скоупа свой таймер. `cancel` удаляет текущий таймер и сохраняет
+последний результат. `reset` также очищает результат и возвращает статус `initial`.
 
 ## По фокусу окна / реконнекту
 
-Opt-in, только браузер, tree-shakeable:
+Эти обработчики обновляют данные в браузере, если запрос уже запускался и включён.
+Передайте скоуп, в котором работает запрос. Если приложение не использует скоупы,
+опустите второй аргумент. Вызовите `dispose` при размонтировании компонента.
 
 ```ts
 import { refetchOnWindowFocus, refetchOnReconnect } from 'effector-refetch';
 
-const stop1 = refetchOnWindowFocus(userQuery);
-const stop2 = refetchOnReconnect(userQuery);
-// вызовите stop1() / stop2(), чтобы отписаться
-```
+const stopFocus = refetchOnWindowFocus(userQuery, scope);
+const stopReconnect = refetchOnReconnect(userQuery, scope);
 
-Оба перезапрашивают с последними параметрами запроса, только если он уже запускался и
-включён. Без scope они читают no-scope-стор (одно-клиентское приложение); передайте `scope`
-вторым аргументом — триггер сработает fork-корректно. Безопасно вызывать на каждый mount
-компонента: effector-проводка создаётся один раз на запрос, отписка снимает только DOM-листенер.
+export function dispose() {
+  stopFocus();
+  stopReconnect();
+}
+```
 
 ## Offline / сетевой режим
 
-`createNetworkBarrier()` — это [barrier](/ru/recipes/auth-barrier), который **блокируется, пока
-браузер офлайн**, и разблокируется при реконнекте. Подключите его к запросам — и их прогоны
-встают на паузу при потере сети, а затем сами продолжаются при её возврате, без обвязки на
-каждый запрос:
+Сохраните пример в файле `stats-query.ts`. Он опрашивает счётчик посетителей
+и возвращает `null` в поле `visitors`, если данные недоступны. Порядок событий
+описан в разделе [повторные попытки и fallback](/ru/recipes/error-handling#poll-recovery).
+
+<<< @/../examples/stats-query.ts
+
+[Сетевой барьер](/ru/recipes/auth-barrier) задерживает новые запросы без сети.
+Ожидающий запрос остаётся в `pending` до восстановления связи или отмены.
+Потеря связи не останавливает уже отправленный запрос. Для индикации
+состояния сети используйте `network.$online`.
 
 ```ts
-import { createNetworkBarrier, refetchOnReconnect } from 'effector-refetch';
+import { fork, scopeBind } from 'effector';
+import { createNetworkBarrier } from 'effector-refetch';
+import { createStatsQuery } from './stats-query.js';
 
-const offline = createNetworkBarrier();
+const scope = fork();
+const network = createNetworkBarrier({ scope });
+const stats = createStatsQuery(network);
+const start = scopeBind(stats.start, { scope });
+const cancel = scopeBind(stats.cancel, { scope });
 
-const userQuery = createQuery({ effect: fetchUserFx, barrier: offline });
-// или на всю группу: createQueryFactory({ barrier: offline })
+start();
 
-offline.$online; // Store<boolean> — для баннера «вы офлайн»
-refetchOnReconnect(userQuery); // опционально: ещё и обновить уже загруженные данные
-offline.stop(); // отвязать слушатели online/offline при размонтировании
+export function dispose() {
+  cancel();
+  network.stop();
+}
 ```
 
-Прогон, запущенный офлайн, висит в `pending` (тело эффекта не вызывается), пока сеть не вернётся.
-Только браузер — на сервере барьер остаётся открытым (онлайн).
+При восстановлении связи барьер пропускает ожидающие запросы. Отдельная подписка
+`refetchOnReconnect` запросила бы ещё одно обновление. При завершении работы
+сначала отмените ожидающие запросы. Сам `network.stop()` только снимает обработчики.
 
-По умолчанию сетевой барьер приостанавливает и чтение кеша. Чтобы показывать данные
-без сети, используйте `createNetworkBarrier({ allowOfflineCache: true })`. При промахе
-кеша или фоновом обновлении запрос дождётся подключения. Включайте эту опцию только
-для данных, доступных офлайн.
-
-В приложении со scope (`@effector/next`, любой `fork()`-сетап) передайте scope: слушатели
-`online`/`offline` срабатывают вне стека вызовов effector, иначе блокировка попадёт в
-бесскоупное приложение, а запросы в форке продолжат выполняться:
-
-```ts
-const offline = createNetworkBarrier({ scope });
-```
+По умолчанию чтение кэша тоже ждёт подключения. Если данные можно показывать
+офлайн, передайте `{ scope, allowOfflineCache: true }` в `createNetworkBarrier`.
+При промахе кэша и фоновом обновлении запрос по-прежнему дождётся подключения.
 
 ## Рефетч при изменении источника — `keepFresh`
 
-Держите запрос свежим относительно внешнего состояния (фильтры, локаль, текущий пользователь):
-`keepFresh` перезапрашивает его с **последними параметрами** при изменении стора-`source`.
+`keepFresh` повторяет запрос с последними параметрами при изменении стора
+или срабатывании события. Отключённые запросы и запросы в состоянии `initial`
+пропускаются.
 
 ```ts
+import { createEvent } from 'effector';
 import { keepFresh } from 'effector-refetch';
 
-keepFresh(productsQuery, { source: $filters }); // или source: [$filters, $locale]
+const profileUpdated = createEvent();
+keepFresh(userQuery, { source: $locale, triggers: [profileUpdated] });
 ```
 
-No-op, пока запрос не запускался (`status !== 'initial'`) и пока он disabled. Отличается от
-`refetchInterval` (по времени) — это по зависимости. (Если значение источника должно реально
-менять запрос — прокидывайте его в параметры через `connectQuery` / `sample` в `start`.)
+Если язык должен изменить параметры запроса, передайте новое значение
+в `userQuery.start` через `sample`.
 
 ## Триггеры web-API (`@withease/web-api`)
 
-Трекеры [`@withease/web-api`](https://withease.effector.dev/web-api/) реализуют протокол
-`@@trigger`, поэтому подключаются в `keepFresh({ triggers })` **напрямую** — без адаптера:
+Передайте обоим трекерам общие события. Вызовите `setup` при монтировании,
+а `teardown` при размонтировании в том же скоупе. События трекеров можно
+передать прямо в `keepFresh`.
 
 ```ts
+import { createEvent } from 'effector';
 import { trackPageVisibility, trackNetworkStatus } from '@withease/web-api';
 import { keepFresh } from 'effector-refetch';
 
-const network = trackNetworkStatus();
+export const setup = createEvent();
+export const teardown = createEvent();
+const page = trackPageVisibility({ setup, teardown });
+const network = trackNetworkStatus({ setup, teardown });
 
-// рефетч, когда вкладка снова становится видимой (трекер фаерит свой `visible`)
-keepFresh(dashboardQuery, { triggers: [trackPageVisibility()] });
-
-// …или на любое обычное событие, которое отдаёт трекер
-keepFresh(dashboardQuery, { triggers: [network.online] });
+keepFresh(dashboardQuery, { triggers: [page.visible, network.online] });
 ```
 
-**Сторы** трекеров годятся в остальные слоты: гейтите запрос пока офлайн через `enabled`, или
-используйте стор трекера как `source`:
-
-```ts
-createQuery({ effect: fx, enabled: network.$online });
-```
-
-Это пересекается со встроенными `refetchOnWindowFocus` / `refetchOnReconnect` /
-`createNetworkBarrier` выше — для типовых случаев берите встроенные, а `@withease/web-api` — когда
-нужно больше сигналов (геолокация, media query, ориентация экрана, …) за тем же `@@trigger` API.
+Можно также передать `network.$online` в опцию `enabled` запроса.
+Отключённый запрос пропускает вызов. Закрытый барьер оставляет его в ожидании.
 
 ## Композиция с patronum
 
-Триггеры запроса — обычные события effector, поэтому их можно гонять любым оператором
-[patronum](https://patronum.effector.dev/operators/) — без специального API:
+Используйте [patronum](https://patronum.effector.dev/operators/), чтобы дождаться
+паузы при вводе, запускать и останавливать таймер или ограничить частоту обновлений
+по кнопке. `keepFresh` использует последнюю строку поиска, поэтому до первого
+поиска таймер ничего не загружает.
 
 ```ts
-import { interval, debounce, throttle } from 'patronum';
+import { createEvent } from 'effector';
+import { keepFresh } from 'effector-refetch';
+import { interval } from 'patronum/interval';
+import { debounce } from 'patronum/debounce';
+import { throttle } from 'patronum/throttle';
 
-// debounce поиска по мере ввода
+export const queryChanged = createEvent<string>();
+export const pageOpened = createEvent();
+export const pageClosed = createEvent();
+export const refreshClicked = createEvent();
+
 debounce({ source: queryChanged, timeout: 300, target: searchQuery.start });
-
-// свой поллинг с управлением start/stop
 const { tick } = interval({ timeout: 10_000, start: pageOpened, stop: pageClosed });
-sample({ clock: tick, source: searchQuery.$params, target: searchQuery.refetch });
-
-// throttle кнопки обновления
-throttle({ source: refreshClicked, timeout: 1000, target: dashboard.refresh });
+const refresh = throttle({ source: refreshClicked, timeout: 1000 });
+keepFresh(searchQuery, { triggers: [tick, refresh] });
 ```
-
-Для типового случая используйте встроенный `refetchInterval`; берите patronum, когда нужны
-явные start/stop, debounce или throttle.
 
 ### Поллинг и SSR
 
-`allSettled` ждёт текущий запрос. Таймер следующего опроса работает отдельно в том же форке.
-При `cancel`, `reset`, отключении запроса или интервале `0` таймер сразу удаляется.
-На сервере включите [серверный режим](/ru/recipes/ssr-and-testing#ssr), чтобы не создавать таймеры.
+Включите [`$queryServer`](/ru/recipes/ssr-and-testing#ssr) в каждом серверном скоупе,
+чтобы отключить таймер опроса. На сервере барьер остаётся открытым, даже если
+среда предоставляет только часть полей `navigator`. Подставьте абсолютный URL
+вашего API.
 
 ```ts
-import { $queryServer } from 'effector-refetch';
+import { allSettled, fork } from 'effector';
+import { $queryServer, createNetworkBarrier } from 'effector-refetch';
+import { createStatsQuery } from './stats-query.js';
 
-const scope = fork({ values: [[$queryServer, true]] });
-await allSettled(stats.start, { scope });
+const stats = createStatsQuery(createNetworkBarrier(), 'https://example.org/api/stats');
+
+export async function loadStats() {
+  const scope = fork({ values: [[$queryServer, true]] });
+  await allSettled(stats.start, { scope });
+  return scope.getState(stats.$data);
+}
 ```
+
+`allSettled` дожидается текущего вызова, включая задержки между попытками.
+Серверный режим отключает будущие опросы. Повторные попытки и `fallback`
+продолжают работать.
