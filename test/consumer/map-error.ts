@@ -13,12 +13,14 @@ import {
   type AbortError,
   type RequestError,
   type ValidationError,
+  type TimeoutError,
 } from 'effector-refetch';
 import { useQuery } from 'effector-refetch/react';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 type Check<T extends true> = T;
 type Raw = { status: number };
+type Attempt = Raw | TimeoutError;
 type Public = { id: number; message: string };
 const effect = createEffect<number, string, Raw>(async (id) => String(id));
 const query = createQuery({
@@ -47,20 +49,20 @@ const mapped = createQuery({
   contract: createContract({ parse: (raw) => Number(raw) }),
   mapData: ({ result }) => result > 0,
   initialData: false,
-  mapError: ({ error, params }) => ({ id: params, code: 'status' in error ? error.status : 0 }),
+  mapError: ({ error, params }) => ({ id: params, code: 'status' in error ? (error.status ?? 0) : 0 }),
 });
 type Mapped = Check<Equal<ErrorOf<typeof mapped>, { id: string; code: number }>>;
-type Recovery = { params: string; result: boolean; originalError: Raw | ValidationError };
+type Recovery = { params: string; result: boolean; originalError: Attempt | ValidationError };
 type FinishedRecovery = Check<Equal<EventPayload<typeof mapped.finished.recovered>, Recovery>>;
 type InspectedRecovery = Check<Equal<EventPayload<typeof mapped.inspect.recovered>, Recovery>>;
 type SettledRecovery = Check<
   Equal<
     Extract<EventPayload<typeof mapped.settled>, { status: 'recovered' }>['originalError'],
-    Raw | ValidationError
+    Attempt | ValidationError
   >
 >;
 type Data = Check<Equal<StoreValue<typeof mapped.$data>, boolean>>;
-const mutation = createMutation({ effect, mapError: ({ error }) => error.status });
+const mutation = createMutation({ effect, mapError: ({ error }) => error.status ?? 0 });
 type Write = Check<Equal<EffectError<typeof mutation.mutateAsync>, number | AbortError>>;
 type WriteEffect = Check<Equal<EffectError<typeof mutation.effect>, Raw>>;
 const factory = createQueryFactory();
@@ -90,14 +92,14 @@ const page = createInfiniteQuery({
   effect: createEffect<{ params: string; pageParam: number }, number, Raw>(async () => 1),
   initialPageParam: 0,
   getNextPageParam: () => 1,
-  mapError: ({ error, params }) => ({ status: error.status, q: params }),
+  mapError: ({ error, params }) => ({ status: error.status ?? 0, q: params }),
 });
 type Page = Check<Equal<StoreValue<typeof page.$nextPageError>, { status: number; q: string } | null>>;
 type PageEvent = Check<
   Equal<EventPayload<typeof page.finished.fail>['error'], { status: number; q: string }>
 >;
 const unchanged = createQuery({ effect });
-type Default = Check<Equal<ErrorOf<typeof unchanged>, Raw>>;
+type Default = Check<Equal<ErrorOf<typeof unchanged>, Attempt>>;
 const explicit = createJsonQuery<void, number, number, Public>({
   request,
   mapError: () => ({ id: 1, message: 'oops' }),
@@ -109,9 +111,9 @@ const onlyThrows = createQuery({
     throw new Error('bad mapper');
   },
 });
-type Thrown = Check<Equal<ErrorOf<typeof onlyThrows>, Raw>>;
+type Thrown = Check<Equal<ErrorOf<typeof onlyThrows>, Attempt>>;
 const partial = createQuery({
   effect,
   mapError: ({ params }) => (params ? undefined : ('offline' as const)),
 });
-type PartialMapping = Check<Equal<ErrorOf<typeof partial>, Raw | 'offline'>>;
+type PartialMapping = Check<Equal<ErrorOf<typeof partial>, Attempt | 'offline'>>;

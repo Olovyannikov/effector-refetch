@@ -164,10 +164,25 @@ use `mapError`, apply the guard before converting it to your public error type.
 Exceptions in `mapParams` and `mapData` now arrive as `MappingError`.
 Use `isMappingError(error)` and inspect `stage` and `cause`.
 
-For [queries and mutations backed by typed effects](/api/queries#effect-errors),
-check for processing failures before reading a domain field such as `error.code`.
-Update explicit `retry.filter` and `fallback` parameter types to include
-`ValidationError` if the operation validates its response.
+For [operations backed by typed effects](/api/queries#effect-errors),
+check `isTimeoutError(error)` before reading domain fields, even when the
+constructor omits `timeout`. A scoped default can enable it later. If you type
+`retry.filter` or `fallback` manually, allow `TimeoutError` and, for validated
+responses, `ValidationError`. The effect's own error type stays the same.
+
+```ts
+import { createEffect } from 'effector';
+import { createQuery, isTimeoutError, type ErrorOf } from 'effector-refetch';
+
+type DomainError = { code: string };
+const loadFx = createEffect<void, number, DomainError>(async () => 42);
+const count = createQuery({
+  effect: loadFx,
+  mapError: ({ error }) => (isTimeoutError(error) ? 'expired' : error.code),
+});
+
+type DisplayError = ErrorOf<typeof count>; // string
+```
 
 Use `isRequestError(error)` to narrow the [JSON operation error](/api/http#json-operation-errors) before reading `kind` or `status`.
 

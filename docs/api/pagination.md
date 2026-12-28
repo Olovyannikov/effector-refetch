@@ -358,6 +358,10 @@ reaches it through a synchronous side channel, so page fetches stay cancellable)
 
 ### `retry` and `timeout`
 
+The [operation error](/api/queries#effect-errors) includes `TimeoutError`
+even when the deadline comes from a scoped default. Use `isTimeoutError` in
+`mapError` or before reading domain fields on a direction error.
+
 Page fetches take the same `retry` and `timeout` options as `createQuery` — they apply to
 `start`, `fetchNext`, `fetchPrevious` and to every page of a `refetchAll`:
 
