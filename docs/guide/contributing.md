@@ -130,6 +130,18 @@ Workflows under `.github/workflows/`:
 | `pkg-pr-new.yml`      | push / PR       | publishes a canary via pkg.pr.new                                                               |
 | `release-codemod.yml` | manual dispatch | publishes the `effector-refetch-codemod` package (in `codemod/`) to npm                         |
 
+### Public API checks {#api-checks}
+
+When adding an import path, register it in `package.json` under `exports`, map it
+to its source in `tsconfig.json` and add a library entry in `vite.config.ts`.
+`pnpm build` compares the source exports with the ESM and CommonJS declarations
+and loads both JavaScript files to check the runtime names. Use consumer type
+tests to verify the signatures.
+
+`pnpm docs:gen` regenerates the [API reference](/api/reference) in both languages.
+`pnpm docs:versions` checks the rendered tables against the current sources.
+Archived versions use the generator from their release tag.
+
 ### Recipe checks {#recipe-checks}
 
 Run `pnpm build && pnpm typecheck:recipes`. The script discovers all recipes in

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Window } from 'happy-dom';
+import { publicApi } from './public-api.mjs';
 
 const dist = 'docs/.vitepress/dist';
 const read = (file) => readFileSync(file, 'utf8');
@@ -53,3 +55,46 @@ for (const tag of tags) {
   if (tag === 'v0.27.0') assert.ok(!api.includes('$queryServer'), 'Unreleased API in v0.27.0');
   console.log(`Verified ${tag} at ${base} in English and Russian`);
 }
+
+// Historical releases keep their own generator and export list.
+const { entries } = publicApi();
+const window = new Window();
+for (const locale of ['', 'ru/']) {
+  const page = root + locale + 'api/reference';
+  assert.ok(read(join(dist, locale, 'api/queries.html')).includes(`href="${page}"`), page);
+  const template = window.document.createElement('template');
+  template.innerHTML = read(join(dist, locale, 'api/reference.html'));
+  const sections = [...template.content.querySelectorAll('.vp-doc h2')];
+  assert.deepEqual(
+    sections.map((h) => h.querySelector('code')?.textContent),
+    entries.map((e) => e.name),
+    page,
+  );
+  for (const [i, { name, source }] of entries.entries()) {
+    const rows = [...sections[i].nextElementSibling.querySelectorAll('tbody tr')];
+    const signatures = new Map();
+    for (const row of rows) {
+      const [symbol, , signature] = row.querySelectorAll('td');
+      assert.match(symbol.querySelector('a').href, /\/blob\/main\/src\/.+#L\d+$/);
+      assert.equal(
+        signature.textContent,
+        signature.querySelector('code')?.textContent ?? '',
+        symbol.textContent,
+      );
+      assert.doesNotMatch(signature.textContent, /\b__\d+\b/);
+      signatures.set(symbol.textContent, signature.textContent);
+    }
+    const names = source.getExportSymbols().map((symbol) => symbol.getName());
+    assert.equal(rows.length, names.length, name);
+    assert.deepEqual([...signatures.keys()].sort(), names.sort(), name);
+    if (name === 'effector-refetch') {
+      assert.match(signatures.get('attachQueryLogger'), /\{ inspect \}/);
+      assert.match(signatures.get('createJsonRequestFx'), /string \| null/);
+      for (const factory of ['createQuery', 'createMutation', 'createInfiniteQuery']) {
+        assert.match(signatures.get(factory), /\): (?!never)/);
+      }
+    }
+  }
+  console.log(`Verified ${entries.length} import paths at ${page}`);
+}
+await window.happyDOM.close();
