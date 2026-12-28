@@ -1,58 +1,40 @@
-/**
- * WebSocket: load an initial snapshot with a query, then keep a live *view*
- * store fresh from the socket.
- *
- * The socket emits one raw "message" event; patronum's `splitMap` fans it out
- * into typed events (`snapshot` / `tick`) by the message's discriminator, and a
- * plain store folds them in. The query owns fetching — no internal seams.
- *
- * (Browser/Node-with-WebSocket example; illustrative endpoints.)
- */
-import { createEffect, createEvent, createStore, sample } from 'effector';
-import { splitMap } from 'patronum';
-import { createQuery } from '../src';
+import { createEvent, createStore, scopeBind } from 'effector';
+import { createFeed, record } from './live.js';
 
 type Prices = Record<string, number>;
-interface Tick {
-  symbol: string;
-  value: number;
+function isPrices(value: unknown): value is Prices {
+  return record(value) && Object.values(value).every(Number.isFinite);
 }
 
-// 1) initial snapshot via a normal query
-const fetchPricesFx = createEffect((): Promise<Prices> => fetch('/api/prices').then((r) => r.json()));
-export const pricesQuery = createQuery({ effect: fetchPricesFx });
-
-// 2) one raw socket message event + connection status
-const messageReceived = createEvent<{ type: string; payload: unknown }>();
 const connectionChanged = createEvent<boolean>();
-export const $connected = createStore(false).on(connectionChanged, (_was, next) => next);
+export const $connected = createStore(false, { serialize: 'ignore' }).on(
+  connectionChanged,
+  (_, value) => value,
+);
 
-// ...fanned out into typed events by `type` (patronum splitMap)
-const { snapshot, tick } = splitMap({
-  source: messageReceived,
-  cases: {
-    snapshot: (m) => (m.type === 'snapshot' ? (m.payload as Prices) : undefined),
-    tick: (m) => (m.type === 'tick' ? (m.payload as Tick) : undefined),
+export const { query: pricesQuery, $view: $prices } = createFeed<Prices>(
+  '/api/prices',
+  {},
+  isPrices,
+  ({ type, payload }) => {
+    if (type === 'snapshot' && isPrices(payload)) return () => payload;
+    if (type === 'tick' && record(payload)) {
+      const { symbol, value } = payload;
+      if (typeof symbol === 'string' && typeof value === 'number' && Number.isFinite(value)) {
+        return (prices) => ({ ...prices, [symbol]: value });
+      }
+    }
   },
-});
-
-// 3) a plain view store: seeded from the query's public result, then patched by
-//    the stream. Reads only the public surface — no `query.__`.
-export const $prices = createStore<Prices>({})
-  .on(snapshot, (_prices, snap) => snap)
-  .on(tick, (prices, t) => ({ ...prices, [t.symbol]: t.value }));
-
-sample({ clock: pricesQuery.finished.done, fn: ({ result }) => result, target: $prices });
-
-// 4) the socket lifecycle is just effects/events
-export const openPricesSocketFx = createEffect((url: string) => {
-  const ws = new WebSocket(url);
-  ws.addEventListener('open', () => connectionChanged(true));
-  ws.addEventListener('close', () => connectionChanged(false));
-  ws.addEventListener('message', (event) => messageReceived(JSON.parse(event.data)));
-  return ws; // keep the handle: ws.close()
-});
-
-// usage:
-//   pricesQuery.start();
-//   openPricesSocketFx('wss://example.com/prices');
+  (after, receive) => {
+    const setConnected = scopeBind(connectionChanged, { safe: true });
+    const socket = new WebSocket('wss://example.com/prices?after=' + after);
+    socket.onopen = () => setConnected(true);
+    socket.onclose = () => setConnected(false);
+    socket.onmessage = (event) => receive(event.data);
+    return () => {
+      socket.onopen = socket.onclose = socket.onmessage = null;
+      socket.close();
+      setConnected(false);
+    };
+  },
+);

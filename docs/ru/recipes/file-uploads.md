@@ -1,80 +1,50 @@
-# Загрузка файлов (FormData)
+# Загрузка файлов через FormData
 
-Загрузка файла — это обычный `POST` с телом `FormData`, отдельной поддержки не нужно. Соберите
-`FormData` внутри эффекта [`createRequestFx`](/ru/api/http) и передайте в `createMutation`.
+Для каждого POST создавайте новый `FormData` и передавайте `signal` мутации
+в HTTP-клиент. Не задавайте заголовок `Content-Type`, чтобы браузер сам добавил
+границу частей тела запроса. Повторный `append('tags', …)` отправит каждый
+тег отдельным полем.
+
+## Загрузка через fetch
+
+Сохраните модуль в `upload.ts`. В примере сервер должен вернуть статус 2xx
+и JSON вида `{"url":"/files/avatar.png"}`. Проверяйте статус до чтения тела.
+Даже при HTTP 413 промис `fetch` может успешно завершиться.
+
+<<< @/../examples/upload.ts
 
 ```ts
-import { createRequestFx, createMutation } from 'effector-refetch';
+import { createUpload } from './upload.js';
 
-interface UploadResult {
-  url: string;
+export const upload = createUpload('/api/upload');
+
+export function submit(file: File) {
+  upload.mutate({ file, name: file.name, tags: ['avatar', 'profile'] });
 }
-
-const uploadFx = createRequestFx<{ file: Blob; name: string; tags: string[] }, UploadResult>(
-  ({ file, name, tags }, { signal }) => {
-    const body = new FormData();
-    body.append('file', file, 'upload.txt');
-    body.append('name', name);
-    tags.forEach((tag) => body.append('tags', tag)); // повторяющееся поле = массив
-    return fetch('/api/upload', { method: 'POST', body, signal }).then((r) => r.json());
-  },
-);
-
-export const uploadMutation = createMutation({ effect: uploadFx, retry: 1 });
-
-uploadMutation.mutate({ file, name: 'avatar', tags: ['a', 'b'] });
 ```
 
-::: warning Не выставляйте `Content-Type`
-Оставьте его — рантайм сам проставит `multipart/form-data` **с boundary**. Если выставить вручную,
-запрос сломается.
-:::
+В приложении без скоупов вызовите `submit` после выбора файла. В форке
+привяжите `upload.mutate` и `upload.cancel` через `useUnit` или `scopeBind`.
+Для индикатора загрузки используйте `$pending`, для [ошибки запроса](/ru/api/http)
+подойдёт `$error`. Инвалидируйте галерею по `upload.finished.done`.
 
-Всё остальное — обычная мутация: `$pending` крутит спиннер, `$error` — нормализованный
-`RequestError`, `retry` перезаливает, а `cancel()` / `reset()` прерывают запрос в полёте через
-`signal` (загрузка реально останавливается).
+По умолчанию мутация не повторяет запрос. Если ответ потерялся, сервер уже
+мог сохранить файл. Перед включением повторов убедитесь, что сервер распознаёт
+попытки с одинаковым ключом идемпотентности. Отмена останавливает передачу
+на клиенте. Уже принятую сервером запись она не откатывает.
 
 ## Прогресс загрузки
 
-`fetch` не умеет сообщать прогресс **отдачи**, поэтому для прогресс-бара оберните
-`XMLHttpRequest` — это всё ещё просто эффект. Кладите прогресс в стор и уважайте `signal`:
+Для одного индикатора сохраните этот вариант в `upload-progress.ts` рядом
+с `upload.ts`. При выборе нового файла `TAKE_LATEST` отменит предыдущую загрузку
+в этом скоупе. Независимым загрузкам нужны отдельные сторы прогресса.
 
-```ts
-import { createStore, createEvent } from 'effector';
-import { createRequestFx, createMutation } from 'effector-refetch';
+<<< @/../examples/upload-progress.ts
 
-const progress = createEvent<number>(); // 0..1
-export const $uploadProgress = createStore(0).on(progress, (_, p) => p);
+В `$uploadProgress` лежит доля от 0 до 1. При новом старте, завершении, отмене
+или сбросе значение обнуляется. Через `scopeBind` события браузера попадают
+в исходный форк. Обработчик отмены отклоняет промис, чтобы `allSettled`
+мог завершиться. Разбирайте JSON после ожидания события `load`, чтобы ошибка
+разбора тоже завершила эффект с ошибкой.
 
-const uploadFx = createRequestFx<{ file: File }, { url: string }>(
-  ({ file }, { signal }) =>
-    new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      const body = new FormData();
-      body.append('file', file);
-
-      xhr.upload.addEventListener('progress', (e) => {
-        if (e.lengthComputable) progress(e.loaded / e.total);
-      });
-      xhr.addEventListener('load', () =>
-        xhr.status < 400 ? resolve(JSON.parse(xhr.responseText)) : reject(new Error(`HTTP ${xhr.status}`)),
-      );
-      xhr.addEventListener('error', () => reject(new Error('Network error')));
-      // signal принадлежит запросу — cancel()/reset()/TAKE_LATEST прервут загрузку
-      signal.addEventListener('abort', () => xhr.abort());
-
-      xhr.open('POST', '/api/upload');
-      xhr.send(body);
-    }),
-);
-
-export const uploadMutation = createMutation({ effect: uploadFx });
-```
-
-`progress` — обычное событие, так что `$uploadProgress` — обычный стор, биндится через `useUnit`
-как любое состояние. Сбрасывайте его на `uploadMutation.finished.finally`, если нужно обнулять
-после каждой загрузки.
-
-Сочетайте загрузки с [`invalidate`](/ru/api/mutations) (обновить галерею после успешной загрузки)
-или [`optimisticUpdate`](/ru/recipes/optimistic) (показать новый элемент сразу). Рабочий пример:
-[`examples/form-data.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/form-data.ts).
+Запустите [`npx tsx examples/form-data.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/form-data.ts), чтобы отправить небольшой сгенерированный текстовый файл на эхо-сервис.

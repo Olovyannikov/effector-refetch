@@ -1,78 +1,80 @@
-# Стриминг (SSE и WebSocket)
+# Потоковые обновления через SSE и WebSocket
 
-Запрос владеет **снапшотом**, а поток поддерживает свежим живой **view-store**. Загрузите
-начальные данные запросом, затем сворачивайте события потока в обычный стор, засеянный из
-публичного `finished.done` запроса. Одно «сырое» сообщение потока раскладывается на
-типизированные события через [`splitMap` из patronum](https://patronum.effector.dev/operators/split-map/) —
-без внутренних швов запроса и без рефетча.
+Загрузите снимок запросом и храните актуальные данные в отдельном сторе.
+Если открыть соединение и запустить запрос одновременно, запоздалый
+HTTP-ответ может затереть уже показанные сообщения.
 
-::: tip Зачем отдельный стор?
-Запрос остаётся единственным владельцем загрузки; view-store владеет _смёрженным_ живым
-состоянием. Так мы не лезем в приватные швы, а логика потока — обычный effector, который
-легко тестировать и композировать.
-:::
+## Переход от HTTP к потоку
+
+В этих примерах **сервер должен уметь повторно отправлять сообщения**.
+Снимок содержит числовой `cursor`. Если он равен 10, после успешного запроса
+клиент открывает соединение с `?after=10`. Сервер присылает все последующие
+изменения по порядку, включая те, что произошли, пока HTTP-ответ был в пути.
+Без повтора можно потерять изменения. В этом случае понадобится другой
+способ синхронизации, который поддерживает ваш сервер.
+
+Сохраните общую функцию в `live.ts`. Она проверяет снимок, пропускает
+некорректные сообщения и уже обработанные курсоры, а также привязывает
+обработчики к текущему форку. Функция закрытия соединения не попадёт
+в сериализованное состояние.
+
+<<< @/../examples/live.ts
 
 ## Server-Sent Events
 
-```ts
-import { createEffect, createEvent, createStore, sample } from 'effector';
-import { splitMap } from 'patronum';
-import { createQuery } from 'effector-refetch';
+Сохраните модуль в `sse.ts`. Например, `GET /api/notices` возвращает
 
-const noticesQuery = createQuery({ effect: fetchNoticesFx });
-
-// сырое SSE-сообщение -> типизированные события
-const messageReceived = createEvent<Message>();
-const { created, deleted } = splitMap({
-  source: messageReceived,
-  cases: {
-    created: (m) => (m.event === 'created' ? m.notice : undefined),
-    deleted: (m) => (m.event === 'deleted' ? m.id : undefined),
-  },
-});
-
-// view-store: засеян из запроса, затем патчится потоком
-const $notices = createStore<Notice[]>([])
-  .on(created, (list, notice) => [notice, ...list])
-  .on(deleted, (list, id) => list.filter((n) => n.id !== id));
-
-sample({ clock: noticesQuery.finished.done, fn: ({ result }) => result, target: $notices });
-
-const openStreamFx = createEffect((url: string) => {
-  const source = new EventSource(url);
-  source.addEventListener('message', (e) => messageReceived(JSON.parse(e.data)));
-  return source; // source.close() чтобы остановить
-});
-
-noticesQuery.start();
-openStreamFx('/api/notices/stream');
+```json
+{ "cursor": 10, "value": [{ "id": 1, "text": "First" }] }
 ```
+
+Передавайте `{"cursor":11,"event":"created","notice":{"id":2,"text":"New"}}`
+или `{"cursor":12,"event":"deleted","id":1}` в поле `data` стандартного
+события `message`. Актуальный список читайте из `$notices`.
+
+<<< @/../examples/sse.ts
 
 ## WebSocket
 
-```ts
-const pricesQuery = createQuery({ effect: fetchPricesFx });
+Сохраните модуль в `websocket.ts` и замените адрес сокета своим.
+Если по HTTP пришёл снимок `{"cursor":20,"value":{"ABC":10}}`,
+следующее текстовое сообщение может выглядеть так
 
-const messageReceived = createEvent<{ type: string; payload: unknown }>();
-const { snapshot, tick } = splitMap({
-  source: messageReceived,
-  cases: {
-    snapshot: (m) => (m.type === 'snapshot' ? (m.payload as Prices) : undefined),
-    tick: (m) => (m.type === 'tick' ? (m.payload as Tick) : undefined),
-  },
-});
-
-const $prices = createStore<Prices>({})
-  .on(snapshot, (_prices, snap) => snap)
-  .on(tick, (prices, t) => ({ ...prices, [t.symbol]: t.value }));
-
-sample({ clock: pricesQuery.finished.done, fn: ({ result }) => result, target: $prices });
-// открываем WebSocket, форвардим сообщения в messageReceived, держим стор $connected…
+```json
+{ "cursor": 21, "type": "tick", "payload": { "symbol": "ABC", "value": 12 } }
 ```
 
-Поскольку запрос — обычный effector, жизненный цикл сокета/SSE — это просто эффекты и
-события: свободно собирайте reconnect, backoff или другие операторы
-[patronum](https://patronum.effector.dev/).
+Сообщение `snapshot` заменяет все цены, а `tick` обновляет одну.
+Актуальные значения лежат в `$prices`, состояние соединения в `$connected`.
 
-Рабочие примеры: [`examples/sse.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/sse.ts),
-[`examples/websocket.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/websocket.ts).
+<<< @/../examples/websocket.ts
+
+## Запуск и остановка
+
+Вызовите функцию один раз на скоуп в браузере. При размонтировании вызовите
+возвращённую функцию. Событие `reset` отменяет загрузку снимка, закрывает
+активное соединение и очищает стор. При новом старте предыдущее соединение
+закрывается, и запрос получает свежий снимок.
+
+```ts
+import { scopeBind, type Scope } from 'effector';
+import { noticesQuery } from './sse.js';
+import { pricesQuery } from './websocket.js';
+
+export function mountFeeds(scope: Scope) {
+  const closeNotices = scopeBind(noticesQuery.reset, { scope });
+  const closePrices = scopeBind(pricesQuery.reset, { scope });
+  scopeBind(noticesQuery.start, { scope })();
+  scopeBind(pricesQuery.start, { scope })();
+  return () => {
+    closeNotices();
+    closePrices();
+  };
+}
+```
+
+В `$error` запроса попадают только ошибки загрузки снимка. Обрабатывайте
+ошибки соединения отдельно. При переподключении SSE серверу нужно учитывать
+`Last-Event-ID` или повторять сообщения с исходного курсора. Для повторного
+подключения WebSocket запустите запрос заново. Задержку перед новой попыткой
+выбирает приложение.
