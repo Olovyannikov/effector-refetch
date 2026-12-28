@@ -12,9 +12,12 @@ export default defineConfig({
   // works in the happy-dom tests (otherwise the server build throws).
   resolve: {
     conditions: ['browser', 'development'],
-    // The openapi-plugin test imports GENERATED code whose `import ... from
-    // 'effector-refetch'` must resolve to this repo's sources, not dist.
+    // Run examples and generated code against the sources before dist is built.
     alias: [
+      {
+        find: /^effector-refetch\/solid$/,
+        replacement: fileURLToPath(new URL('./src/solid.ts', import.meta.url)),
+      },
       { find: /^effector-refetch$/, replacement: fileURLToPath(new URL('./src/index.ts', import.meta.url)) },
     ],
   },

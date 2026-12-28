@@ -81,6 +81,8 @@ Pass `handler` to forward entries to your logger. Set `scope` to observe one
 fork. By default the logger observes all forks and calls outside a scope.
 Use `now` to override the clock in tests.
 
-`durationMs` measures time since the last attempt with the same params.
-Overlapping calls with identical params can share a timestamp. To time each
-call separately, match `started` to `settled` by `runId` in a single scope.
+`durationMs` measures time from the last `run` to `done`, `recovered` or `fail`
+of the same execution. Overlapping executions with identical params have
+independent timers. A cache hit without a `run` has no duration. To include
+waiting and all retries for each call, match `started` to `settled` by `runId`
+in one scope.

@@ -1,4 +1,5 @@
 import { sample, type Effect, type Event } from 'effector';
+import type { Caller } from '../types';
 
 /**
  * The native Error. Resolved here at module scope, where the `Error` generic of the
@@ -6,6 +7,15 @@ import { sample, type Effect, type Event } from 'effector';
  * adapter throws, not the query's error type.
  */
 type NativeError = Error;
+
+// Each admitted execution owns one caller list across attempts. Associate its
+// public payloads by identity without adding private fields to events or logs.
+export const executionOf = new WeakMap<object, object>();
+
+export function inspected<T extends object>(run: { callers?: Caller[] }, payload: T): T {
+  if (run.callers) executionOf.set(payload, run.callers);
+  return payload;
+}
 
 /**
  * Introspection subsystem: the lifecycle event stream consumed by the devtools
@@ -20,7 +30,15 @@ export interface IntrospectionContext<Params, Error> {
   // Done/Error generics are irrelevant here (used only as a clock for its params);
   // `any` avoids effector's invariant `use` check on the Effect's result type.
   runFx: Effect<
-    { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
+    {
+      runId: number;
+      params: Params;
+      mapped: unknown;
+      timeoutMs: number;
+      attempts: number;
+      swr: boolean;
+      callers?: Caller[];
+    },
     any,
     any
   >;
@@ -50,7 +68,7 @@ export function setupIntrospection<Params, Error>(ctx: IntrospectionContext<Para
     start: sample({ clock: requested, fn: paramsOnly, name: evName('inspect.start') }),
     run: sample({
       clock: runFx,
-      fn: (run) => ({ params: run.params, attempt: run.attempts }),
+      fn: (run) => inspected(run, { params: run.params, attempt: run.attempts }),
       name: evName('inspect.run'),
     }),
     cacheHit: sample({ clock: cacheHit, fn: paramsOnly, name: evName('inspect.cacheHit') }),
