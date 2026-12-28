@@ -24,6 +24,7 @@ export interface AttachToRouteConfig<Opened, QueryParams> {
   /**
    * Re-start the query when the open route receives new params (`route.updated`),
    * e.g. /users/1 -> /users/2. Default: true (when the route exposes `updated`).
+   * With both `updated` and `closed`, false also ignores repeated `opened` until close.
    */
   restartOnUpdate?: boolean;
 }
@@ -48,10 +49,11 @@ export function attachToRoute<Opened, QueryParams = Opened extends { params: inf
   const toParams =
     mapParams ?? ((opened: Opened) => (opened as { params?: unknown } | undefined)?.params as QueryParams);
 
-  if (restartOnUpdate && route.updated) {
+  if (route.updated && (restartOnUpdate || route.closed)) {
     // Openness gate: some routers (@effector/router) fire `opened` on EVERY open() call —
     // including a re-open with new params, alongside their own `updated` — so `opened`
-    // starts the query only on a closed -> open transition; param changes go via `updated`.
+    // starts the query only on a closed -> open transition. Gate repeated opens even
+    // when updates are disabled if the router exposes a close event to re-arm the gate.
     const $open = createStore(false, { serialize: 'ignore' });
     // derived event: gate passes only on a closed -> open transition; the flag is set
     // FROM the derived event (not from `opened` directly), so the gate is guaranteed to
@@ -65,7 +67,7 @@ export function attachToRoute<Opened, QueryParams = Opened extends { params: inf
     $open.on(firstOpen, () => true);
     if (route.closed) $open.reset(route.closed);
     sample({ clock: firstOpen, fn: toParams, target: query.start });
-    sample({ clock: route.updated, fn: toParams, target: query.start });
+    if (restartOnUpdate) sample({ clock: route.updated, fn: toParams, target: query.start });
   } else {
     sample({ clock: route.opened, fn: toParams, target: query.start });
   }

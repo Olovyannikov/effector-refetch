@@ -114,7 +114,8 @@ npx tsx examples/graphql.ts
 [автообновление](/ru/recipes/auto-refetch), [обработку ошибок](/ru/recipes/error-handling),
 [настройки фабрики](/ru/recipes/defaults), [общую фабрику запросов](/ru/recipes/shared-factory),
 [выбор части данных](/ru/recipes/select), [логирование](/ru/recipes/inspector),
-[загрузку файлов](/ru/recipes/file-uploads), [потоковые обновления](/ru/recipes/streaming)
+[загрузку файлов](/ru/recipes/file-uploads), [потоковые обновления](/ru/recipes/streaming),
+[SSR и тесты](/ru/recipes/ssr-and-testing), [роутеры](/ru/recipes/router)
 и [GraphQL](/ru/recipes/graphql).
 
 Каждый блок `ts` или `tsx` проверяется отдельно. Имя временного файла содержит язык, рецепт и номер

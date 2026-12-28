@@ -1,97 +1,84 @@
-# Router & loaders
-
-With a data router (React Router 6.4+, TanStack Router, …) you can fetch in the route **loader**,
-so a page renders with its data already present — no in-component loading flash. effector-refetch
-fits because a query is plain effector: the loader drives it through your scope, the component
-reads it with `useUnit`.
+# Router and loaders
 
 ## React Router loader
 
+A React Router data loader can return the result of `query.startAsync` directly.
+The promise belongs to this navigation. An unrelated effect in the same scope
+can keep `allSettled` waiting, and a shared `finished.finally` listener can pick
+up another request's result.
+
+Save this example as `react-router.tsx`. Create one route per app scope and
+reserve the query for that route. `cancel` affects every active call of the
+query in that scope. Check for an already aborted request before attaching
+the signal, detach the previous listener on navigation and clean up on exit.
+
+<<< @/../examples/react-router.tsx
+
 ```tsx
+import { fork } from 'effector';
+import { Provider } from 'effector-react';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { createUserRoute } from './react-router.js';
+
+const scope = fork();
+const router = createBrowserRouter([createUserRoute(scope)]);
+
+export function App() {
+  return (
+    <Provider value={scope}>
+      <RouterProvider router={router} />
+    </Provider>
+  );
+}
+```
+
+The component reads the committed result with `useLoaderData`. A rejected
+loader goes to the route error boundary. Revisiting a fresh cache entry within
+30 seconds skips the HTTP call. Without a fork, call `query.startAsync(id)`
+directly. For [SSR](/recipes/ssr-and-testing), create a fresh scope per request
+and use an API URL the server can resolve.
+
+## Effector routers
+
+`attachToRoute` starts the query on open, maps the event payload with
+`mapParams` and resets the query on close. Omit `mapParams` when the route's
+`params` already match the query input. The examples below use memory history
+and local data. Replace the history with `createBrowserHistory()` for a browser.
+
+- `restartOnUpdate` defaults to `true`. With `false`, a route exposing
+  `opened`, `updated` and `closed` only starts the query once per visit.
+  This includes routers that emit `opened` again during a parameter change.
+- `resetOnClose: false` keeps the data and any pending work. The next visit
+  still starts the query. The open flag is local to the fork and is never
+  serialized. [Transfer a fresh cache](/recipes/ssr-and-testing#cache-transfer)
+  to avoid another fetch when the browser opens the route after hydration.
+
+### atomic-router
+
+Save the model as `atomic-router.ts`. Pass history directly to `setHistory`.
+
+<<< @/../examples/atomic-router.ts
+
+```ts
 import { allSettled, fork } from 'effector';
-import { useUnit } from 'effector-react';
-import { createBrowserRouter } from 'react-router-dom';
+import { createMemoryHistory } from 'history';
+import { router, userQuery } from './atomic-router.js';
 
-const userQuery = createQuery({ effect: fetchUserFx, cache: { staleAfter: 30_000 } });
-const scope = fork(); // the same scope you render under <Provider value={scope}>
-
-const router = createBrowserRouter([
-  {
-    path: '/users/:id',
-    // run the query and wait for it before the route renders
-    loader: async ({ params }) => {
-      await allSettled(userQuery.start, { scope, params: Number(params.id) });
-      return null; // data lives in userQuery.$data, not the loader result
-    },
-    Component: () => {
-      const { data, pending, error } = useUnit(userQuery);
-      if (error) return <p>Failed</p>;
-      return <h1>{pending ? 'Loading…' : data?.name}</h1>; // pending only on a cache miss
-    },
-  },
-]);
+const scope = fork();
+const history = createMemoryHistory({ initialEntries: ['/users/1'] });
+await allSettled(router.setHistory, { scope, params: history });
+console.log(scope.getState(userQuery.$data));
 ```
 
-- **`cache`** makes revisits instant — the loader resolves from cache with no network call.
-- **SSR**: build a fresh `scope` per request, run the loaders, then `serialize(scope)` →
-  `fork({ values })` on the client (see [SSR & testing](/recipes/ssr-and-testing)).
-- **No scope** (plain SPA): in the loader, `userQuery.start(id)` and `await` the query's
-  `finished.finally` once, instead of `allSettled`.
+### @effector/router
 
-The same shape works for TanStack Router's `loader`, or any framework that fetches before render.
+Save the model as `effector-user-route.ts`. Pass the history through
+`historyAdapter`. Run `npx tsx examples/effector-router.ts` to see the initial
+match, change of ID and close.
 
-Runnable: [`examples/react-router.tsx`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/react-router.tsx).
+<<< @/../examples/effector-user-route.ts
 
-## effector routers: atomic-router & @effector/router
+<<< @/../examples/effector-router.ts
 
-For effector's own routers, `attachToRoute` is the glue: start the query when the route
-**opens** (with its params), **re-start** it when the params change while open
-(`/users/1` → `/users/2`), and reset it when the route **closes** — no component effect.
-
-::: code-group
-
-```ts [atomic-router]
-import { createRoute } from 'atomic-router';
-import { attachToRoute } from 'effector-refetch';
-
-const userRoute = createRoute<{ id: string }>();
-
-attachToRoute({
-  route: userRoute,
-  query: userQuery,
-  mapParams: ({ params }) => Number(params.id), // route params → query params
-  // restartOnUpdate: true (default) — param changes re-start the query
-  // resetOnClose: true (default)
-});
-```
-
-```ts [@effector/router]
-import { createRoute } from '@effector/router';
-import { attachToRoute } from 'effector-refetch';
-
-const userRoute = createRoute({ path: '/users/:id' }); // Route<{ id: string }>
-
-attachToRoute({
-  route: userRoute,
-  query: userQuery,
-  mapParams: (opened) => Number((opened as { params: { id: string } }).params.id),
-});
-```
-
-:::
-
-It's structural (neither router is imported — any object with `opened`/`updated`/`closed`
-works) and pure `sample` under the hood, so it's scope-correct for SSR. `mapParams` is
-optional when the route params already match the query's. For @effector/router,
-`attachToRoute` handles its "opened fires on every `open()` call" semantics: only a
-closed→open transition starts via `opened`, param changes go via `updated` — no double
-requests. Runnable:
-[`examples/atomic-router.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/atomic-router.ts),
-[`examples/effector-router.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/effector-router.ts).
-
-::: tip @effector/router's own loaders
-@effector/router also has a native readiness pattern — `chainRoute` derives a "data ready"
-route after the URL committed. `attachToRoute` is the simpler "query follows the route"
-glue; reach for `chainRoute` when the VIEW should wait for data (see
-[router.effector.dev](https://router.effector.dev/core/chain-route.html)).
-:::
+`attachToRoute` follows navigation. Use [`chainRoute`](https://router.effector.dev/core/chain-route.html)
+when the view needs a separate readiness step after navigation.
