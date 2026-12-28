@@ -1,76 +1,61 @@
-# Интеграция: TanStack Query и Apollo
+# Интеграция с TanStack Query и Apollo
 
-Оберните внешний клиент как **fetch-стадию** запроса — query сохраняет всю
-поверхность effector-refetch (`$data`/`$status`, ретраи, инвалидация,
-биндинги), а кэш внешней экосистемы делает то, что умеет. Главный сценарий —
-**поэтапная миграция**: перевести экран на effector-refetch, не отказываясь от
-кэша TanStack/Apollo (и их devtools), которым пользуется остальное приложение.
+При переносе экрана передайте в `createUserScope(client)` клиент, который
+уже использует приложение. Клиент хранит кэш и объединяет одинаковые запросы.
+Запрос Effector даёт доступ к `$data`, `$status` и `cancel`. Адаптеры не требуют
+установки обоих клиентов. Выберите **один** пример и сохраните его в
+`interop-tanstack.ts` или `interop-apollo.ts`.
 
-Оба адаптера без зависимостей: клиент типизирован **структурно** (настоящий
-`QueryClient` / `ApolloClient` подходит под форму, из этих пакетов ничего не
-импортируется) и читается **лениво** через `getClient()`, так что клиенты
-на каждый fork работают.
+## TanStack Query 5
 
-## TanStack Query — `effector-refetch/tanstack`
-
-`withTanstackCache(getClient, handler, options?)` прогоняет каждый запуск
-`handler` через `QueryClient.fetchQuery` — работают кэш, дедупликация и
-devtools TanStack:
-
-```ts
-import { createQuery, createRequestFx } from 'effector-refetch';
-import { withTanstackCache } from 'effector-refetch/tanstack';
-
-const fetchUserFx = createRequestFx(
-  withTanstackCache(
-    () => queryClient, // лениво: может приезжать из per-fork обвязки
-    (id: number, { signal }) => fetch(`/api/users/${id}`, { signal }).then((r) => r.json()),
-    { queryKey: (id) => ['user', id], staleTime: 60_000 },
-  ),
-);
-
-const userQuery = createQuery({ effect: fetchUserFx });
+```bash
+npm i @tanstack/query-core@5
 ```
 
-- `queryKey` по умолчанию — `['effector-refetch', params]`.
-- Свежая запись TanStack (в пределах `staleTime`) вообще пропускает fetch.
-- `AbortSignal` рана пробрасывается в ваш handler, так что `cancel` /
-  `TAKE_LATEST` по-прежнему отменяют сетевой запрос. Нюанс: когда TanStack
-  склеивает два конкурентных запуска в один in-flight fetch, сигнал у них общий.
-- Не совмещайте с собственным `cache` effector-refetch на том же query —
-  выберите одного владельца кэша, иначе они разойдутся во мнении о свежести.
+<<< @/../examples/interop-tanstack.ts
 
-## Apollo — `effector-refetch/apollo`
+`withTanstackCache` вызывает `fetchQuery`. Повторный запрос с тем же ID
+в течение минуты вернёт пользователя из кэша. Включайте ресурс в ключ.
+С ключом по умолчанию `['effector-refetch', params]` разные запросы могут
+попасть в одну запись. Обработчик можно вызвать без контекста запроса,
+поэтому он читает `ctx?.signal`.
 
-`apolloHandler(getClient, options)` строит handler поверх `client.query` —
-работают нормализованный кэш и цепочка link'ов Apollo:
+## Apollo Client 4
 
-```ts
-import { createQuery, createRequestFx } from 'effector-refetch';
-import { apolloHandler } from 'effector-refetch/apollo';
-import { USER_QUERY } from './queries';
-
-const fetchUserFx = createRequestFx(
-  apolloHandler<number, { user: User }>(() => apolloClient, {
-    document: USER_QUERY, // или (params) => document
-    variables: (id) => ({ id }),
-    fetchPolicy: 'cache-first',
-  }),
-);
-
-const userQuery = createQuery({
-  effect: fetchUserFx,
-  mapData: ({ result }) => result.user,
-});
+```bash
+npm i @apollo/client@4 graphql@16 rxjs@7
 ```
 
-- `AbortSignal` рана проезжает через HTTP-link Apollo
-  (`context.fetchOptions.signal`).
-- `document` принимает статичный `gql`-документ или функцию от params.
+<<< @/../examples/interop-apollo.ts
 
-## Когда это НЕ нужно
+`apolloHandler` передаёт GraphQL-документ и переменные в `client.query`.
+В `document` можно передать и функцию от параметров. При `cache-first` Apollo
+ищет все запрошенные поля в нормализованном кэше. Если политика допускает
+частичные данные, обработчик вернёт их. Если `data` равно `undefined`,
+обработчик пробросит ошибку Apollo, когда она есть.
 
-Если вы не мигрируете с TanStack/Apollo (и не живёте с ними параллельно) —
-адаптеры не нужны: собственный [`cache`](/ru/api/operators#cache) (SWR, dedupe,
-scope-изолированный `$queryCache`) покрывает кэширование нативно, а GraphQL —
-[просто `POST` в эффекте](/ru/api/http).
+## Запуск в скоупе
+
+Для Apollo замените путь импорта на `./interop-apollo.js`.
+
+```ts
+import { allSettled } from 'effector';
+import { createUserScope, userQuery } from './interop-tanstack.js';
+
+const scope = createUserScope();
+await allSettled(userQuery.start, { scope, params: 7 });
+console.log(scope.getState(userQuery.$data));
+```
+
+В браузере передайте этот скоуп провайдеру. Для SSR создавайте на каждый
+запрос отдельный клиент с абсолютным URL. Два форка с одним клиентом
+разделяют его кэш. Сам клиент в `serialize(scope)` не попадёт.
+
+Оба адаптера передают в транспорт сигнал запуска, который начал загрузку.
+Apollo использует `context.fetchOptions.signal`. Когда клиент объединяет
+запросы, отмена первого запуска может прервать загрузку для всех участников.
+
+Чтобы получить свежие данные, сначала инвалидируйте запись в клиенте.
+Даже `refresh` может прочитать внешний кэш. Не добавляйте второй срок свежести
+через `cache`. Если в приложении ещё нет клиента, посмотрите встроенный
+[кэш](/ru/api/operators#cache) и [рецепт GraphQL](/ru/recipes/graphql).

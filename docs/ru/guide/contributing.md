@@ -117,8 +117,14 @@ npx tsx examples/graphql.ts
 [настройки фабрики](/ru/recipes/defaults), [общую фабрику запросов](/ru/recipes/shared-factory),
 [выбор части данных](/ru/recipes/select), [логирование](/ru/recipes/inspector),
 [загрузку файлов](/ru/recipes/file-uploads), [потоковые обновления](/ru/recipes/streaming),
-[SSR и тесты](/ru/recipes/ssr-and-testing), [роутеры](/ru/recipes/router), [Vite](/ru/recipes/vite)
-и [GraphQL](/ru/recipes/graphql).
+[SSR и тесты](/ru/recipes/ssr-and-testing), [роутеры](/ru/recipes/router), [Vite](/ru/recipes/vite), [GraphQL](/ru/recipes/graphql),
+[интеграцию с клиентами](/ru/recipes/interop) и [OpenAPI](/ru/recipes/openapi).
+
+Для Apollo, TanStack Query и сгенерированного SDK используется
+`moduleResolution: "bundler"`. Проверка дважды запускает генератор в копии
+`examples/openapi-pagination` и компилирует примеры с полученным SDK.
+Среди этих файлов только для `openapi-ts.config.ts` включён `skipLibCheck`,
+поскольку типы плагина hey-api ссылаются на необязательные зависимости.
 
 Каждый блок `ts` или `tsx` проверяется отдельно. Имя временного файла содержит язык, рецепт и номер
 строки с началом блока. Типы данных приложения и переменных из предыдущих блоков заданы

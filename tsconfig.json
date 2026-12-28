@@ -17,6 +17,8 @@
     "paths": {
       "effector-refetch": ["./src/index.ts"],
       "effector-refetch/react": ["./src/react.ts"],
+      "effector-refetch/apollo": ["./src/apollo.ts"],
+      "effector-refetch/tanstack": ["./src/tanstack.ts"],
       "effector-refetch/solid": ["./src/solid.ts"],
       "effector-refetch/vue": ["./src/vue.ts"],
       "effector-refetch/openapi": ["./src/openapi.ts"]
