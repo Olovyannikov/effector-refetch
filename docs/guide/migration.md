@@ -164,6 +164,8 @@ use `mapError`, apply the guard before converting it to your public error type.
 Exceptions in `mapParams` and `mapData` now arrive as `MappingError`.
 Use `isMappingError(error)` and inspect `stage` and `cause`.
 
+Use `isRequestError(error)` to narrow the [JSON operation error](/api/http#json-operation-errors) before reading `kind` or `status`.
+
 ### Update state fixtures
 
 If a test constructs a complete `QueryState`, add these fields to the initial

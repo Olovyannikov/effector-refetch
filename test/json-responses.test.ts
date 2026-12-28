@@ -7,6 +7,9 @@ import {
   createJsonQuery,
   createJsonRequestFx,
   createMutation,
+  createQueryFactory,
+  isMappingError,
+  isValidationError,
   isHttpError,
   RequestError,
   ValidationError,
@@ -23,6 +26,46 @@ function stub(respond: () => Response) {
 
 describe('JSON response handling', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('reports a failed validation after the request effect resolves', async () => {
+    const query = createJsonQuery<void, number>({
+      request: { url },
+      validate: ({ result }) => result >= 0 || ['Invalid count'],
+    });
+    const scope = fork({ handlers: [[query.effect, () => -1]] });
+    const transport = vi.fn();
+    const failure = vi.fn();
+    createWatch({ unit: query.effect.doneData, scope, fn: transport });
+    createWatch({ unit: query.finished.fail, scope, fn: failure });
+
+    const outcome = await allSettled(query.startAsync, { scope });
+    const error = scope.getState(query.$error);
+    expect(transport).toHaveBeenCalledWith(-1);
+    expect(error).toBeInstanceOf(ValidationError);
+    expect(failure).toHaveBeenCalledWith({ params: undefined, error });
+    expect(outcome).toEqual({ status: 'fail', value: error });
+  });
+
+  it('maps terminal write failures without retrying a successful transport', async () => {
+    const fetch = stub(() => new Response('3'));
+    const save = createQueryFactory().createJsonMutation({
+      request: { url },
+      response: { contract: createContract({ parse: (raw) => Number(raw) }) },
+      mapData: () => {
+        throw new Error('Cannot display count');
+      },
+      mapError: ({ error }) => {
+        if (isMappingError(error)) return error.stage;
+        if (isValidationError(error)) return 'invalid';
+        return error.kind;
+      },
+      retry: { times: 1, filter: () => true },
+    });
+    const scope = fork();
+    expect(await allSettled(save.mutateAsync, { scope })).toEqual({ status: 'fail', value: 'mapData' });
+    expect(scope.getState(save.$error)).toBe('mapData');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 
   it.each([204, 205])('POST %i settles once with null and never reads the body', async (status) => {
     const response = new Response(null, { status });

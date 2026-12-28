@@ -1,6 +1,6 @@
 import type { InvalidationPolicy } from '../invalidate';
 import type { RetryPolicy } from './retry';
-import type { EffectError, EffectParams, EffectResult, Event, Store } from 'effector';
+import type { EventPayload, EffectParams, EffectResult, Event, Store } from 'effector';
 import type { createEntryStore } from './cache';
 import type { Barrier } from '../barrier';
 import type { CacheAdapter, ConcurrencyStrategy, Mutation, ParamsOf, Query } from '../types';
@@ -44,10 +44,14 @@ export function withConfig<T extends object>(internals: T, config: object): T {
 }
 
 export type ConfigurableOperation = Query<any, any, any, any> | Mutation<any, any, any, any>;
+// Retry and fallback see failures before mapError, including failed validation.
+export type AttemptError<Q extends ConfigurableOperation> = EventPayload<
+  Q['finished']['recovered']
+>['originalError'];
 type ConfigOf<Q extends ConfigurableOperation> = EngineConfig<
   ParamsOf<Q>,
   EffectResult<Q['effect']>,
-  EffectError<Q['effect']>,
+  AttemptError<Q>,
   EffectParams<Q['effect']>
 >;
 

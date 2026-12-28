@@ -165,6 +165,47 @@ const userNameQuery = createJsonQuery<{ id: number }, { user: User }, string>({
 });
 ```
 
+### Ошибки JSON-операций {#json-operation-errors}
+
+Даже после успешного сетевого вызова запрос или мутация могут завершиться
+ошибкой. У эффекта `operation.effect` сохраняется тип ошибки `RequestError`.
+К типу ошибки самой операции добавляются ошибки настроенных этапов обработки.
+Это относится и к JSON-методам фабрики.
+
+| Настройки                          | Ошибка до `mapError`                              |
+| ---------------------------------- | ------------------------------------------------- |
+| Только запрос                      | `RequestError`                                    |
+| `response.contract` или `validate` | `RequestError \| ValidationError`                 |
+| Только `mapData`                   | `RequestError \| MappingError`                    |
+| Валидация и `mapData`              | `RequestError \| ValidationError \| MappingError` |
+
+При обновлении добавьте проверку `isRequestError(error)` перед чтением `kind`
+или `status`. Для явной аннотации используйте `ErrorOf<typeof query>`.
+Если тип конфигурации допускает необязательные этапы обработки, TypeScript
+может включить и их ошибки.
+
+```ts
+import { createJsonQuery, isRequestError, isValidationError } from 'effector-refetch';
+
+const count = createJsonQuery<void, number>({
+  request: { url: '/count' },
+  validate: ({ result }) => result >= 0 || ['Некорректный счётчик'],
+});
+
+const $message = count.$error.map((error) => {
+  if (isRequestError(error)) return error.kind;
+  if (isValidationError(error)) return error.validationErrors.join(', ');
+  return null;
+});
+```
+
+`mapError` получает соответствующее объединение типов. Его результат определяет
+публичную ошибку в `$error`, `finished.fail` и `ErrorOf`. Асинхронные эффекты
+также могут вернуть `AbortError` при отмене вызова. Фильтр повторов, функция
+`fallback` и поле `originalError` события `finished.recovered` получают исходную
+ошибку до вызова `mapError` и `mapData`. При исключении в `mapData` повторы
+и подстановка запасных данных пропускаются.
+
 ### Форматы ответа
 
 Для запроса или мутации задайте `response.format`. Для отдельного эффекта передайте

@@ -2,6 +2,7 @@ import { createStore, type EffectResult } from 'effector';
 import {
   createBarrier,
   createContract,
+  isRequestError,
   createJsonMutation,
   createJsonQuery,
   createQueryFactory,
@@ -25,7 +26,7 @@ const read = factory.createJsonQuery({
   response: { format: 'text', contract: createContract({ parse: async (raw) => Number(raw) }) },
   mapData: ({ result, params }) => result.toFixed(params),
   initialData: '',
-  mapError: ({ error, params }) => ({ id: params, code: error.status }),
+  mapError: ({ error, params }) => ({ id: params, code: isRequestError(error) ? error.status : undefined }),
   barrier,
   refetchInterval: createStore(0),
   structuralSharing: true,
