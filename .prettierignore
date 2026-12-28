@@ -7,3 +7,5 @@ docs/.vitepress/dist
 examples/openapi-codegen/src/api
 CHANGELOG.md
 examples/nextjs/.next
+examples/tanstack-start/.tanstack
+examples/tanstack-start/src/routeTree.gen.ts

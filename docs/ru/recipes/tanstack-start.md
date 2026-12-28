@@ -1,97 +1,92 @@
 # TanStack Start
 
-[TanStack Start](https://tanstack.com/start) — full-stack React на TanStack Router. Его
-ключевое свойство для effector: **лоадеры роутов изоморфны** — при первом рендере они
-выполняются на сервере, при последующих навигациях — на клиенте. Поэтому интеграция крошечная:
-запустить входной ивент страницы в лоадере, вернуть `serialize(scope)` как loader data — и
-встроенная дегидрация роутера сама довезёт её до клиента.
+Откройте `/users?q=Marg`. Сервер покажет в списке Маргарет. Нажмите
+**Filter by Ada**, откройте карточку Ады и вернитесь к списку. При переходах
+[загрузчики маршрутов](https://tanstack.com/router/latest/docs/framework/react/guide/data-loading)
+выполняются в браузере. Каждый загрузчик передаёт своей странице снимок состояния.
 
-Модель идентична [рецепту Next.js](/ru/recipes/nextjs) — входные ивенты страниц, запросы со
-стабильным `name` (их сториз несут явные sid, так что **effector babel/SWC-плагин для состояния
-библиотеки не нужен**), свои сториз с явными sid.
+## Запуск примера
+
+[Приложение](https://github.com/Olovyannikov/effector-refetch/tree/main/examples/tanstack-start)
+работает на локальных данных. Установите зависимости в корне репозитория
+и выполните команды ниже.
 
 ```bash
-npm i effector effector-react effector-refetch
+pnpm build
+pnpm -C examples/tanstack-start install --frozen-lockfile
+pnpm -C examples/tanstack-start dev
 ```
 
-## 1. Лоадер: fork → allSettled → serialize
+::: details Vite, роутер и корневой маршрут
 
-Loader data должна быть сериализуемой — `serialize(scope)` возвращает обычный JSON, поэтому
-роутер дегидрирует/регидрирует её автоматически вместе с остальными данными лоадера:
+[Плагин Start](https://tanstack.com/start/latest/docs/framework/react/build-from-scratch)
+создаёт `src/routeTree.gen.ts` при запуске или сборке приложения.
 
-```tsx
-// src/routes/users.tsx
-import { createFileRoute } from '@tanstack/react-router';
-import { allSettled, fork, serialize } from 'effector';
-import { pageStarted } from '../model';
+**`vite.config.ts`**
 
-export const Route = createFileRoute('/users')({
-  validateSearch: (search) => ({ q: (search.q as string) ?? '' }),
-  loaderDeps: ({ search }) => ({ q: search.q }),
-  loader: async ({ deps }) => {
-    const scope = fork();
-    await allSettled(pageStarted, { scope, params: deps });
-    return { values: serialize(scope) };
-  },
-  component: UsersPage,
-});
-```
+<<< @/../examples/tanstack-start/vite.config.ts
 
-`/users?q=Marg` рендерится на сервере уже с фильтром. При клиентской навигации тот же лоадер
-выполняется **в браузере** — свежий fork, запрос уходит с клиента, и страница получает values
-тем же путём. Один код на оба случая.
+**`src/router.tsx`**
 
-## 2. Компонент: scope из loader data
+<<< @/../examples/tanstack-start/src/router.tsx
 
-```tsx
-import { useMemo } from 'react';
-import { fork } from 'effector';
-import { Provider } from 'effector-react';
+**`src/routes/__root.tsx`**
 
-function UsersPage() {
-  const { values } = Route.useLoaderData();
-  const scope = useMemo(() => fork({ values }), [values]);
+<!-- prettier-ignore -->
+<<< @/../examples/tanstack-start/src/routes/__root.tsx
 
-  return (
-    <Provider value={scope}>
-      <UsersScreen />
-    </Provider>
-  );
-}
-```
+:::
 
-Первый кадр приходит с заполненным `$data` и `status: 'done'` — без скелетона и рефетча на
-маунте. `UsersScreen` — обычная `useUnit`-вьюха без `useState`/`useEffect`
-([см. рецепт Next.js](/ru/recipes/nextjs)).
+## Запросы и серверные функции
 
-## 3. Детальные роуты
+Загрузчик может работать на сервере и в браузере. Читайте данные внутри
+обработчиков `createServerFn`. Эффект передаёт в серверную функцию свой
+сигнал отмены. Стабильное `name` запроса даёт стору одинаковый идентификатор
+в обеих сборках.
 
-```tsx
-// src/routes/users.$id.tsx
-export const Route = createFileRoute('/users/$id')({
-  loader: async ({ params }) => {
-    const scope = fork();
-    await allSettled(userPageStarted, { scope, params: { id: Number(params.id) } });
-    return { values: serialize(scope) };
-  },
-  component: UserPage,
-});
-```
+**`src/model.ts`**
 
-## Примечания
+<<< @/../examples/tanstack-start/src/model.ts
 
-- **Серверная работа — в server functions.** Лоадер изоморфен, поэтому всё внутри него попадает
-  в клиентский бандл. Если эффекту нужны секреты или БД — оберните эту часть в `createServerFn`
-  и вызывайте из эффекта запроса: машинерия запроса (retry, cache, concurrency, abort) всё так
-  же работает вокруг.
-- **Scope на роут**: этот минимальный сетап форкает scope на каждый роут — клиентское состояние
-  вне сериализованных values сбрасывается при навигации. Для постоянного клиентского scope
-  держите синглтон модуля и мержьте в него values лоадера вместо ре-форка.
-- **Кэш-слой** (`$queryCache` + `dehydrate`/`hydrate`) компонуется как в
-  [SSR и тестах](/ru/recipes/ssr-and-testing): положите адаптер в fork лоадера и верните
-  `dehydrate(cache)` рядом с `values`.
-- **`abortController` лоадера** срабатывает, когда клиент отвалился или навигацию вытеснила
-  новая. Свяжите его с запросом — `signal.addEventListener('abort', () => allSettled(query.cancel, { scope }))`
-  — и никогда не кладите сигнал в параметры запроса: он попадёт в `$params`, который
-  сериализуется, и лоадер упадёт, упаковывая собственный возврат. См.
-  [Отмену запросов](/ru/recipes/cancellation#мост-для-внешнего-abortsignal-ssr-лоадеры).
+## Отдельный форк для каждой загрузки
+
+Проверьте сигнал перед началом работы. Свяжите `query.cancel` с сигналом
+загрузчика в этом форке и удалите подписку в `finally`. Сигнал не должен
+попадать в `params`, иначе он станет частью снимка.
+
+На сервере форк включает `$queryServer`. При сбое загрузчик пробрасывает
+исходную ошибку. В этом справочнике успешный ответ `null` означает, что
+пользователя нет. После поиска только этот результат превращается в 404.
+
+**`src/load.ts`**
+
+<<< @/../examples/tanstack-start/src/load.ts
+
+## Гидратация
+
+Роутер передаёт результат загрузчика в браузер. Создайте скоуп из этих
+значений до отрисовки дочернего компонента с `useUnit`. Повторный запрос
+при монтировании не нужен. Новый снимок заменяет скоуп страницы, поэтому
+общее состояние интерфейса храните выше него.
+
+**`src/PageScope.tsx`**
+
+<<< @/../examples/tanstack-start/src/PageScope.tsx
+
+## Список и карточка
+
+`users.index.tsx` и `users.$id.tsx` занимают одно и то же место в корневом
+маршруте. Список показывается на `/users`, а при открытии карточки исчезает.
+`validateSearch` принимает строковый фильтр. Благодаря `loaderDeps` изменение
+`q` запускает новую загрузку.
+
+**`src/routes/users.index.tsx`**
+
+<<< @/../examples/tanstack-start/src/routes/users.index.tsx
+
+**`src/routes/users.$id.tsx`**
+
+<<< @/../examples/tanstack-start/src/routes/users.$id.tsx
+
+Для повторного использования ответов [перенесите кэш отдельно](/ru/recipes/ssr-and-testing#cache-transfer).
+Пример с несколькими операциями есть в [рецепте отмены запросов](/ru/recipes/cancellation).

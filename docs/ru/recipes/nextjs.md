@@ -1,161 +1,101 @@
 # Next.js (App Router)
 
-SSR без loading-флеша с [`@effector/next`](https://github.com/effector/next): сервер рендерит
-страницу с **уже завершённым** запросом, клиент подхватывает состояние без скелетона и без
-рефетча на маунте — и **effector babel/SWC-плагин для сториз библиотеки не нужен** (они
-поставляются с явными стабильными sid, см. примечание ниже).
+Откройте `/?q=Marg`. В HTML уже есть Маргарет Гамильтон и поле поиска
+со значением `Marg`. Перейдите в её карточку и нажмите ссылку возврата
+к полному списку. Поле очистится, а в списке появятся все пять имён.
 
-Полное запускаемое приложение —
-[`examples/nextjs`](https://github.com/Olovyannikov/effector-refetch/tree/main/examples/nextjs).
+## Запуск примера
+
+[Приложение Next.js](https://github.com/Olovyannikov/effector-refetch/tree/main/examples/nextjs)
+использует локальные данные и библиотеку из этого репозитория. Установите
+зависимости в корне репозитория и выполните команды ниже.
 
 ```bash
-npm i effector effector-react @effector/next effector-refetch
+pnpm build
+cd examples/nextjs
+npm ci
+npm run dev
 ```
 
-## Паттерн
+## Модель
 
-Четыре части, вся логика в модели — компоненты только рендерят.
+Дайте каждому запросу стабильное `name`. Тогда идентификаторы сторов
+совпадут в серверной и клиентской сборках. Для сторов приложения, например
+`$search`, задайте `sid` явно или подключите
+[SWC-плагин Effector](https://github.com/effector/swc-plugin).
 
-### 1. Модель: ивенты страниц на входе, запросы на выходе
+В новом форке `$search` равен `null`. При открытии списка без фильтра он
+меняется на `''`, и пустая строка попадает в снимок. Если задать `''`
+сразу, `serialize` может пропустить стор. Тогда в общем скоупе браузера
+останется предыдущий поисковый запрос.
 
-Один **входной ивент на страницу**. Сервер вызывает его на каждый запрос; `sample` соединяет
-его с запросами.
+При вводе текста обновляется URL. Запрос уходит через 200 мс после
+последнего изменения. В серверном форке `$queryServer` убирает эту задержку.
 
-```ts
-// src/users.ts
-import { createEvent, createStore, sample } from 'effector';
-import { createJsonQuery, debounce } from 'effector-refetch';
+**`src/users.ts`**
 
-export const usersQuery = createJsonQuery<{ q: string }, User[]>({
-  name: 'users', // ← имя даёт $data/$status/$params стабильные sid
-  request: { url: `${base}/api/users`, query: ({ q }) => (q ? { q } : {}) },
-  concurrency: 'TAKE_LATEST', // набор текста абортит вытесненный запрос
-});
-debounce(usersQuery, 200);
+<<< @/../examples/nextjs/src/users.ts
 
-export const pageStarted = createEvent<{ q: string }>();
-export const searchChanged = createEvent<string>();
+## Провайдеры и навигация
 
-// СВОИМ сторам нужны явные sid для переноса (или @effector/swc-plugin)
-export const $search = createStore('', { sid: 'app/$search' })
-  .on(pageStarted, (_, { q }) => q)
-  .on(searchChanged, (_, q) => q);
+Корневой layout подключает [`@effector/next`](https://github.com/effector/next)
+для всего дерева. Вложенный провайдер страницы переносит значения из нового
+снимка в скоуп браузера. Экран читает их через `useUnit`, поэтому повторный
+запрос при монтировании не нужен.
 
-sample({ clock: pageStarted, target: usersQuery.start });
-sample({ clock: searchChanged, fn: (q) => ({ q }), target: usersQuery.start });
-```
+**`app/providers.tsx`**
 
-### 2. Корневой layout: голый провайдер
+<<< @/../examples/nextjs/app/providers.tsx
 
-```tsx
-// app/layout.tsx
-<Providers>{children}</Providers> // <EffectorNext> без values — доступ к scope всему дереву
-```
+**`app/layout.tsx`**
 
-### 3. Страницы: fork → allSettled(pageEvent) → serialize
+<<< @/../examples/nextjs/app/layout.tsx
 
-```tsx
-// app/page.tsx — серверный компонент
-import { allSettled, fork, serialize } from 'effector';
-import { pageStarted } from '../src/users';
+## Список
 
-export const dynamic = 'force-dynamic'; // SSR на каждый запрос, не статика
+Серверный компонент берёт первое значение `q` и запускает `pageStarted`
+в новом форке. Обработчиком эффекта в этом форке служит `findUsers`.
+По [рекомендации Next.js для серверных компонентов](https://nextjs.org/docs/app/guides/backend-for-frontend#server-components)
+он читает данные прямо из источника и работает на любом порту. В браузере
+тот же запрос обращается к `/api/users`.
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const { q = '' } = await searchParams;
-  const scope = fork();
-  await allSettled(pageStarted, { scope, params: { q } });
-  return (
-    <Providers values={serialize(scope)}>
-      <UsersScreen />
-    </Providers>
-  );
-}
-```
+**`app/page.tsx`**
 
-`/?q=Marg` рендерится на сервере уже с применённым фильтром — `$search`, `$data`, `$status`
-приезжают сериализованными.
+<<< @/../examples/nextjs/app/page.tsx
 
-### 4. Компоненты: `useUnit` и ничего больше
+**`app/users-screen.tsx`**
 
-```tsx
-'use client';
-const { users, status, q, onSearch } = useUnit({
-  users: usersQuery.$data,
-  status: usersQuery.$status,
-  q: $search,
-  onSearch: searchChanged,
-});
-```
+<<< @/../examples/nextjs/app/users-screen.tsx
 
-Без `useState` и `useEffect` — в первом же кадре `status: 'done'` и данные.
+::: details Локальные данные и API браузера
 
-## Переходы между страницами — без дополнительных хуков
+**`src/db.ts`**
 
-При клиентской навигации Next **перезапускает серверный компонент целевой страницы**: там
-срабатывает входной ивент модели, а вложенный `<EffectorNext values>` автоматически гидрирует
-свежие values в существующий клиентский scope. Детальный роут — тот же рецепт со своим
-входным ивентом:
+<<< @/../examples/nextjs/src/db.ts
 
-```tsx
-// app/users/[id]/page.tsx
-export default async function UserPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
-  const scope = fork();
-  await allSettled(userPageStarted, { scope, params: { id: Number(id) } });
-  return (
-    <Providers values={serialize(scope)}>
-      <UserCard />
-    </Providers>
-  );
-}
-```
+**`app/api/users/route.ts`**
 
-## Почему не нужен effector-плагин?
+<<< @/../examples/nextjs/app/api/users/route.ts
 
-`serialize(scope)` переносит только сториз с sid. Плагины бандлеров не обрабатывают собранный
-`node_modules` — поэтому effector-refetch проставляет публичным сторизам **явные стабильные
-sid** (`er/<name>/$data`, …). Отсюда два правила:
+**`app/api/users/[id]/route.ts`**
 
-- давайте запросам стабильные **`name`** — sid (и неймспейсы кэша) выводятся из имени, и оно
-  одинаково в раздельно собираемых серверном и клиентском бандлах;
-- **вашим собственным** сторам sid всё ещё нужен: задайте явно
-  (`createStore('', { sid: '…' })`) или подключите
-  [`@effector/swc-plugin`](https://github.com/effector/swc-plugin) для кода приложения.
+<<< @/../examples/nextjs/app/api/users/[id]/route.ts
 
-## Практики из продакшена
+:::
 
-Конвенции, проверенные реальными SSR + effector кодовыми базами — переносятся в этот сетап
-как есть:
+## Карточка пользователя
 
-- **Узкие payload'ы ивентов.** Вызывайте `pageStarted` ровно с тем, что нужно модели
-  (`{ q }`, `{ id }`) — никогда не с целым `searchParams`/контекстом. Широкий payload течёт
-  через `sample` в `query.start`, и типы фреймворка утекают в параметры ваших эффектов.
-- **Два вида входных ивентов.** Серверные страничные (`pageStarted`, `userPageStarted`) несут
-  SSR-данные. Добавьте **клиентский** `appStarted` — один раз из маленького клиентского
-  компонента на гидрации — для проводки, которая не может выполняться на сервере:
-  `persist(..., { pickup: appStarted })` из `effector-storage`, запросы с токеном из
-  `localStorage`, аналитика.
-- **Слайсовая раскладка.** На масштабе держите каждый доменный слайс как `api/`
-  (запросы/мутации) + `model/` (входные ивенты, `sample`-проводка) + `ui/` (тупые
-  `useUnit`-вьюхи) — конвенция FSD; файлы страниц остаются тонкими адаптерами, переводящими
-  параметры роута в ивенты модели.
-- **Компоненты не вызывают `.start`.** Каждый старт запроса идёт через ивент + `sample` —
-  работа компонента только `useUnit`. Именно это делает весь флоу воспроизводимым в тестах
-  через `allSettled(pageStarted, { scope, params })`.
+Проверьте ID до загрузки, а результат запроса прочитайте в том же форке
+до сериализации. При сбое загрузки ошибку обработает ближайшая граница
+ошибок. Если запрос завершился успешно, но записи нет, вызовите `notFound()`.
 
-## URL на сервере
+**`app/users/[id]/page.tsx`**
 
-Относительные URL существуют только в браузере. На сервере направляйте запрос на собственный
-origin:
+<<< @/../examples/nextjs/app/users/[id]/page.tsx
 
-```ts
-const base = typeof window === 'undefined' ? `http://localhost:${process.env.PORT ?? 3000}` : '';
-```
+**`app/users/[id]/user-card.tsx`**
 
-## Слой кэша (опционально)
+<<< @/../examples/nextjs/app/users/[id]/user-card.tsx
 
-`serialize` переносит **store-слой**. Если вы также используете `cache: { staleAfter }` и
-хотите, чтобы серверные записи корректно старели на клиенте, добавьте **кэш-слой** —
-per-request адаптер через `$queryCache` + `dehydrate`/`hydrate`, как описано в
-[SSR и тестах](/ru/recipes/ssr-and-testing).
+Снимок восстанавливает значения сторов. Чтобы повторный запуск мог взять
+ответ из кэша, [перенесите кэш отдельно](/ru/recipes/ssr-and-testing#cache-transfer).

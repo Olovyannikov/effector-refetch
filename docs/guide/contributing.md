@@ -49,6 +49,8 @@ pnpm install
      node scripts/bench-concurrency.mjs --check &&
      pnpm typecheck:consumer && pnpm typecheck:recipes &&
      pnpm -C examples/vike install --frozen-lockfile && pnpm -C examples/vike test &&
+     pnpm -C examples/tanstack-start install --frozen-lockfile && pnpm -C examples/tanstack-start test &&
+     (cd examples/nextjs && npm ci && npm test) &&
      pnpm exec attw --pack . && pnpm size
    ```
 
@@ -106,19 +108,10 @@ Workflows under `.github/workflows/`:
 
 ### Recipe checks {#recipe-checks}
 
-Run `pnpm build && pnpm typecheck:recipes`. Both TypeScript compilers check English and
-Russian examples against the declarations in `dist`. The checks cover
-[authentication](/recipes/auth-barrier), [circuit breakers](/recipes/circuit-breaker),
-[groups and cache](/recipes/groups-and-cache), [list updates](/recipes/list-updates),
-[optimistic updates](/recipes/optimistic), [pagination](/recipes/infinite-query),
-[offset pagination](/recipes/offset-pagination),
-[dependent queries](/recipes/dependent-queries), [cancellation](/recipes/cancellation),
-[auto-refetch](/recipes/auto-refetch), [error handling](/recipes/error-handling),
-[factory defaults](/recipes/defaults), [shared request factories](/recipes/shared-factory),
-[selecting slices](/recipes/select), [logging](/recipes/inspector),
-[file uploads](/recipes/file-uploads), [streaming](/recipes/streaming),
-[SSR and testing](/recipes/ssr-and-testing), [routers](/recipes/router), [Vite](/recipes/vite), [GraphQL](/recipes/graphql),
-[client interop](/recipes/interop) and [OpenAPI](/recipes/openapi).
+Run `pnpm build && pnpm typecheck:recipes`. The script discovers all recipes in
+`docs/recipes` and `docs/ru/recipes` and compares filenames and source includes.
+Both TypeScript versions check examples against the declarations in `dist`.
+The three standalone apps below have their own test commands.
 
 Apollo, TanStack Query and the generated SDK use `moduleResolution: "bundler"`.
 The check runs codegen twice in a copy of `examples/openapi-pagination` and
@@ -131,14 +124,18 @@ and opening line. The types of app inputs and values from earlier blocks live in
 `scripts/recipe-context.d.ts`. Relative imports resolve next to the included files in
 `examples/`. Run `pnpm test` to check the examples with local responses.
 
-The [Vike example](/recipes/vike) uses a separate version of Vite. After building
-the library, run the following commands. Both TypeScript versions check the
-app sources included in the docs. Vike then builds the app and the tests
-exercise server rendering for list and detail pages.
+[Vike](/recipes/vike), [TanStack Start](/recipes/tanstack-start)
+and [Next.js](/recipes/nextjs) have separate dependencies. Include app
+sources in these recipes with `<<<`. After building the library, run the
+following commands. They check the apps with both TypeScript versions,
+build the client and server, then test rendered HTML and HTTP statuses.
 
 ```bash
 pnpm -C examples/vike install --frozen-lockfile
 pnpm -C examples/vike test
+pnpm -C examples/tanstack-start install --frozen-lockfile
+pnpm -C examples/tanstack-start test
+(cd examples/nextjs && npm ci && npm test)
 ```
 
 ### Core bundle size {#core-size}

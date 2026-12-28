@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useUnit } from 'effector-react';
 import { userQuery } from '../../../src/users';
 
-/** Dumb view over the SSR-restored $state union of the detail query. */
 export function UserCard() {
   const state = useUnit(userQuery.$state);
 
@@ -16,8 +15,7 @@ export function UserCard() {
       </main>
     );
   }
-  if (state.status !== 'done') {
-    // only reachable on client-side transitions — SSR arrives as 'done'
+  if (state.status !== 'done' || !state.data) {
     return <main>Loading…</main>;
   }
 

@@ -1,30 +1,26 @@
 import { allSettled, fork, serialize } from 'effector';
-import { pageStarted } from '../src/users';
+import { $queryServer } from 'effector-refetch';
+import { findUsers } from '../src/db';
+import { pageStarted, usersQuery } from '../src/users';
 import { Providers } from './providers';
 import { UsersScreen } from './users-screen';
 
-// Force per-request rendering: the point of the demo is SSR, not a static page.
 export const dynamic = 'force-dynamic';
 
-/**
- * Server component: run the query in an isolated per-request scope, then hand
- * the serialized store values to the client. `usersQuery.$data` / `$status` /
- * `$params` travel via explicit sids — the first client paint shows the data,
- * status 'done', with no loading flash and no client refetch.
- *
- * The search is URL-driven: /?q=Marg renders server-side with that filter
- * already applied, and the input picks its initial value up from the restored
- * `$params` store — not from a prop.
- */
-export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const { q = '' } = await searchParams;
+type Props = { searchParams: Promise<{ q?: string | string[] }> };
 
-  const scope = fork();
-  await allSettled(pageStarted, { scope, params: { q } });
-  const values = serialize(scope);
+export default async function Page({ searchParams }: Props) {
+  const { q } = await searchParams;
+  const term = (Array.isArray(q) ? q[0] : q) ?? '';
+  const scope = fork({
+    values: [[$queryServer, true]],
+    handlers: [[usersQuery.effect, findUsers]],
+  });
+  await allSettled(pageStarted, { scope, params: { q: term } });
+  if (scope.getState(usersQuery.$failed)) throw new Error('Cannot load users');
 
   return (
-    <Providers values={values}>
+    <Providers values={serialize(scope)}>
       <UsersScreen />
     </Providers>
   );

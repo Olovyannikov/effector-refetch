@@ -1,4 +1,4 @@
-/** Shared fake DB for the API route handlers. */
+/** Local fixture for server components and API routes. */
 export interface UserRecord {
   id: number;
   name: string;
@@ -50,3 +50,16 @@ export const USERS: UserRecord[] = [
     bio: 'Turing Award 2008. CLU, abstract data types, and the substitution principle bearing her name.',
   },
 ];
+
+export function findUsers({ q }: { q: string }) {
+  const term = q.toLowerCase();
+  return USERS.filter((user) => user.name.toLowerCase().includes(term)).map(({ id, name, email }) => ({
+    id,
+    name,
+    email,
+  }));
+}
+
+export function findUser({ id }: { id: number }) {
+  return USERS.find((user) => user.id === id) ?? null;
+}

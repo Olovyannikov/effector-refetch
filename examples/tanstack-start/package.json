@@ -1,0 +1,26 @@
+{
+  "name": "effector-refetch-example-tanstack-start",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vite build && node ../../node_modules/typescript/bin/tsc -p . && node ../../node_modules/typescript7/bin/tsc -p . && node --experimental-strip-types --test smoke.mjs"
+  },
+  "dependencies": {
+    "@tanstack/react-router": "1.172.1",
+    "@tanstack/react-start": "1.170.3",
+    "effector": "23.4.4",
+    "effector-react": "23.3.0",
+    "effector-refetch": "file:../..",
+    "react": "19.2.9",
+    "react-dom": "19.2.9"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.4.0",
+    "vite": "8.4.6"
+  }
+}
