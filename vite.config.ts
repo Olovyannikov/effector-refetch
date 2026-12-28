@@ -1,12 +1,6 @@
 import { defineConfig } from 'vite';
 import dts from 'vite-plugin-dts';
 
-/**
- * Library build. Two entry points:
- *   - effector-refetch        -> dist/index.{mjs,cjs}
- *   - effector-refetch/react  -> dist/react.{mjs,cjs}
- * Peer deps are left external so consumers dedupe their own copies.
- */
 export default defineConfig({
   build: {
     target: 'es2020',
@@ -35,6 +29,9 @@ export default defineConfig({
         'effector-vue/composition',
         'effector-solid',
         'react',
+        // DevTools elements must use the same React version as the app's renderer.
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
         'react-dom',
         'vue',
         'solid-js',

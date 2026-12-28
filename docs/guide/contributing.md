@@ -42,7 +42,7 @@ pnpm install
 
 1. Branch off `main`.
 2. Make the change with a test (the suite runs under `fork`/`allSettled` for scope-safety).
-3. Run the workspace checks and [test the packed core](#packed-core).
+3. Run the workspace checks and [test the npm tarball](#packed-core).
 
    ```bash
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
@@ -175,11 +175,11 @@ Run `pnpm build && pnpm size` from the repository root. CI checks the full `dist
 
 The imports share code, so adding their sizes would count some bytes twice. To compare two builds in bytes, run `pnpm exec size-limit --json` after each build. If only one import grows, check which additional code it pulls in before changing its limit in `.size-limit.json`.
 
-### Packed core compatibility {#packed-core}
+### npm tarball compatibility {#packed-core}
 
-CI builds one npm tarball and installs it in ten isolated environments. Each Node.js version (18, 20, 22, 24 and 26) runs with Effector 23.0.0 and the lockfile version (`locked`). The required `check` status passes only when the workspace checks and all ten compatibility jobs succeed.
+CI tests one npm tarball in 12 isolated environments. Ten jobs install the core without framework peers. Each Node.js version (18, 20, 22, 24 and 26) runs with Effector 23.0.0 and the lockfile version (`locked`). Two more jobs test React DevTools. The required `check` status depends on the workspace checks and all 12 jobs.
 
-Each job runs ESM and CommonJS tests. Both TypeScript versions from the lockfile check the core examples as `.mts` and `.cts` with NodeNext module resolution. The workspace runs the React, Vue and Solid examples via `pnpm typecheck:consumer`.
+Each core job runs ESM and CommonJS tests. Both TypeScript versions from the lockfile check the core examples as `.mts` and `.cts` with NodeNext module resolution. The workspace runs the React, Vue and Solid examples via `pnpm typecheck:consumer`.
 
 To reproduce one job, start at the repository root with Node.js ≥ 22.13 and dependencies installed. After `cd`, you can switch to the Node.js version you want to test. To use the minimum Effector version, run `npm pkg set dependencies.effector=23.0.0` before `npm install`.
 
@@ -191,6 +191,16 @@ cd "$consumer"
 npm install --ignore-scripts --no-audit --no-fund
 npm ls --depth=0
 npm test
+```
+
+Two Node.js 22 jobs render the closed and open DevTools panel with scoped query data in development and production. They test ESM and CommonJS with React and React DOM 18.0.0 and the lockfile versions. After preparing the tarball above, run these commands for React 18. To test the lockfile versions, prepare a fresh directory and omit `npm pkg set`.
+
+```bash
+cd "$consumer/react"
+npm pkg set dependencies.react=18.0.0 dependencies.react-dom=18.0.0
+npm install --ignore-scripts --no-audit --no-fund
+npm test
+NODE_ENV=production npm test
 ```
 
 ### Required repository setup

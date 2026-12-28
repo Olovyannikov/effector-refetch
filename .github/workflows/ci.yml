@@ -42,7 +42,7 @@ jobs:
       - run: node scripts/prepare-packed.mjs "$RUNNER_TEMP/packed"
       - uses: actions/upload-artifact@v7
         with:
-          name: packed-core
+          name: packed-consumers
           path: ${{ runner.temp }}/packed
           if-no-files-found: error
           retention-days: 1
@@ -62,19 +62,47 @@ jobs:
           node-version: ${{ matrix.node }}
       - uses: actions/download-artifact@v8
         with:
-          name: packed-core
+          name: packed-consumers
       - if: matrix.effector != 'locked'
         run: npm pkg set dependencies.effector=${{ matrix.effector }}
       - run: npm install --ignore-scripts --no-audit --no-fund
       - run: npm ls --depth=0
       - run: npm test
 
+  react:
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        react: ['18.0.0', locked]
+    name: DevTools / React ${{ matrix.react }}
+    defaults:
+      run:
+        working-directory: react
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: packed-consumers
+      - if: matrix.react != 'locked'
+        run: npm pkg set dependencies.react=${{ matrix.react }} dependencies.react-dom=${{ matrix.react }}
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm ls --depth=0
+      - run: npm test
+      - run: npm test
+        env:
+          NODE_ENV: production
+
   # Branch protection requires this exact status, including when a dependency was skipped.
   check:
     if: always()
-    needs: [verify, compatibility]
+    needs: [verify, compatibility, react]
     runs-on: ubuntu-latest
     steps:
       - run: |
           test "${{ needs.verify.result }}" = success
           test "${{ needs.compatibility.result }}" = success
+          test "${{ needs.react.result }}" = success

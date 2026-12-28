@@ -16,7 +16,7 @@ execFileSync('npm', ['pack', '--silent', '--ignore-scripts', '--pack-destination
 const [archive] = readdirSync(dir).filter((file) => file.endsWith('.tgz'));
 if (!archive) throw new Error('npm pack did not produce a tarball');
 
-// Only the workspace consumer tests have the optional framework peers installed.
+// The core consumer runs without optional framework peers.
 const frameworkFixtures = new Set([
   'infinite-async.ts',
   'infinite-items.ts',
@@ -51,3 +51,19 @@ const manifest = {
   },
 };
 writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest, null, 2));
+
+const reactDir = join(dir, 'react');
+mkdirSync(reactDir);
+copyFileSync('test/packed/react/devtools.mjs', join(reactDir, 'devtools.mjs'));
+const reactManifest = {
+  private: true,
+  dependencies: {
+    'effector-refetch': `file:../${archive}`,
+    effector: manifest.dependencies.effector,
+    'effector-react': require('effector-react/package.json').version,
+    react: require('react/package.json').version,
+    'react-dom': require('react-dom/package.json').version,
+  },
+  scripts: { test: 'node --test devtools.mjs' },
+};
+writeFileSync(join(reactDir, 'package.json'), JSON.stringify(reactManifest, null, 2));

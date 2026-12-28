@@ -41,7 +41,7 @@ against source with no build step: `npx tsx examples/graphql.ts`.
 1. **Branch off `main`.**
 2. **Write a test.** The suite runs under `fork()` / `allSettled` for scope-safety (no real timers
    or network in unit tests) — mirror the existing tests in `test/`.
-3. **Run the workspace checks** and [test the packed core](https://olovyannikov.github.io/effector-refetch/guide/contributing#packed-core).
+3. **Run the workspace checks** and [test the npm tarball](https://olovyannikov.github.io/effector-refetch/guide/contributing#packed-core).
 
    ```bash
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
