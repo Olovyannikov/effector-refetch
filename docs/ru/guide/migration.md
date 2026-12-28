@@ -164,6 +164,8 @@ export const write = user.setData;
 Исключения из `mapParams` и `mapData` теперь обёрнуты в `MappingError`.
 После проверки `isMappingError(error)` доступны `stage` и `cause`.
 
+Перед чтением `kind` или `status` сузьте [тип ошибки JSON-операции](/ru/api/http#json-operation-errors) через `isRequestError(error)`.
+
 ### Обновите ожидаемое состояние в тестах
 
 Если тест собирает полный объект `QueryState` вручную, добавьте эти поля

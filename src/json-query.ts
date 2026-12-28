@@ -16,11 +16,13 @@ import type {
   ConcurrencyStrategy,
   Mutation,
   MutationOutput,
+  ExposedError,
   Query,
   QueryOutput,
   RetryConfig,
 } from './types';
-import type { Contract, ParserContract } from './validation';
+import type { MappingError } from './mapping-error';
+import type { Contract, ParserContract, ValidationError } from './validation';
 
 export const HTTP_METHODS = {
   GET: 'GET',
@@ -55,19 +57,47 @@ type Formatted<Config, F extends BodyFormat> = Omit<Config, 'response'> & {
   response: { format: F; contract?: Contract<ResponseBodies[F]> };
 };
 
-type FormattedQuery<P, F extends BodyFormat> = Formatted<CreateJsonQueryConfig<P, ResponseBodies[F]>, F> & {
+type ValidatedJsonError = RequestError | ValidationError;
+type JsonFailure = ValidatedJsonError | MappingError;
+// Mapping runs after the retry/fallback decision. Recovery keeps the original
+// attempt error even if mapError replaces the failure exposed to callers.
+type BeforeMapping<E> = Exclude<E, MappingError>;
+
+// Within each overload family try narrower inputs first. A trailing config
+// generic would stop inferring stages for createJsonQuery<Params, Response>(...).
+type Stages<E> = (MappingError extends E ? unknown : { mapData?: never }) &
+  (ValidationError extends E
+    ? unknown
+    : { validate?: never; response?: { format?: ResponseFormat; contract?: never } });
+
+type JsonQuery<P, R, E, M, ME, Data = M | null> = Query<
+  P,
+  R,
+  ExposedError<E, ME>,
+  M,
+  Data,
+  P,
+  RequestError,
+  BeforeMapping<E>
+>;
+type JsonMutation<P, R, E, M, ME> = Mutation<P, R, ExposedError<E, ME>, M, RequestError, BeforeMapping<E>>;
+
+type FormattedQuery<P, F extends BodyFormat, E> = Formatted<
+  CreateJsonQueryConfig<P, ResponseBodies[F], ResponseBodies[F], ResponseBodies[F], E, E>,
+  F
+> & {
   mapData?: undefined;
   mapError?: undefined;
 };
-type FormattedMutation<P, F extends BodyFormat> = Formatted<
-  CreateJsonMutationConfig<P, ResponseBodies[F]>,
+type FormattedMutation<P, F extends BodyFormat, E> = Formatted<
+  CreateJsonMutationConfig<P, ResponseBodies[F], ResponseBodies[F], ResponseBodies[F], E, E>,
   F
 > & { mapData?: undefined; mapError?: undefined };
 
 type Decoded<F extends ResponseFormat> = F extends BodyFormat ? ResponseBodies[F] : unknown;
 type ParsedResponse<T, F extends ResponseFormat> = { response: { format?: F; contract: ParserContract<T> } };
-type ParsedJsonQuery<P, T, F extends ResponseFormat, M, MappedError> = Omit<
-  CreateJsonQueryConfig<P, Decoded<F>, M, T, MappedError>,
+type ParsedJsonQuery<P, T, F extends ResponseFormat, M, MappedError, E> = Omit<
+  CreateJsonQueryConfig<P, Decoded<F>, M, T, MappedError, E>,
   'response'
 > &
   ParsedResponse<T, F>;
@@ -98,7 +128,8 @@ export interface CreateJsonQueryConfig<
   Response,
   Mapped = Response,
   Parsed = Response,
-  MappedError = RequestError,
+  MappedError = JsonFailure,
+  Failure = JsonFailure,
 > {
   request: JsonRequest<Params>;
   /** Use `format` to select the success reader before contract checks. Default: json. */
@@ -111,8 +142,8 @@ export interface CreateJsonQueryConfig<
   barrier?: Barrier;
   debug?: boolean;
   /** Transform an exposed failure without changing the request effect. */
-  mapError?: (ctx: { error: RequestError; params: Params }) => MappedError;
-  retry?: number | RetryConfig<RequestError>;
+  mapError?: (ctx: { error: Failure; params: Params }) => MappedError;
+  retry?: number | RetryConfig<BeforeMapping<Failure>>;
   cache?: boolean | CacheConfig<Params>;
   enabled?: Store<boolean>;
   refetchInterval?: number | Store<number>;
@@ -288,6 +319,101 @@ export function createJsonRequestFx<Params, Response>(
   return buildRequestEffect<Params, Response>(request, request.method ?? 'GET', options.format, options.name);
 }
 
+/** {@link CreateJsonQueryConfig} with `initialData` required and no `mapData` — non-null `$data`. */
+export interface CreateJsonQueryConfigWithInitial<
+  Params,
+  Response,
+  MappedError = JsonFailure,
+  E = JsonFailure,
+> extends CreateJsonQueryConfig<Params, Response, Response, Response, MappedError, E> {
+  mapData?: undefined;
+  initialData: Response;
+}
+
+/** {@link CreateJsonQueryConfig} with both `mapData` and `initialData` — non-null MAPPED `$data`. */
+export interface CreateJsonQueryConfigWithInitialMapped<
+  Params,
+  Response,
+  Mapped,
+  MappedError = JsonFailure,
+  E = JsonFailure,
+> extends CreateJsonQueryConfig<Params, Response, Mapped, Response, MappedError, E> {
+  mapData: (ctx: { result: Response; params: Params }) => Mapped;
+  initialData: Mapped;
+}
+
+interface ParsedSeededMappedQuery {
+  <P = void, T = unknown, F extends ResponseFormat = 'json', M = T, MappedError = JsonFailure>(
+    config: ParsedJsonQuery<P, T, F, M, MappedError, JsonFailure> & {
+      initialData: M;
+      mapData: (ctx: { result: T; params: P }) => M;
+    },
+  ): JsonQuery<P, Decoded<F>, JsonFailure, M, MappedError, M>;
+}
+
+interface ParsedQueryOverloads<E> {
+  <P = void, T = unknown, F extends ResponseFormat = 'json', M = T, MappedError = E>(
+    config: Stages<E> & ParsedJsonQuery<P, T, F, M, MappedError, E> & { initialData: NoInfer<M> },
+  ): JsonQuery<P, Decoded<F>, E, M, MappedError, M>;
+  <P = void, T = unknown, F extends ResponseFormat = 'json', M = T, MappedError = E>(
+    config: Stages<E> & ParsedJsonQuery<P, T, F, M, MappedError, E>,
+  ): JsonQuery<P, Decoded<F>, E, M, MappedError>;
+}
+
+// Literal overloads preserve the exact reader when callers specify only Params.
+// TypeScript would otherwise default F to the union instead of inferring it.
+interface UnmappedQuery<E> {
+  <Params = void>(
+    config: Stages<E> & FormattedQuery<Params, 'text', E>,
+  ): JsonQuery<Params, string | null, E, string | null, E>;
+  <Params = void>(
+    config: Stages<E> & FormattedQuery<Params, 'blob', E>,
+  ): JsonQuery<Params, Blob | null, E, Blob | null, E>;
+  <Params = void>(
+    config: Stages<E> & FormattedQuery<Params, 'arrayBuffer', E>,
+  ): JsonQuery<Params, ArrayBuffer | null, E, ArrayBuffer | null, E>;
+  <Params = void, Response = unknown, MappedError = E>(
+    config: Stages<E> & CreateJsonQueryConfigWithInitial<Params, Response, MappedError, E>,
+  ): JsonQuery<Params, Response, E, Response, MappedError, Response>;
+}
+
+interface SeededMappedQuery<E> {
+  <Params = void, F extends BodyFormat = BodyFormat, Mapped = ResponseBodies[F], MappedError = E>(
+    config: Stages<E> &
+      Formatted<CreateJsonQueryConfigWithInitialMapped<Params, ResponseBodies[F], Mapped, MappedError, E>, F>,
+  ): JsonQuery<Params, ResponseBodies[F], E, Mapped, MappedError, Mapped>;
+  <Params = void, Response = unknown, Mapped = Response, MappedError = E>(
+    config: Stages<E> & CreateJsonQueryConfigWithInitialMapped<Params, Response, Mapped, MappedError, E>,
+  ): JsonQuery<Params, Response, E, Mapped, MappedError, Mapped>;
+}
+
+interface GeneralQuery<E> {
+  <Params = void, F extends BodyFormat = BodyFormat, Mapped = ResponseBodies[F], MappedError = E>(
+    config: Stages<E> &
+      Formatted<
+        CreateJsonQueryConfig<Params, ResponseBodies[F], Mapped, ResponseBodies[F], MappedError, E>,
+        F
+      >,
+  ): JsonQuery<Params, ResponseBodies[F], E, Mapped, MappedError>;
+  <Params = void, Response = unknown, Mapped = Response, MappedError = E>(
+    config: Stages<E> & CreateJsonQueryConfig<Params, Response, Mapped, Response, MappedError, E>,
+  ): JsonQuery<Params, Response, E, Mapped, MappedError>;
+}
+
+interface JsonQueryCreator
+  extends
+    ParsedSeededMappedQuery,
+    ParsedQueryOverloads<ValidatedJsonError>,
+    ParsedQueryOverloads<JsonFailure>,
+    UnmappedQuery<RequestError>,
+    UnmappedQuery<ValidatedJsonError>,
+    SeededMappedQuery<RequestError | MappingError>,
+    SeededMappedQuery<JsonFailure>,
+    GeneralQuery<RequestError>,
+    GeneralQuery<ValidatedJsonError>,
+    GeneralQuery<RequestError | MappingError>,
+    GeneralQuery<JsonFailure> {}
+
 /**
  * Declarative JSON query over the global `fetch` (no HTTP-client dependency).
  * Builds an abort-aware request effect + a validated query in one call. Each
@@ -301,116 +427,16 @@ export function createJsonRequestFx<Params, Response>(
  *     response: { contract: zodContract(UserSchema) },
  *   });
  */
-/** {@link CreateJsonQueryConfig} with `initialData` required and no `mapData` — non-null `$data`. */
-export interface CreateJsonQueryConfigWithInitial<
-  Params,
-  Response,
-  MappedError = RequestError,
-> extends CreateJsonQueryConfig<Params, Response, Response, Response, MappedError> {
-  mapData?: undefined;
-  initialData: Response;
-}
-
-/** {@link CreateJsonQueryConfig} with both `mapData` and `initialData` — non-null MAPPED `$data`. */
-export interface CreateJsonQueryConfigWithInitialMapped<
-  Params,
-  Response,
-  Mapped,
-  MappedError = RequestError,
-> extends CreateJsonQueryConfig<Params, Response, Mapped, Response, MappedError> {
-  mapData: (ctx: { result: Response; params: Params }) => Mapped;
-  initialData: Mapped;
-}
-
-// Literal overloads preserve the exact reader when callers specify only Params.
-// TypeScript would otherwise default F to the union instead of inferring it.
-export function createJsonQuery<
-  P = void,
-  T = unknown,
-  F extends ResponseFormat = 'json',
-  M = T,
-  MappedError = RequestError,
->(
-  config: ParsedJsonQuery<P, T, F, M, MappedError> & {
-    initialData: M;
-    mapData: (ctx: { result: T; params: P }) => M;
-  },
-): QueryOutput<P, Decoded<F>, RequestError, M, MappedError, M>;
-export function createJsonQuery<
-  P = void,
-  T = unknown,
-  F extends ResponseFormat = 'json',
-  M = T,
-  MappedError = RequestError,
->(
-  config: ParsedJsonQuery<P, T, F, M, MappedError> & { initialData: NoInfer<M> },
-): QueryOutput<P, Decoded<F>, RequestError, M, MappedError, M>;
-export function createJsonQuery<
-  P = void,
-  T = unknown,
-  F extends ResponseFormat = 'json',
-  M = T,
-  MappedError = RequestError,
->(config: ParsedJsonQuery<P, T, F, M, MappedError>): QueryOutput<P, Decoded<F>, RequestError, M, MappedError>;
-export function createJsonQuery<Params = void>(
-  config: FormattedQuery<Params, 'text'>,
-): Query<Params, string | null, RequestError>;
-export function createJsonQuery<Params = void>(
-  config: FormattedQuery<Params, 'blob'>,
-): Query<Params, Blob | null, RequestError>;
-export function createJsonQuery<Params = void>(
-  config: FormattedQuery<Params, 'arrayBuffer'>,
-): Query<Params, ArrayBuffer | null, RequestError>;
-export function createJsonQuery<
+export const createJsonQuery: JsonQueryCreator = function createJsonQuery<
   Params = void,
-  F extends BodyFormat = BodyFormat,
-  Mapped = ResponseBodies[F],
+  Response = unknown,
+  Mapped = Response,
   MappedError = RequestError,
 >(
-  config: Formatted<
-    CreateJsonQueryConfigWithInitialMapped<Params, ResponseBodies[F], Mapped, MappedError>,
-    F
+  config: WithResponse<
+    CreateJsonQueryConfig<Params, Response, Mapped, Response, MappedError, RequestError>,
+    Response
   >,
-): QueryOutput<Params, ResponseBodies[F], RequestError, Mapped, MappedError, Mapped>;
-export function createJsonQuery<
-  Params = void,
-  F extends BodyFormat = BodyFormat,
-  Mapped = ResponseBodies[F],
-  MappedError = RequestError,
->(
-  config: Formatted<
-    CreateJsonQueryConfig<Params, ResponseBodies[F], Mapped, ResponseBodies[F], MappedError>,
-    F
-  >,
-): QueryOutput<Params, ResponseBodies[F], RequestError, Mapped, MappedError>;
-
-// with `initialData` the `$data` store can never be null (farfetched-compatible typing)
-export function createJsonQuery<
-  Params = void,
-  Response = unknown,
-  Mapped = Response,
-  MappedError = RequestError,
->(
-  config: CreateJsonQueryConfigWithInitialMapped<Params, Response, Mapped, MappedError>,
-): QueryOutput<Params, Response, RequestError, Mapped, MappedError, Mapped>;
-export function createJsonQuery<Params = void, Response = unknown, MappedError = RequestError>(
-  config: CreateJsonQueryConfigWithInitial<Params, Response, MappedError>,
-): QueryOutput<Params, Response, RequestError, Response, MappedError, Response>;
-export function createJsonQuery<
-  Params = void,
-  Response = unknown,
-  Mapped = Response,
-  MappedError = RequestError,
->(
-  config: CreateJsonQueryConfig<Params, Response, Mapped, Response, MappedError>,
-): QueryOutput<Params, Response, RequestError, Mapped, MappedError>;
-export function createJsonQuery<
-  Params = void,
-  Response = unknown,
-  Mapped = Response,
-  MappedError = RequestError,
->(
-  config: WithResponse<CreateJsonQueryConfig<Params, Response, Mapped, Response, MappedError>, Response>,
 ): QueryOutput<Params, Response, RequestError, Mapped, MappedError> {
   const method = config.request.method ?? 'GET';
   const effectFx = buildRequestEffect<Params, Response>(
@@ -437,14 +463,15 @@ export function createJsonQuery<
     initialData: config.initialData,
     name: config.name,
   });
-}
+};
 
 export interface CreateJsonMutationConfig<
   Params,
   Response,
   Mapped = Response,
   Parsed = Response,
-  MappedError = RequestError,
+  MappedError = JsonFailure,
+  Failure = JsonFailure,
 > {
   request: JsonRequest<Params>;
   /** Use `format` to select the success reader before contract checks. Default: json. */
@@ -457,11 +484,55 @@ export interface CreateJsonMutationConfig<
   barrier?: Barrier;
   debug?: boolean;
   /** Transform an exposed failure without changing the request effect. */
-  mapError?: (ctx: { error: RequestError; params: Params }) => MappedError;
-  retry?: number | RetryConfig<RequestError>;
+  mapError?: (ctx: { error: Failure; params: Params }) => MappedError;
+  retry?: number | RetryConfig<BeforeMapping<Failure>>;
   /** Devtools label and SSR identity. Use a unique, stable name to hydrate across bundles. */
   name?: string;
 }
+
+interface ParsedMutationOverloads<E> {
+  <P = void, T = unknown, F extends ResponseFormat = 'json', M = T, MappedError = E>(
+    config: Stages<E> &
+      Omit<CreateJsonMutationConfig<P, Decoded<F>, M, T, MappedError, E>, 'response'> &
+      ParsedResponse<T, F>,
+  ): JsonMutation<P, Decoded<F>, E, M, MappedError>;
+}
+
+interface UnmappedMutation<E> {
+  <Params = void>(
+    config: Stages<E> & FormattedMutation<Params, 'text', E>,
+  ): JsonMutation<Params, string | null, E, string | null, E>;
+  <Params = void>(
+    config: Stages<E> & FormattedMutation<Params, 'blob', E>,
+  ): JsonMutation<Params, Blob | null, E, Blob | null, E>;
+  <Params = void>(
+    config: Stages<E> & FormattedMutation<Params, 'arrayBuffer', E>,
+  ): JsonMutation<Params, ArrayBuffer | null, E, ArrayBuffer | null, E>;
+}
+
+interface GeneralMutation<E> {
+  <Params = void, F extends BodyFormat = BodyFormat, Mapped = ResponseBodies[F], MappedError = E>(
+    config: Stages<E> &
+      Formatted<
+        CreateJsonMutationConfig<Params, ResponseBodies[F], Mapped, ResponseBodies[F], MappedError, E>,
+        F
+      >,
+  ): JsonMutation<Params, ResponseBodies[F], E, Mapped, MappedError>;
+  <Params = void, Response = unknown, Mapped = Response, MappedError = E>(
+    config: Stages<E> & CreateJsonMutationConfig<Params, Response, Mapped, Response, MappedError, E>,
+  ): JsonMutation<Params, Response, E, Mapped, MappedError>;
+}
+
+interface JsonMutationCreator
+  extends
+    ParsedMutationOverloads<ValidatedJsonError>,
+    ParsedMutationOverloads<JsonFailure>,
+    UnmappedMutation<RequestError>,
+    UnmappedMutation<ValidatedJsonError>,
+    GeneralMutation<RequestError>,
+    GeneralMutation<ValidatedJsonError>,
+    GeneralMutation<RequestError | MappingError>,
+    GeneralMutation<JsonFailure> {}
 
 /**
  * Declarative JSON mutation — the write-side mirror of `createJsonQuery`. Same
@@ -473,50 +544,16 @@ export interface CreateJsonMutationConfig<
  *   });
  *   invalidate({ on: createUser, refetch: usersQuery });
  */
-export function createJsonMutation<
-  P = void,
-  T = unknown,
-  F extends ResponseFormat = 'json',
-  M = T,
-  MappedError = RequestError,
->(
-  config: Omit<CreateJsonMutationConfig<P, Decoded<F>, M, T, MappedError>, 'response'> & ParsedResponse<T, F>,
-): MutationOutput<P, Decoded<F>, RequestError, M, MappedError>;
-export function createJsonMutation<Params = void>(
-  config: FormattedMutation<Params, 'text'>,
-): Mutation<Params, string | null, RequestError>;
-export function createJsonMutation<Params = void>(
-  config: FormattedMutation<Params, 'blob'>,
-): Mutation<Params, Blob | null, RequestError>;
-export function createJsonMutation<Params = void>(
-  config: FormattedMutation<Params, 'arrayBuffer'>,
-): Mutation<Params, ArrayBuffer | null, RequestError>;
-export function createJsonMutation<
+export const createJsonMutation: JsonMutationCreator = function createJsonMutation<
   Params = void,
-  F extends BodyFormat = BodyFormat,
-  Mapped = ResponseBodies[F],
+  Response = unknown,
+  Mapped = Response,
   MappedError = RequestError,
 >(
-  config: Formatted<
-    CreateJsonMutationConfig<Params, ResponseBodies[F], Mapped, ResponseBodies[F], MappedError>,
-    F
+  config: WithResponse<
+    CreateJsonMutationConfig<Params, Response, Mapped, Response, MappedError, RequestError>,
+    Response
   >,
-): MutationOutput<Params, ResponseBodies[F], RequestError, Mapped, MappedError>;
-export function createJsonMutation<
-  Params = void,
-  Response = unknown,
-  Mapped = Response,
-  MappedError = RequestError,
->(
-  config: CreateJsonMutationConfig<Params, Response, Mapped, Response, MappedError>,
-): MutationOutput<Params, Response, RequestError, Mapped, MappedError>;
-export function createJsonMutation<
-  Params = void,
-  Response = unknown,
-  Mapped = Response,
-  MappedError = RequestError,
->(
-  config: WithResponse<CreateJsonMutationConfig<Params, Response, Mapped, Response, MappedError>, Response>,
 ): MutationOutput<Params, Response, RequestError, Mapped, MappedError> {
   const method = config.request.method ?? 'POST';
   const effectFx = buildRequestEffect<Params, Response>(
@@ -538,4 +575,4 @@ export function createJsonMutation<
     retry: config.retry,
     name: config.name,
   });
-}
+};

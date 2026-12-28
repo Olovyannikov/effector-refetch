@@ -21,6 +21,7 @@ import {
   type ItemOf,
   type InfiniteQuery,
   type RequestError,
+  type MappingError,
 } from 'effector-refetch';
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -67,7 +68,7 @@ const http = createJsonQuery({
 });
 type Body = Check<Equal<RawResultOf<typeof http>, string | null>>;
 type Count = Check<Equal<ResultOf<typeof http>, number>>;
-type HttpFailure = Check<Equal<ErrorOf<typeof http>, RequestError>>;
+type HttpFailure = Check<Equal<ErrorOf<typeof http>, RequestError | MappingError>>;
 
 type Row = { id: string };
 const nullable = createQueryFactory().createQuery({
@@ -131,7 +132,7 @@ type SharedRead = Check<
 >;
 type SharedWrite = Check<Equal<typeof commonWrite, Operation<number, number, number>>>;
 type SharedFeed = Check<Equal<typeof commonFeed, Operation<{ tag: string }, Page[], number, Page[]>>>;
-type SharedHttp = Check<Equal<typeof commonHttp, Operation<void, number, RequestError>>>;
+type SharedHttp = Check<Equal<typeof commonHttp, Operation<void, number, RequestError | MappingError>>>;
 type PublicParams = Check<Equal<ParamsOf<typeof commonRead>, string>>;
 type PublicResult = Check<Equal<ResultOf<typeof commonFeed>, Page[]>>;
 type PublicData = Check<Equal<DataOf<typeof commonNullable>, readonly Row[] | null>>;

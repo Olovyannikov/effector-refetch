@@ -4,7 +4,6 @@ import {
   merge,
   sample,
   type Event,
-  type EffectError,
   type EffectParams,
   type EffectResult,
   type Unit,
@@ -13,7 +12,7 @@ import {
 import { $queryCache } from './cache';
 import { storeOptions } from './engine/snapshot';
 import { cachePrefix, createEntryStore } from './engine/cache';
-import { configOf, type ConfigurableOperation } from './engine/config';
+import { configOf, type AttemptError, type ConfigurableOperation } from './engine/config';
 import { stableStringify } from './utils';
 import { isTrigger, type Trigger } from './trigger';
 import type { Barrier } from './barrier';
@@ -53,7 +52,7 @@ export function concurrency<Q extends ConfigurableOperation>(
  */
 export function retry<Q extends ConfigurableOperation>(
   query: Q,
-  opts: number | RetryConfig<EffectError<Q['effect']>>,
+  opts: number | RetryConfig<AttemptError<Q>>,
 ): Q {
   const cfg = typeof opts === 'number' ? { times: opts } : opts;
   const delay: DelayFn =
@@ -154,7 +153,7 @@ export function fallback<Q extends AnyQuery>(
   query: Q,
   value:
     | EffectResult<Q['effect']>
-    | ((ctx: { error: EffectError<Q['effect']>; params: ParamsOf<Q> }) => EffectResult<Q['effect']>)
+    | ((ctx: { error: AttemptError<Q>; params: ParamsOf<Q> }) => EffectResult<Q['effect']>)
     | null,
 ): Q {
   const config = configOf(query);

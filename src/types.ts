@@ -520,6 +520,8 @@ export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = QueryW
  * by `createQuery({ initialData })` to `Mapped`, which can itself include `null`.
  * With `mapParams`, the effect and cache key receive `EffectParams` while the
  * public triggers, lane key and lifecycle events keep `Params`.
+ * `RawError` describes the effect. `RecoveryError` also covers failures
+ * between a successful effect and the decision to retry or use a fallback.
  */
 export interface Query<
   Params,
@@ -529,6 +531,7 @@ export interface Query<
   Data = Mapped | null,
   EffectParams = Params,
   RawError = Error,
+  RecoveryError = RawError,
 >
   extends Operation<Params, Mapped, Error, Data>, QueryWrites<Data> {
   // triggers
@@ -586,11 +589,11 @@ export interface Query<
   /** Original or handler-backed effect. Calling it directly bypasses operation policies and state. */
   readonly effect: QueryEffect<EffectParams, Result, RawError>;
   /** Execution events with public params and mapped results. */
-  readonly inspect: QueryInspect<Params, Mapped, Error, RawError>;
+  readonly inspect: QueryInspect<Params, Mapped, Error, RecoveryError>;
 
   started: Event<RunStarted<Params>>;
-  settled: Event<RunSettled<Params, Mapped, Error, RawError>>;
-  finished: QueryFinished<Params, Mapped, Error, RawError>;
+  settled: Event<RunSettled<Params, Mapped, Error, RecoveryError>>;
+  finished: QueryFinished<Params, Mapped, Error, RecoveryError>;
   aborted: Event<{ params: Params; reason: AbortReason }>;
 
   /** Compatibility aliases and engine internals used by operators. */
@@ -616,7 +619,7 @@ export interface Query<
       RawError
     >;
     /** @deprecated Use `inspect` directly on the operation. */
-    inspect: QueryInspect<Params, Mapped, Error, RawError>;
+    inspect: QueryInspect<Params, Mapped, Error, RecoveryError>;
     /** @deprecated Use `query.setData` directly. */
     setData: EventCallable<Mapped | null>;
     /** @deprecated Use `query.updateData` directly. */
@@ -698,11 +701,14 @@ export type MutationUnitShape<Params, Mapped, Error> = OperationShape<
   mutateAsync: Effect<Params, Mapped, Error | AbortError>;
 };
 
-export interface Mutation<Params, Result, Error, Mapped = Result, RawError = Error> extends Operation<
+export interface Mutation<
   Params,
-  Mapped,
-  Error
-> {
+  Result,
+  Error,
+  Mapped = Result,
+  RawError = Error,
+  RecoveryError = RawError,
+> extends Operation<Params, Mapped, Error> {
   /** Alias of `start`, reads better for writes: `userMutation.mutate(payload)`. */
   mutate: EventCallable<Params>;
   /** Alias of `startAsync`: `await userMutation.mutateAsync(payload)`. */
@@ -726,11 +732,11 @@ export interface Mutation<Params, Result, Error, Mapped = Result, RawError = Err
   /** Original or handler-backed effect. Calling it directly bypasses operation policies and state. */
   readonly effect: QueryEffect<Params, Result, RawError>;
   /** Execution events with public params and mapped results. */
-  readonly inspect: QueryInspect<Params, Mapped, Error, RawError>;
+  readonly inspect: QueryInspect<Params, Mapped, Error, RecoveryError>;
 
   started: Event<RunStarted<Params>>;
-  settled: Event<RunSettled<Params, Mapped, Error, RawError>>;
-  finished: QueryFinished<Params, Mapped, Error, RawError>;
+  settled: Event<RunSettled<Params, Mapped, Error, RecoveryError>>;
+  finished: QueryFinished<Params, Mapped, Error, RecoveryError>;
   aborted: Event<{ params: Params; reason: AbortReason }>;
 
   __: {
@@ -738,7 +744,7 @@ export interface Mutation<Params, Result, Error, Mapped = Result, RawError = Err
     /** @deprecated Use `effect` directly on the operation. */
     effect: QueryEffect<Params, Result, RawError>;
     /** @deprecated Use `inspect` directly on the operation. */
-    inspect: QueryInspect<Params, Mapped, Error, RawError>;
+    inspect: QueryInspect<Params, Mapped, Error, RecoveryError>;
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
       any,

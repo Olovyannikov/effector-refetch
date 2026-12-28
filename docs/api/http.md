@@ -165,6 +165,44 @@ const userNameQuery = createJsonQuery<{ id: number }, { user: User }, string>({
 });
 ```
 
+### JSON operation errors {#json-operation-errors}
+
+The request effect can succeed before a query or mutation fails. The type of
+`operation.effect` keeps `RequestError`. The operation adds the failures its
+configuration can produce. This also applies to JSON methods on a factory.
+
+| Configuration                     | Error before `mapError`                           |
+| --------------------------------- | ------------------------------------------------- |
+| Request only                      | `RequestError`                                    |
+| `response.contract` or `validate` | `RequestError \| ValidationError`                 |
+| `mapData` only                    | `RequestError \| MappingError`                    |
+| Validation and `mapData`          | `RequestError \| ValidationError \| MappingError` |
+
+When upgrading, check `isRequestError(error)` before reading `kind` or `status`.
+For an explicit error annotation, use `ErrorOf<typeof query>`. A broad config
+annotation permits optional stages, so TypeScript can include their errors too.
+
+```ts
+import { createJsonQuery, isRequestError, isValidationError } from 'effector-refetch';
+
+const count = createJsonQuery<void, number>({
+  request: { url: '/count' },
+  validate: ({ result }) => result >= 0 || ['Invalid count'],
+});
+
+const $message = count.$error.map((error) => {
+  if (isRequestError(error)) return error.kind;
+  if (isValidationError(error)) return error.validationErrors.join(', ');
+  return null;
+});
+```
+
+`mapError` receives the corresponding union. Its output determines the public
+error in `$error`, `finished.fail` and `ErrorOf`. The async effects also allow
+`AbortError` for discarded calls. Retry filters, fallback callbacks and
+`finished.recovered.originalError` see the failure before `mapError` and
+before `mapData` runs. A thrown `mapData` error skips retry and fallback.
+
 ### Response formats
 
 Choose `response.format` on a query or mutation. For a reusable request effect, pass
