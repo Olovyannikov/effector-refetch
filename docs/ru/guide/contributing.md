@@ -130,6 +130,18 @@ pnpm docs:preview
 | `pkg-pr-new.yml`      | push / PR     | публикует канарейку через pkg.pr.new                                                      |
 | `release-codemod.yml` | ручной запуск | публикует пакет `effector-refetch-codemod` (из `codemod/`) в npm                          |
 
+### Проверка публичного API {#api-checks}
+
+При добавлении пути импорта укажите его в `exports` файла `package.json`,
+задайте путь к исходнику в `tsconfig.json` и добавьте точку входа в `vite.config.ts`.
+`pnpm build` сверяет экспорты исходников с декларациями ESM и CommonJS,
+затем загружает оба JavaScript-файла и проверяет имена доступных значений.
+Сигнатуры проверяйте в тестах типов на стороне потребителя.
+
+`pnpm docs:gen` обновляет [справочник API](/ru/api/reference) на обоих языках.
+`pnpm docs:versions` сверяет готовые таблицы с текущими исходниками.
+Архивные версии используют генератор из соответствующего тега релиза.
+
 ### Проверка рецептов {#recipe-checks}
 
 Запустите `pnpm build && pnpm typecheck:recipes`. Скрипт находит все рецепты

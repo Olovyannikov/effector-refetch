@@ -21,6 +21,9 @@
       "effector-refetch/tanstack": ["./src/tanstack.ts"],
       "effector-refetch/solid": ["./src/solid.ts"],
       "effector-refetch/vue": ["./src/vue.ts"],
+      "effector-refetch/devtools": ["./src/devtools.tsx"],
+      "effector-refetch/devtools/vue": ["./src/devtools-vue.ts"],
+      "effector-refetch/devtools/solid": ["./src/devtools-solid.ts"],
       "effector-refetch/openapi": ["./src/openapi.ts"]
     }
   },

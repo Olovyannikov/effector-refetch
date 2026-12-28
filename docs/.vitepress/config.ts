@@ -172,6 +172,7 @@ const ruSidebar = {
         { text: 'useSuspenseQuery', link: '/ru/api/bindings#suspense-react' },
         { text: 'Devtools', link: '/ru/api/devtools' },
         { text: 'Интроспекция', link: '/ru/api/introspection' },
+        { text: 'Справочник API', link: '/ru/api/reference' },
       ],
     },
   ],
