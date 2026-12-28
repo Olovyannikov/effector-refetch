@@ -114,7 +114,8 @@ Russian examples against the declarations in `dist`. The checks cover
 [auto-refetch](/recipes/auto-refetch), [error handling](/recipes/error-handling),
 [factory defaults](/recipes/defaults), [shared request factories](/recipes/shared-factory),
 [selecting slices](/recipes/select), [logging](/recipes/inspector),
-[file uploads](/recipes/file-uploads), [streaming](/recipes/streaming)
+[file uploads](/recipes/file-uploads), [streaming](/recipes/streaming),
+[SSR and testing](/recipes/ssr-and-testing), [routers](/recipes/router)
 and [GraphQL](/recipes/graphql).
 
 Each `ts` or `tsx` fence is a separate module. The temporary filename identifies the language, recipe

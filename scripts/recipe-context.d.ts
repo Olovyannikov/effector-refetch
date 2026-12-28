@@ -62,3 +62,9 @@ declare global {
   function sleep(ms: number): Promise<void>;
   let token: string;
 }
+
+// @effector/router-paths 1.1.0 ships a Vitest augmentation whose test-only
+// CustomMatchers base is missing. Supply no extra matchers to the recipe check.
+declare module 'vitest' {
+  type CustomMatchers<T> = Record<never, T>;
+}

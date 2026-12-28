@@ -61,8 +61,8 @@ const files = walk(DOCS)
     const body = stripFrontmatter(readFileSync(path, 'utf8'))
       .trim()
       // Expand full TypeScript examples included by VitePress in the plain-text guide too.
-      .replace(/^<<< @\/\.\.\/examples\/([\w-]+\.ts)$/gm, (_, file) =>
-        ['```ts', readFileSync(join('examples', file), 'utf8').trimEnd(), '```'].join('\n'),
+      .replace(/^<<< @\/\.\.\/examples\/([\w-]+\.(tsx?))$/gm, (_, file, language) =>
+        ['```' + language, readFileSync(join('examples', file), 'utf8').trimEnd(), '```'].join('\n'),
       );
     const section = rel.includes('/') ? rel.split('/')[0] : 'root';
     return {

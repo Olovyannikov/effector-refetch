@@ -1,16 +1,22 @@
 # SSR & testing
 
-Because a query is plain effector under the hood, `fork()` + `allSettled()` work as
-usual — no special test utilities.
+These examples use the [`ssr.ts` model](#isolating-the-cache-per-request-querycache)
+below. Override the effect in the test fork to avoid network access and leave
+other callers' handlers untouched.
 
 ## Testing a query
 
 ```ts
-import { fork, allSettled } from 'effector';
+import { allSettled, fork } from 'effector';
+import { expect, it } from 'vitest';
+import { todosQuery } from './ssr.js';
 
-const scope = fork();
-await allSettled(query.start, { scope, params: 1 });
-expect(scope.getState(query.$data)).toEqual(/* ... */);
+it('loads todos in a test fork', async () => {
+  const todos = [{ id: 1, title: 'Review' }];
+  const scope = fork({ handlers: [[todosQuery.effect, () => todos]] });
+  await allSettled(todosQuery.start, { scope, params: 7 });
+  expect(scope.getState(todosQuery.$data)).toEqual(todos);
+});
 ```
 
 ## SSR
@@ -22,12 +28,13 @@ request and never travels to the client.
 ```ts
 import { allSettled, fork, serialize } from 'effector';
 import { $queryServer } from 'effector-refetch';
+import { todosQuery } from './ssr.js';
 
 const scope = fork({ values: [[$queryServer, true]] });
-await allSettled(query.start, { scope, params: req.params });
+await allSettled(todosQuery.start, { scope, params: 7 });
 const payload = JSON.stringify(serialize(scope));
-
 const client = fork({ values: JSON.parse(payload) });
+console.log(client.getState(todosQuery.$data));
 ```
 
 For a custom deadline, pass `[$queryServer, { barrierTimeout: 1500 }]` in milliseconds.
@@ -43,6 +50,10 @@ name on the server and client. Public stores then have stable keys such as
 No Effector plugin is required.
 
 ```ts
+import { createEffect } from 'effector';
+import { createQuery } from 'effector-refetch';
+
+const loadUserFx = createEffect((id: number) => ({ id }));
 const profile = createQuery({ name: 'profile', effect: loadUserFx });
 const author = createQuery({ name: 'author', effect: loadUserFx });
 ```
@@ -66,10 +77,11 @@ operations retain their existing keys.
   independently of `$error`. During a retry the snapshot retains the last settled error
   for that direction. Its public message can reach the client even after the opposite
   direction succeeds.
-- Error snapshots allow only public `name`, `message`, numeric `status`, string or numeric
-  `code` and known reasons (`timeout`, `parse`, `body`). Stack, cause, response body and invalid
+- Error snapshots can include public `name`, `message`, numeric `status`, string or numeric
+  `code` and known reasons (`timeout`, `parse`, `body`, `network`). Stack, cause, response body and invalid
   input stay out of the payload. Remove secrets from error messages before transfer.
-  The client rebuilds `Error`, `RequestError` and `ValidationError` with the first validation message.
+  The client rebuilds `Error`, `RequestError` and `ValidationError`. Only the first validation message survives.
+  A `MappingError` also preserves its stage, `mapParams` or `mapData`.
 - For finite `staleAfter`, hydration checks the original expiry. With `refetchOnMount: true`,
   fresh data renders immediately and expired data triggers a refresh. To avoid a network
   call on an explicit `query.start`, transfer the cache as shown below.
@@ -84,7 +96,7 @@ unique `name` on both sides and opt into serialization.
 
 ```ts
 import { allSettled, fork, serialize } from 'effector';
-import { createQuery } from 'effector-refetch';
+import { $queryServer, createQuery } from 'effector-refetch';
 
 const items = createQuery({
   name: 'items',
@@ -92,7 +104,7 @@ const items = createQuery({
   cache: { serialize: true, staleAfter: 30_000 },
 });
 
-const server = fork();
+const server = fork({ values: [[$queryServer, true]] });
 await allSettled(items.prefetch, { scope: server, params: 1 });
 await allSettled(items.prefetch, { scope: server, params: 2 });
 const payload = JSON.stringify(serialize(server));
@@ -116,36 +128,32 @@ An explicit `cache.adapter` cannot be combined with `cache.serialize: true`. To 
 across a fork, supply a fresh adapter per request via **`$queryCache`**. Transfer adapter entries
 separately with `dehydrate` and `hydrate`, even when the query opts into `cache.serialize`.
 
+Save this example as `ssr.ts` and replace the API origin with your own.
+Each client gets its own in-memory adapter. Await `bootstrapOnClient` before
+mounting the application. Freshness starts at the original server write.
+
+<<< @/../examples/ssr.ts
+
 ```ts
-import { $queryCache, $queryServer, inMemoryCache, dehydrate, hydrate } from 'effector-refetch';
+import { allSettled } from 'effector';
+import { renderOnServer, bootstrapOnClient, todosQuery } from './ssr.js';
 
-// server — one adapter per request
-const cache = inMemoryCache();
-const scope = fork({
-  values: [
-    [$queryServer, true],
-    [$queryCache, cache],
-  ],
-});
-await allSettled(todosQuery.start, { scope });
-const payload = { values: serialize(scope), cache: dehydrate(cache) };
-
-// client
-const clientCache = inMemoryCache();
-hydrate(clientCache, payload.cache); // storedAt preserved → staleAfter ages correctly
-const clientScope = fork({ values: payload.values }); // $data restored — no loading flash
-await allSettled($queryCache, { scope: clientScope, params: clientCache }); // stores are callable
-// cached keys now hit instead of refetching
+const payload = JSON.stringify(await renderOnServer(7));
+const { scope } = await bootstrapOnClient(JSON.parse(payload));
+await allSettled(todosQuery.start, { scope, params: 7 });
 ```
 
+Transfer only keys and raw responses the client may see.
 `dehydrate` requires an adapter with `dump()`, such as `inMemoryCache`. Web storage adapters
 persist their own entries. See [cache key migration](/api/queries#cache-key-migration) when upgrading.
 
 ### Persisting on the client
 
-Two complementary ways to keep data across reloads in the browser:
+Keep private data in memory by default. If it must survive a reload, separate
+storage keys by session and clear them on logout. The `$data` store is read-only.
+Choose one of these approaches to restore data.
 
-- **Cache layer** — use `localStorageCache` / `sessionStorageCache` as the adapter; the query
+- **Cache layer** — use `localStorageCache` / `sessionStorageCache` as the adapter. The query
   cache survives reloads (and `version` lets you invalidate old data).
 - **Store layer** — save the output of `serialize(scope)` and restore with `fork({ values })`.
 

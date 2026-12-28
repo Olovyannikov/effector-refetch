@@ -1,97 +1,87 @@
-# Роутер и loaders
+# Роутеры и загрузчики
 
-С data-роутером (React Router 6.4+, TanStack Router, …) можно грузить данные в **loader** маршрута,
-и страница рендерится уже с данными — без мигания загрузки внутри компонента. effector-refetch
-подходит, потому что query — обычный effector: loader гонит его через ваш scope, а компонент читает
-через `useUnit`.
+## Загрузчик React Router
 
-## Loader в React Router
+Загрузчик React Router может вернуть результат `query.startAsync` напрямую.
+Этот промис относится к конкретному переходу. С `allSettled` пришлось бы ждать
+и посторонние эффекты в том же скоупе, а общая подписка на `finished.finally`
+может получить результат другого запроса.
+
+Сохраните пример в `react-router.tsx`. Создайте маршрут один раз на скоуп
+приложения и выделите ему отдельный запрос. Событие `cancel` отменяет все
+активные вызовы этого запроса в скоупе. Сначала проверьте, не отменён ли
+переход. При новом переходе снимите предыдущую подписку на сигнал отмены,
+а при выходе из загрузчика снимите текущую.
+
+<<< @/../examples/react-router.tsx
 
 ```tsx
+import { fork } from 'effector';
+import { Provider } from 'effector-react';
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { createUserRoute } from './react-router.js';
+
+const scope = fork();
+const router = createBrowserRouter([createUserRoute(scope)]);
+
+export function App() {
+  return (
+    <Provider value={scope}>
+      <RouterProvider router={router} />
+    </Provider>
+  );
+}
+```
+
+Компонент получает данные завершённого перехода через `useLoaderData`.
+Ошибки загрузчика обрабатывает граница ошибок маршрута. При повторном визите
+в течение 30 секунд свежий кэш избавит от HTTP-запроса. Без форка вызывайте
+`query.startAsync(id)` напрямую. Для [SSR](/ru/recipes/ssr-and-testing)
+создавайте скоуп на каждый запрос и укажите доступный серверу адрес API.
+
+## Роутеры Effector
+
+`attachToRoute` запускает запрос при открытии маршрута, преобразует данные
+события через `mapParams` и сбрасывает запрос при закрытии. Если `params`
+маршрута уже подходят запросу, опустите `mapParams`. Примеры используют
+локальные данные и историю в памяти. В браузере можно передать
+`createBrowserHistory()`.
+
+- По умолчанию `restartOnUpdate` равен `true`. При `false` маршрут с событиями
+  `opened`, `updated` и `closed` запускает запрос один раз за посещение, даже
+  если роутер повторно отправляет `opened` при смене параметров.
+- `resetOnClose: false` сохраняет данные и оставляет активные запросы в работе.
+  Следующее открытие снова запустит запрос. Флаг открытия хранится в форке
+  и не сериализуется. [Передайте свежий кэш](/ru/recipes/ssr-and-testing#cache-transfer),
+  чтобы избежать повторной загрузки при открытии маршрута после гидратации.
+
+### atomic-router
+
+Сохраните модель в `atomic-router.ts`. Передавайте историю прямо в `setHistory`.
+
+<<< @/../examples/atomic-router.ts
+
+```ts
 import { allSettled, fork } from 'effector';
-import { useUnit } from 'effector-react';
-import { createBrowserRouter } from 'react-router-dom';
+import { createMemoryHistory } from 'history';
+import { router, userQuery } from './atomic-router.js';
 
-const userQuery = createQuery({ effect: fetchUserFx, cache: { staleAfter: 30_000 } });
-const scope = fork(); // тот же scope, под которым рендерите <Provider value={scope}>
-
-const router = createBrowserRouter([
-  {
-    path: '/users/:id',
-    // запускаем запрос и ждём до рендера маршрута
-    loader: async ({ params }) => {
-      await allSettled(userQuery.start, { scope, params: Number(params.id) });
-      return null; // данные в userQuery.$data, а не в результате loader-а
-    },
-    Component: () => {
-      const { data, pending, error } = useUnit(userQuery);
-      if (error) return <p>Ошибка</p>;
-      return <h1>{pending ? 'Загрузка…' : data?.name}</h1>; // pending только при cache miss
-    },
-  },
-]);
+const scope = fork();
+const history = createMemoryHistory({ initialEntries: ['/users/1'] });
+await allSettled(router.setHistory, { scope, params: history });
+console.log(scope.getState(userQuery.$data));
 ```
 
-- **`cache`** делает повторные заходы мгновенными — loader резолвится из кэша без сети.
-- **SSR**: создайте свежий `scope` на каждый запрос, прогоните loader-ы, затем `serialize(scope)` →
-  `fork({ values })` на клиенте (см. [SSR и тесты](/ru/recipes/ssr-and-testing)).
-- **Без scope** (обычный SPA): в loader-е `userQuery.start(id)` и один раз `await` события
-  `finished.finally` вместо `allSettled`.
+### @effector/router
 
-Та же схема работает с `loader` у TanStack Router и любым фреймворком, который грузит данные до рендера.
+Сохраните модель в `effector-user-route.ts`. Оберните историю в `historyAdapter`.
+Команда `npx tsx examples/effector-router.ts` покажет первое открытие, смену ID
+и закрытие маршрута.
 
-Рабочий пример: [`examples/react-router.tsx`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/react-router.tsx).
+<<< @/../examples/effector-user-route.ts
 
-## Роутеры effector: atomic-router и @effector/router
+<<< @/../examples/effector-router.ts
 
-Для роутеров effector склейка — `attachToRoute`: стартует запрос, когда маршрут
-**открывается** (с его параметрами), **перезапускает** при смене параметров открытого
-маршрута (`/users/1` → `/users/2`) и сбрасывает при **закрытии** — без эффекта в компоненте.
-
-::: code-group
-
-```ts [atomic-router]
-import { createRoute } from 'atomic-router';
-import { attachToRoute } from 'effector-refetch';
-
-const userRoute = createRoute<{ id: string }>();
-
-attachToRoute({
-  route: userRoute,
-  query: userQuery,
-  mapParams: ({ params }) => Number(params.id), // параметры маршрута → параметры запроса
-  // restartOnUpdate: true (по умолчанию) — смена параметров перезапускает запрос
-  // resetOnClose: true (по умолчанию)
-});
-```
-
-```ts [@effector/router]
-import { createRoute } from '@effector/router';
-import { attachToRoute } from 'effector-refetch';
-
-const userRoute = createRoute({ path: '/users/:id' }); // Route<{ id: string }>
-
-attachToRoute({
-  route: userRoute,
-  query: userQuery,
-  mapParams: (opened) => Number((opened as { params: { id: string } }).params.id),
-});
-```
-
-:::
-
-Структурно (ни один роутер не импортируется — подойдёт любой объект с
-`opened`/`updated`/`closed`) и на чистом `sample`, поэтому scope-корректно для SSR.
-`mapParams` опционален, если параметры маршрута уже совпадают с параметрами запроса.
-Для @effector/router `attachToRoute` учитывает его семантику «`opened` срабатывает на
-каждый `open()`»: через `opened` запрос стартует только при переходе closed→open, смена
-параметров идёт через `updated` — без двойных запросов. Рабочие примеры:
-[`examples/atomic-router.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/atomic-router.ts),
-[`examples/effector-router.ts`](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/effector-router.ts).
-
-::: tip Родные загрузчики @effector/router
-У @effector/router есть и собственный паттерн готовности — `chainRoute` выводит маршрут
-«данные готовы» после коммита URL. `attachToRoute` — более простая склейка «запрос следует
-за маршрутом»; берите `chainRoute`, когда ЭКРАН должен ждать данные (см.
-[router.effector.dev](https://router.effector.dev/core/chain-route.html)).
-:::
+`attachToRoute` реагирует на переходы. Если после перехода нужно отдельно
+дождаться готовности данных для отображения, используйте
+[`chainRoute`](https://router.effector.dev/core/chain-route.html).
