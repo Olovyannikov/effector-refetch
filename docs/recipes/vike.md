@@ -1,144 +1,91 @@
 # Vike
 
-[Vike](https://vike.dev) (ex `vite-plugin-ssr`) gives you SSR on top of Vite with per-page
-`+data` hooks — which map onto the effector pattern one-to-one: **the `+data` hook is where the
-page's entry event fires**.
+Open `/users?q=Marg` to render a filtered list on the server. Select a user
+to open their detail page. Each navigation gets its own Effector scope
+initialized from the new page data.
 
-The model is identical to the [Next.js recipe](/recipes/nextjs) — page entry events, queries
-with a stable `name` (that's what gives their stores explicit sids, so **no effector babel/SWC
-plugin is needed** for the library's state), your own stores with explicit sids.
+## Run the example
+
+The [Vike React app](https://github.com/Olovyannikov/effector-refetch/tree/main/examples/vike) uses local sample data. Run these commands
+from the repository root, then open `/users` on the development server.
 
 ```bash
-npm i effector effector-react effector-refetch vike vike-react
+pnpm build
+pnpm -C examples/vike install --frozen-lockfile
+pnpm -C examples/vike dev
 ```
 
-## 1. `+data`: fork → allSettled → serialize
+The app has its own Vite dependencies. In an existing Vike React project,
+install `effector`, `effector-react` and `effector-refetch`.
 
-`+data.ts` runs on the server (by default — including client-side navigations, which request it
-from the server), one call per page render:
+**`vite.config.ts`**
 
-```ts
-// pages/users/+data.ts
-import { allSettled, fork, serialize } from 'effector';
-import type { PageContextServer } from 'vike/types';
-import { pageStarted } from '../../src/model';
+<<< @/../examples/vike/vite.config.ts
 
-export async function data(pageContext: PageContextServer) {
-  const q = (pageContext.urlParsed.search.q as string | undefined) ?? '';
+**`pages/+config.ts`**
 
-  const scope = fork();
-  await allSettled(pageStarted, { scope, params: { q } });
+<<< @/../examples/vike/pages/+config.ts
 
-  return { values: serialize(scope) }; // plain JSON — Vike ships it to the client
-}
-```
+## Model
 
-`/users?q=Marg` server-renders with the filter already applied, exactly like the Next.js
-version.
+The query names give the public stores stable identifiers across the server
+and client builds. Give your own serialized stores a `sid` too. The handlers
+below use a public directory that ships with the app. Keep private data
+access on the server.
 
-## 2. The page: scope from `useData`
+**`src/model.ts`**
 
-Data returned by `+data` reaches the component through `useData()` on both server and client —
-build the scope from it and provide it:
+<<< @/../examples/vike/src/model.ts
 
-```tsx
-// pages/users/+Page.tsx
-import { useMemo } from 'react';
-import { fork } from 'effector';
-import { Provider } from 'effector-react';
-import { useData } from 'vike-react/useData';
-import { UsersScreen } from '../../src/users-screen';
+## Load the list on the server
 
-export default function Page() {
-  const { values } = useData<{ values: Record<string, unknown> }>();
-  // one scope per rendered page; re-forked when a navigation brings new values
-  const scope = useMemo(() => fork({ values }), [values]);
+[Vike's `+data` hook](https://vike.dev/data) receives the page context.
+Pass only the search term into the entry event. Create a fresh fork for
+each request and set `$queryServer` to disable polling and bound barrier waits.
+Only the serialized state goes to the browser.
 
-  return (
-    <Provider value={scope}>
-      <UsersScreen />
-    </Provider>
-  );
-}
-```
+**`pages/users/+data.ts`**
 
-The first client paint already has `$data` filled and `status: 'done'` — no skeleton, no
-refetch on mount. Client-side transitions re-run `+data` (server-side) and the page re-forks
-with the fresh values.
+<<< @/../examples/vike/pages/users/+data.ts
 
-## 3. Detail pages
+## Render and hydrate
 
-Same recipe with route params:
+[`useData`](https://vike.dev/useData) supplies the same values for server
+rendering and hydration. Create the fork before rendering components that
+call `useUnit`. When navigation supplies new values, replace the fork.
+The page reads the settled result without dispatching another start on mount.
 
-```ts
-// pages/users/@id/+data.ts
-export async function data(pageContext: PageContextServer) {
-  const scope = fork();
-  await allSettled(userPageStarted, { scope, params: { id: Number(pageContext.routeParams.id) } });
-  return { values: serialize(scope) };
-}
-```
+**`src/PageScope.tsx`**
 
-## Scaling up: per-page entry events via `meta`
+<<< @/../examples/vike/src/PageScope.tsx
 
-The `+data` version above is the minimal one. A production layout (seen in real Vike + effector
-apps) declares **two custom page hooks** through Vike's `meta`, so every page ships its own
-model entry points and one global `+onBeforeRender` wires them all:
+**`pages/users/+Page.tsx`**
 
-```ts
-// pages/+config.ts
-export default {
-  passToClient: ['values'],
-  meta: {
-    // server entry: SSR data for the page
-    pageInitiated: { env: { client: false, server: true } },
-    // client entry: client-only wiring (persist pickup, token-authed queries, …)
-    pageStarted: { env: { client: true, server: false } },
-  },
-};
-```
+<<< @/../examples/vike/pages/users/+Page.tsx
 
-```ts
-// pages/+onBeforeRender.ts — one for the whole app
-export async function onBeforeRender(pageContext: PageContextServer) {
-  const scope = fork();
-  const { pageInitiated } = pageContext.config;
-  if (pageInitiated) {
-    await allSettled(pageInitiated, {
-      scope,
-      // pass a NARROW payload, not the whole pageContext — otherwise
-      // PageContextServer leaks into your queries' params types
-      params: { routeParams: pageContext.routeParams, search: pageContext.urlParsed.search },
-    });
-  }
-  return { pageContext: { values: serialize(scope) } };
-}
-```
+## Detail pages
 
-```ts
-// pages/users/+pageInitiated.ts — per page, pure model wiring
-export const pageInitiated = createPageInit(); // createEvent<{ routeParams; search }>()
-sample({ clock: pageInitiated, fn: ({ search }) => ({ q: search.q ?? '' }), target: usersQuery.start });
-```
+Check the route ID before starting work. Read `$failed` and `$data` in the
+server fork before serializing. A missing key in a snapshot cannot tell you
+whether the user exists. The example uses HTTP 404 for an invalid or unknown
+ID and 500 for a failed lookup.
 
-`pageStarted` is fired from a small client provider on each navigation — the place for
-client-only concerns (e.g. `effector-storage`'s `persist(..., { pickup: pageStarted })`, or
-queries whose auth token lives in `localStorage`).
+**`pages/users/@id/+data.ts`**
 
-## Notes
+<<< @/../examples/vike/pages/users/@id/+data.ts
 
-- **Per-page scope vs a persistent client scope**: the minimal setup re-forks per page —
-  client-only state outside the serialized values resets on navigation. A persistent singleton
-  client scope (one `fork()` for the whole session, new values injected on each navigation) is
-  what `@effector/next` implements for Next — Vike has no maintained equivalent, so apps vendor
-  those scope-injection internals by hand. If you go that way, effector-refetch's public stores
-  already carry explicit sids, so the library's state hydrates without the effector babel/SWC
-  plugin — only your own stores need sids.
-- **Narrow payloads.** Don't feed the whole `pageContext` into entry events: it flows into
-  `query.start` and the server-only context type leaks into your effects' params.
-- **`+data` / `+onBeforeRender` stay server-side** by default — your API keys and DB clients
-  can live there. If a page should fetch client-side on navigation instead, run the query from
-  the client `pageStarted` event.
-- The **cache layer** (`$queryCache` + `dehydrate`/`hydrate`) composes exactly as in
-  [SSR & testing](/recipes/ssr-and-testing) — put the adapter into the server fork and ship
-  `dehydrate(cache)` alongside `values`.
+**`pages/users/@id/+Page.tsx`**
+
+<<< @/../examples/vike/pages/users/@id/+Page.tsx
+
+## State across pages
+
+Local edits outside the new snapshot reset on navigation. Keep session-wide
+UI state above `PageScope` if it should survive a page change. To reuse an
+entry on an explicit query start, [transfer the cache](/recipes/ssr-and-testing#cache-transfer).
+
+For a shared initialization hook, [Vike's `meta`](https://vike.dev/meta)
+can declare a server-only `pageInitiated` setting. A shared `+onBeforeRender`
+can run the selected event in a request fork and pass the snapshot through
+`passToClient`. In that design, read the custom field from the page context.
+Keep a single owner for each initial request to avoid fetching twice.

@@ -47,7 +47,9 @@ pnpm install
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
      pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
      node scripts/bench-concurrency.mjs --check &&
-     pnpm typecheck:consumer && pnpm typecheck:recipes && pnpm exec attw --pack . && pnpm size
+     pnpm typecheck:consumer && pnpm typecheck:recipes &&
+     pnpm -C examples/vike install --frozen-lockfile && pnpm -C examples/vike test &&
+     pnpm exec attw --pack . && pnpm size
    ```
 
 4. Добавьте changeset: `pnpm changeset` (выберите `patch`/`minor`/`major` и напишите строку — она
@@ -115,13 +117,23 @@ npx tsx examples/graphql.ts
 [настройки фабрики](/ru/recipes/defaults), [общую фабрику запросов](/ru/recipes/shared-factory),
 [выбор части данных](/ru/recipes/select), [логирование](/ru/recipes/inspector),
 [загрузку файлов](/ru/recipes/file-uploads), [потоковые обновления](/ru/recipes/streaming),
-[SSR и тесты](/ru/recipes/ssr-and-testing), [роутеры](/ru/recipes/router)
+[SSR и тесты](/ru/recipes/ssr-and-testing), [роутеры](/ru/recipes/router), [Vite](/ru/recipes/vite)
 и [GraphQL](/ru/recipes/graphql).
 
 Каждый блок `ts` или `tsx` проверяется отдельно. Имя временного файла содержит язык, рецепт и номер
 строки с началом блока. Типы данных приложения и переменных из предыдущих блоков заданы
 в `scripts/recipe-context.d.ts`. Относительные импорты разрешаются рядом с файлами из `examples/`.
 Команда `pnpm test` проверяет примеры на локальных ответах.
+
+Пример [Vike](/ru/recipes/vike) использует отдельную версию Vite. После сборки
+библиотеки выполните команды ниже. Обе версии TypeScript проверят исходники
+приложения из документации. Затем Vike соберёт приложение, и тесты проверят
+серверный рендер списка и карточки.
+
+```bash
+pnpm -C examples/vike install --frozen-lockfile
+pnpm -C examples/vike test
+```
 
 ### Размер ядра {#core-size}
 

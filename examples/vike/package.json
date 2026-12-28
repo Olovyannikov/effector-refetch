@@ -1,0 +1,25 @@
+{
+  "name": "effector-refetch-example-vike",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vike dev",
+    "build": "vike build",
+    "preview": "vike preview",
+    "test": "node ../../node_modules/typescript/bin/tsc -p . && node ../../node_modules/typescript7/bin/tsc -p . && vike build && node --test smoke.mjs"
+  },
+  "dependencies": {
+    "effector": "23.4.4",
+    "effector-react": "23.3.0",
+    "effector-refetch": "file:../..",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "vike": "0.5.1",
+    "vike-react": "0.6.35"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.17",
+    "@types/react-dom": "19.2.3",
+    "vite": "7.3.8"
+  }
+}

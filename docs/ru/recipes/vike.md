@@ -1,144 +1,93 @@
 # Vike
 
-[Vike](https://vike.dev) (бывший `vite-plugin-ssr`) даёт SSR поверх Vite с постраничными
-`+data`-хуками — они ложатся на effector-паттерн один в один: **`+data`-хук — это место, где
-срабатывает входной ивент страницы**.
+Откройте `/users?q=Marg`. Сервер отрисует уже отфильтрованный список.
+Нажмите на имя, чтобы открыть карточку пользователя. При каждом переходе
+страница получает отдельный скоуп Effector с новыми данными.
 
-Модель идентична [рецепту Next.js](/ru/recipes/nextjs) — входные ивенты страниц, запросы со
-стабильным `name` (именно оно даёт их сторизам явные sid, так что **effector babel/SWC-плагин
-для состояния библиотеки не нужен**), свои сториз с явными sid.
+## Запуск примера
+
+[Приложение на Vike React](https://github.com/Olovyannikov/effector-refetch/tree/main/examples/vike) использует локальные тестовые данные.
+Выполните команды из корня репозитория и откройте `/users` на сервере разработки.
 
 ```bash
-npm i effector effector-react effector-refetch vike vike-react
+pnpm build
+pnpm -C examples/vike install --frozen-lockfile
+pnpm -C examples/vike dev
 ```
 
-## 1. `+data`: fork → allSettled → serialize
+У примера свои зависимости Vite. В готовый проект на Vike React достаточно
+установить `effector`, `effector-react` и `effector-refetch`.
 
-`+data.ts` выполняется на сервере (по умолчанию — включая клиентские навигации, которые
-запрашивают его с сервера), один вызов на рендер страницы:
+**`vite.config.ts`**
 
-```ts
-// pages/users/+data.ts
-import { allSettled, fork, serialize } from 'effector';
-import type { PageContextServer } from 'vike/types';
-import { pageStarted } from '../../src/model';
+<<< @/../examples/vike/vite.config.ts
 
-export async function data(pageContext: PageContextServer) {
-  const q = (pageContext.urlParsed.search.q as string | undefined) ?? '';
+**`pages/+config.ts`**
 
-  const scope = fork();
-  await allSettled(pageStarted, { scope, params: { q } });
+<<< @/../examples/vike/pages/+config.ts
 
-  return { values: serialize(scope) }; // обычный JSON — Vike довезёт до клиента
-}
-```
+## Модель
 
-`/users?q=Marg` рендерится на сервере уже с применённым фильтром — ровно как в версии для
-Next.js.
+Имена запросов задают стабильные идентификаторы публичных сторов в серверной
+и клиентской сборках. Собственным сериализуемым сторам также задайте `sid`.
+В примере обработчики читают открытый справочник, который входит в сборку
+приложения. Доступ к закрытым данным оставьте на сервере.
 
-## 2. Страница: scope из `useData`
+**`src/model.ts`**
 
-Данные из `+data` доступны компоненту через `useData()` и на сервере, и на клиенте — соберите
-из них scope и передайте провайдером:
+<<< @/../examples/vike/src/model.ts
 
-```tsx
-// pages/users/+Page.tsx
-import { useMemo } from 'react';
-import { fork } from 'effector';
-import { Provider } from 'effector-react';
-import { useData } from 'vike-react/useData';
-import { UsersScreen } from '../../src/users-screen';
+## Загрузка списка на сервере
 
-export default function Page() {
-  const { values } = useData<{ values: Record<string, unknown> }>();
-  // один scope на отрендеренную страницу; ре-форк при навигации с новыми values
-  const scope = useMemo(() => fork({ values }), [values]);
+[Хук `+data`](https://vike.dev/data) получает контекст страницы. Передавайте
+в событие входа только строку поиска. Создавайте новый форк для каждого
+запроса и включайте `$queryServer`, чтобы отключить поллинг и ограничить
+ожидание барьеров. В браузер передавайте только сериализованное состояние.
 
-  return (
-    <Provider value={scope}>
-      <UsersScreen />
-    </Provider>
-  );
-}
-```
+**`pages/users/+data.ts`**
 
-В первом же кадре на клиенте `$data` заполнен и `status: 'done'` — без скелетона и рефетча на
-маунте. Клиентские переходы перезапускают `+data` (на сервере), и страница ре-форкается со
-свежими values.
+<<< @/../examples/vike/pages/users/+data.ts
 
-## 3. Детальные страницы
+## Рендер и гидратация
 
-Тот же рецепт с параметрами роута:
+[`useData`](https://vike.dev/useData) возвращает одни и те же значения при
+серверном рендере и гидратации. Создайте форк до рендера компонентов,
+которые вызывают `useUnit`. Когда после перехода поступят новые данные,
+замените форк. Страница читает готовый результат без повторного запуска
+запроса при монтировании.
 
-```ts
-// pages/users/@id/+data.ts
-export async function data(pageContext: PageContextServer) {
-  const scope = fork();
-  await allSettled(userPageStarted, { scope, params: { id: Number(pageContext.routeParams.id) } });
-  return { values: serialize(scope) };
-}
-```
+**`src/PageScope.tsx`**
 
-## Масштабирование: входные ивенты страниц через `meta`
+<<< @/../examples/vike/src/PageScope.tsx
 
-Версия с `+data` выше — минимальная. Продакшен-раскладка (встречается в реальных Vike +
-effector приложениях) объявляет **два кастомных страничных хука** через `meta` Vike: каждая
-страница несёт свои входные точки модели, а один глобальный `+onBeforeRender` разводит их все:
+**`pages/users/+Page.tsx`**
 
-```ts
-// pages/+config.ts
-export default {
-  passToClient: ['values'],
-  meta: {
-    // серверный вход: SSR-данные страницы
-    pageInitiated: { env: { client: false, server: true } },
-    // клиентский вход: клиентская проводка (persist pickup, запросы с токеном, …)
-    pageStarted: { env: { client: true, server: false } },
-  },
-};
-```
+<<< @/../examples/vike/pages/users/+Page.tsx
 
-```ts
-// pages/+onBeforeRender.ts — один на всё приложение
-export async function onBeforeRender(pageContext: PageContextServer) {
-  const scope = fork();
-  const { pageInitiated } = pageContext.config;
-  if (pageInitiated) {
-    await allSettled(pageInitiated, {
-      scope,
-      // передавайте УЗКИЙ payload, а не весь pageContext — иначе
-      // PageContextServer протечёт в типы параметров ваших запросов
-      params: { routeParams: pageContext.routeParams, search: pageContext.urlParsed.search },
-    });
-  }
-  return { pageContext: { values: serialize(scope) } };
-}
-```
+## Карточка пользователя
 
-```ts
-// pages/users/+pageInitiated.ts — на страницу, чистая проводка модели
-export const pageInitiated = createPageInit(); // createEvent<{ routeParams; search }>()
-sample({ clock: pageInitiated, fn: ({ search }) => ({ q: search.q ?? '' }), target: usersQuery.start });
-```
+Проверьте ID из маршрута до запуска запроса. Прочитайте `$failed` и `$data`
+в серверном форке до сериализации. По отсутствию ключа в снимке нельзя
+определить, найден ли пользователь. При неверном или неизвестном ID пример
+возвращает HTTP 404, при ошибке загрузки — 500.
 
-`pageStarted` вызывается из небольшого клиентского провайдера на каждую навигацию — это место
-для клиентских забот (например, `persist(..., { pickup: pageStarted })` из `effector-storage`
-или запросов, чей токен авторизации живёт в `localStorage`).
+**`pages/users/@id/+data.ts`**
 
-## Примечания
+<<< @/../examples/vike/pages/users/@id/+data.ts
 
-- **Scope на страницу vs постоянный клиентский scope**: минимальный сетап ре-форкает scope на
-  каждую страницу — клиентское состояние вне сериализованных values сбрасывается при навигации.
-  Постоянный синглтон-scope (один `fork()` на сессию, новые values инжектятся на каждую
-  навигацию) — это то, что для Next реализует `@effector/next`; у Vike поддерживаемого
-  эквивалента нет, и приложения вендорят эти внутренности руками. Если пойдёте этим путём:
-  публичные сториз effector-refetch уже несут явные sid, так что состояние библиотеки
-  гидрируется без effector babel/SWC-плагина — sid нужны только вашим собственным сторам.
-- **Узкие payload'ы.** Не скармливайте входным ивентам весь `pageContext`: он утекает в
-  `query.start`, и серверный тип контекста оказывается в параметрах ваших эффектов.
-- **`+data` / `+onBeforeRender` остаются серверными** по умолчанию — там могут жить API-ключи и
-  клиенты БД. Если страница должна фетчить на клиенте при навигации — запускайте запрос из
-  клиентского `pageStarted`.
-- **Кэш-слой** (`$queryCache` + `dehydrate`/`hydrate`) компонуется ровно как в
-  [SSR и тестах](/ru/recipes/ssr-and-testing) — положите адаптер в серверный fork и отправьте
-  `dehydrate(cache)` рядом с `values`.
+**`pages/users/@id/+Page.tsx`**
+
+<<< @/../examples/vike/pages/users/@id/+Page.tsx
+
+## Состояние между страницами
+
+При смене страницы локальные изменения, которых нет в новом снимке, сбросятся.
+Если состояние интерфейса нужно сохранить в течение сессии, храните его выше
+`PageScope`. Для повторного использования ответа при явном запуске запроса
+[передайте кэш](/ru/recipes/ssr-and-testing#cache-transfer).
+
+Для общей инициализации можно объявить серверную настройку `pageInitiated`
+через [`meta` в Vike](https://vike.dev/meta). Общий `+onBeforeRender` может
+запускать выбранное событие в форке запроса и передавать снимок через
+`passToClient`. В таком варианте читайте своё поле из контекста страницы.
+Для каждого запроса оставьте одну точку запуска, чтобы не загружать данные дважды.
