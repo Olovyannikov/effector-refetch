@@ -21,21 +21,22 @@ pnpm install
 
 ## Scripts
 
-| script                   | what it does                                            |
-| ------------------------ | ------------------------------------------------------- |
-| `pnpm build`             | Build the library (`dist/`) — all entries + `.d.ts`     |
-| `pnpm bench:cache`       | [Compare cache policies](/guide/cache-benchmarks)       |
-| `pnpm bench:concurrency` | [Concurrent queries](/guide/concurrency-benchmarks)     |
-| `pnpm typecheck`         | `tsc --noEmit`                                          |
-| `pnpm lint`              | ESLint (incl. `eslint-plugin-effector`)                 |
-| `pnpm format`            | Prettier write (`format:check` to verify only)          |
-| `pnpm test`              | Run the Vitest suite once (`test:watch` for watch)      |
-| `pnpm test:coverage`     | Run tests with v8 coverage (thresholds enforced)        |
-| `pnpm size`              | [Check bundle budgets](#core-size)                      |
-| `pnpm attw`              | Build + check published types (`@arethetypeswrong/cli`) |
-| `pnpm docs:dev`          | Run this documentation site locally                     |
-| `pnpm docs:build`        | Build the docs (also checks for dead links)             |
-| `pnpm changeset`         | Record a changeset for your change (drives releases)    |
+| script                   | what it does                                               |
+| ------------------------ | ---------------------------------------------------------- |
+| `pnpm build`             | Build the library (`dist/`) — all entries + `.d.ts`        |
+| `pnpm bench:cache`       | [Compare cache policies](/guide/cache-benchmarks)          |
+| `pnpm bench:concurrency` | [Concurrent queries](/guide/concurrency-benchmarks)        |
+| `pnpm typecheck`         | `tsc --noEmit`                                             |
+| `pnpm lint`              | ESLint (incl. `eslint-plugin-effector`)                    |
+| `pnpm format`            | Prettier write (`format:check` to verify only)             |
+| `pnpm test`              | Run the Vitest suite once (`test:watch` for watch)         |
+| `pnpm test:coverage`     | Run tests with v8 coverage (thresholds enforced)           |
+| `pnpm size`              | [Check bundle budgets](#core-size)                         |
+| `pnpm attw`              | Build + check published types (`@arethetypeswrong/cli`)    |
+| `pnpm docs:dev`          | Run this documentation site locally                        |
+| `pnpm docs:build`        | Build the docs (also checks for dead links)                |
+| `pnpm docs:versions`     | Build and verify [versioned documentation](#docs-versions) |
+| `pnpm changeset`         | Record a changeset for your change (drives releases)       |
 
 ## Making a change
 
@@ -82,16 +83,39 @@ npx tsx examples/graphql.ts
 
 Or `pnpm build` and `pnpm pack` to get a tarball you can `pnpm add` into another project.
 
-## PR previews & canary builds
+## Versioned documentation {#docs-versions}
 
-Every pull request gets two automatic stands:
+Choose a release from the `main` menu to open its home page in the current
+language. The project root on GitHub Pages tracks `main` and may include
+unreleased changes. For example, `v0.27.0/` contains the English documentation
+from the `v0.27.0` tag.
 
-- **Docs preview** — the site is built and uploaded as a downloadable workflow **artifact**
-  (`docs-preview-pr-<N>`). _(The production docs own the single GitHub Pages source, so previews
-  aren't a live URL; for that, deploy previews to an external host — see below.)_
-- **Canary package** — [pkg.pr.new](https://pkg.pr.new) publishes a preview build you can install
-  straight from the PR: `npm i https://pkg.pr.new/Olovyannikov/effector-refetch@<sha>` (no npm
-  pollution). The bot comments the exact command.
+Use `pnpm docs:build` for current docs alone. To check the entire site,
+install Git and tar and fetch the release tags.
+
+```bash
+git fetch origin --tags
+pnpm docs:versions
+pnpm docs:preview
+```
+
+After publishing a release, add the tag and its full commit ID to
+`scripts/docs-versions.json` in a separate PR. For an annotated tag,
+`git rev-parse 'v0.27.0^{commit}'` returns the commit ID. Keep earlier entries.
+The build checks the tag, commit and package version, installs dependencies
+from the release lockfile in a temporary directory, then runs the release's
+own API and plain-text generators. Check version switching and search in
+both languages on the PR preview.
+
+## PR previews and canary builds
+
+- **Documentation** is available in the `docs-preview-pr-<N>` artifact.
+  For same-repository PRs with Netlify configured, the bot posts a preview
+  link. To test the same root path locally, run `DOCS_BASE=/ pnpm docs:versions`,
+  then `DOCS_BASE=/ pnpm docs:preview`.
+- **Package** previews from [pkg.pr.new](https://pkg.pr.new) install with
+  `npm i https://pkg.pr.new/Olovyannikov/effector-refetch@<sha>`.
+  The bot posts the exact command in the PR.
 
 ## Continuous integration (GitHub Actions)
 
@@ -214,10 +238,3 @@ These need to be enabled once by a maintainer (Actions can't configure them itse
 
 4. **pkg.pr.new GitHub App** — install [`pkg-pr-new`](https://github.com/apps/pkg-pr-new) on the
    repo so the canary workflow can publish (it's a no-op / non-blocking until then).
-
-Want **live** per-PR doc URLs? Point `pr-preview.yml` at an external host (Cloudflare Pages,
-Netlify, Vercel) — that needs an account and a token secret, but leaves the production Pages
-deploy untouched.
-
-The docs generators (`scripts/gen-api.mjs`, `scripts/gen-llms.mjs`) run inside `docs:build`, so
-both `docs.yml` and `pr-preview.yml` always ship a fresh API reference and `llms.txt`.
