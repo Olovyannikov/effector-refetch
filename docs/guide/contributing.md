@@ -117,8 +117,14 @@ Russian examples against the declarations in `dist`. The checks cover
 [factory defaults](/recipes/defaults), [shared request factories](/recipes/shared-factory),
 [selecting slices](/recipes/select), [logging](/recipes/inspector),
 [file uploads](/recipes/file-uploads), [streaming](/recipes/streaming),
-[SSR and testing](/recipes/ssr-and-testing), [routers](/recipes/router), [Vite](/recipes/vite)
-and [GraphQL](/recipes/graphql).
+[SSR and testing](/recipes/ssr-and-testing), [routers](/recipes/router), [Vite](/recipes/vite), [GraphQL](/recipes/graphql),
+[client interop](/recipes/interop) and [OpenAPI](/recipes/openapi).
+
+Apollo, TanStack Query and the generated SDK use `moduleResolution: "bundler"`.
+The check runs codegen twice in a copy of `examples/openapi-pagination` and
+compiles the examples against the resulting SDK. Among these files only
+`openapi-ts.config.ts` uses `skipLibCheck` because hey-api's plugin types
+reference optional dependencies.
 
 Each `ts` or `tsx` fence is a separate module. The temporary filename identifies the language, recipe
 and opening line. The types of app inputs and values from earlier blocks live in

@@ -135,3 +135,10 @@ describe('effector-refetch/apollo', () => {
     expect(calls.map((c) => (c.query as { name: string }).name)).toEqual(['a', 'b']);
   });
 });
+
+it('retains partial Apollo data and rejects a missing result', async () => {
+  const run = (result: unknown) =>
+    apolloHandler(() => ({ query: async () => result }), { document: {} })(undefined);
+  await expect(run({ data: { user: null }, error: new Error('partial') })).resolves.toEqual({ user: null });
+  await expect(run({ data: undefined })).rejects.toThrow('Apollo query returned no data');
+});

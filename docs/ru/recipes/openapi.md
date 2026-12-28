@@ -1,33 +1,31 @@
-# Кодогенерация из OpenAPI (hey-api / apicraft)
+# Генерация запросов из OpenAPI с hey-api
 
-Если у бэкенда есть OpenAPI-спека, запросы можно не писать руками.
-`effector-refetch/openapi` — плагин для [`@hey-api/openapi-ts`](https://heyapi.dev), который
-генерирует готовые, полностью типизированные **`createQuery` для каждого GET** и
-**`createMutation` для POST/PUT/PATCH/DELETE** — поверх `createRequestFx`, так что отмена
-(`cancel` / `TAKE_LATEST`) действительно прерывает HTTP-запрос.
+Из описания OpenAPI можно сгенерировать типизированные запросы и мутации.
+[Спецификация примера](https://github.com/Olovyannikov/effector-refetch/blob/main/examples/openapi-pagination/openapi.json)
+описывает каталог питомцев, два вида пагинации и добавление питомца через POST.
+В ней указан демонстрационный адрес. Для реальных запросов укажите URL своего API.
 
 ## Установка
 
+Плагин рассчитан на API [hey-api](https://heyapi.dev) ветки `0.82.x`.
+Пример проверен с `0.82.5` и настройкой TypeScript `moduleResolution: "bundler"`.
+
 ```bash
-npm i -D @hey-api/openapi-ts@0.82
+npm i effector effector-refetch
+npm i -D @hey-api/openapi-ts@0.82.5
 ```
 
-::: warning Версия
-Плагин рассчитан на plugin API линейки `0.82.x` `@hey-api/openapi-ts` (в более новых версиях
-он изменился). Ровно эту линейку пинит и [apicraft](https://github.com/siberiacancode/core/tree/main/packages/apicraft).
-:::
+Сохраните спецификацию в `openapi.json`, а правила выбора следующей страницы
+в **`src/pagination.ts`**. Генератор очищает каталог вывода при каждом запуске.
+Файлы, которые вы напишете вручную в `src/api`, могут исчезнуть при повторной генерации.
 
-```ts
-// openapi-ts.config.ts
-import { defineConfig } from '@hey-api/openapi-ts';
-import { defineConfig as effectorRefetch } from 'effector-refetch/openapi';
+<<< @/../examples/openapi-pagination/src/pagination.ts
 
-export default defineConfig({
-  input: './openapi.json', // или URL
-  output: './src/api',
-  plugins: ['@hey-api/client-fetch', effectorRefetch()],
-});
-```
+Сохраните конфигурацию в **`openapi-ts.config.ts`**. Путь `../pagination`
+отсчитывается от сгенерированного файла `src/api/refetch.gen.ts`. Если нужны
+только обычные запросы и мутации, замените вызов плагина на `effectorRefetch()`.
+
+<<< @/../examples/openapi-pagination/openapi-ts.config.ts
 
 ```bash
 npx openapi-ts
@@ -35,156 +33,68 @@ npx openapi-ts
 
 ## Что генерируется
 
-Рядом с обычными для hey-api `types.gen.ts` / `sdk.gen.ts` появляется `refetch.gen.ts`:
+Рядом с `sdk.gen.ts` и `types.gen.ts` появится `refetch.gen.ts`.
+Для этой спецификации он экспортирует следующие операции.
+
+| HTTP                | Экспорты                                     |
+| ------------------- | -------------------------------------------- |
+| `GET /pets/{petId}` | `getPetByIdQuery`                            |
+| `POST /pets`        | `addPetMutation`                             |
+| `GET /pets`         | `listPetsQuery`, `listPetsInfiniteQuery`     |
+| `GET /cursor-pets`  | `cursorPetsQuery`, `cursorPetsInfiniteQuery` |
+
+Параметры имеют тип `Options<…Data>` из SDK. Схема ответа задаёт тип результата.
+Сгенерированный `createRequestFx` передаёт сигнал отмены и выставляет
+`throwOnError: true`. Отмена может прервать загрузку, а ошибки HTTP попадают
+в `$error`. Имена берутся из ID операции. Вариант с пагинацией получает
+суффикс `.infinite`. Подключайте операторы в своём файле за пределами `src/api`.
 
 ```ts
-// src/api/refetch.gen.ts (сгенерировано)
-import { createRequestFx, createQuery, createMutation } from 'effector-refetch';
-import { type Options, getPetById, addPet } from './sdk.gen';
-import type { GetPetByIdData, AddPetData } from './types.gen';
-
-/**
- * Query for `GET /pet/{petId}`
- * Find pet by ID.
- */
-export const getPetByIdQuery = createQuery({
-  name: 'getPetById',
-  effect: createRequestFx((params: Options<GetPetByIdData>, { signal }: { signal: AbortSignal }) =>
-    getPetById({ ...params, signal, throwOnError: true }).then((r) => r.data),
-  ),
-});
-
-export const addPetMutation = createMutation({
-  name: 'addPet',
-  effect: createRequestFx((params: Options<AddPetData>, { signal }: { signal: AbortSignal }) =>
-    addPet({ ...params, signal, throwOnError: true }).then((r) => r.data),
-  ),
-});
-```
-
-Важные детали:
-
-- **Типы насквозь.** Параметры — это `Options<…Data>` из SDK (path/query/body из спеки),
-  `$data` — тип ответа из спеки, без кастов.
-- **Отменяемость.** `AbortSignal` текущего запуска передаётся в SDK-вызов, поэтому `cancel`,
-  `TAKE_LATEST`, таймауты и отмена через `attachToRoute` прерывают реальный запрос.
-- **Настоящие ошибки.** `throwOnError: true` превращает не-2xx-ответы в reject — их видят
-  `$error` / `retry` / `fallback`.
-- **Стабильные имена.** Каждый юнит получает `name: '<operationId>'` — неймспейсы кэша и метки
-  в devtools стабильны без babel/SWC-плагина effector.
-- **Ваша конфигурация работает как обычно.** Сгенерированные определения — обычные запросы,
-  их можно дооснащать операторами:
-
-```ts
-import { retry, cache } from 'effector-refetch';
-import { getPetByIdQuery } from './api/refetch.gen';
+import { retry } from 'effector-refetch';
+import { addPetMutation, getPetByIdQuery } from './src/api/refetch.gen';
 
 retry(getPetByIdQuery, { times: 3 });
-cache(getPetByIdQuery, { staleAfter: 60_000 });
+
+export async function addAndReadPet() {
+  const pet = await addPetMutation.mutateAsync({ body: { id: 7, name: 'Bella' } });
+  return getPetByIdQuery.startAsync({ path: { petId: pet.id } });
+}
 ```
 
 ## Постраничные операции
 
-Включите `infinite` — и рядом с обычным запросом для каждой постраничной операции появится
-двойник на `createInfiniteQuery`. Единственное, чего спека описать не может, — **где в ответе
-лежит следующий курсор**; это правило пишете вы, а сгенерированный файл его импортирует:
+Дождитесь первой страницы перед загрузкой следующей. `fetchNextAsync()`
+возвращает обновлённый набор страниц или `null`, если следующей страницы
+нет. Оставьте управление курсором сгенерированному коду и не указывайте
+его в начальных параметрах.
 
 ```ts
-// openapi-ts.config.ts
-effectorRefetch({
-  infinite: {
-    getNextPageParam: { module: './pagination', name: 'byNextPage' },
-  },
-});
+import { listPetsInfiniteQuery } from './src/api/refetch.gen';
+
+export async function loadPets() {
+  const first = await listPetsInfiniteQuery.startAsync({ query: { limit: 20 } });
+  const pages = (await listPetsInfiniteQuery.fetchNextAsync()) ?? first;
+  return pages.flatMap((page) => page.items);
+}
 ```
 
-```ts
-// src/api/pagination.ts — ваш файл, не генерируется
-export const byNextPage = ({ lastPage }: { lastPage: { nextPage?: number | null } }) =>
-  lastPage.nextPage ?? null;
-```
-
-```ts
-// src/api/refetch.gen.ts — сгенерировано
-export const listPetsInfiniteQuery = createInfiniteQuery({
-  name: 'listPets.infinite',
-  initialPageParam: 1 as number,
-  getNextPageParam: byNextPage,
-  effect: createRequestFx(
-    (
-      { params, pageParam }: { params: Options<ListPetsData>; pageParam: number },
-      { signal }: { signal: AbortSignal },
-    ) =>
-      listPets({
-        ...params,
-        query: { ...params.query, page: pageParam },
-        signal,
-        throwOnError: true,
-      }).then((r) => r.data),
-  ),
-});
-```
-
-Дальше — как с любым бесконечным запросом: `start` принимает собственные параметры операции,
-курсором управляет запрос:
-
-```ts
-listPetsInfiniteQuery.start({ query: { limit: 20 } });
-listPetsInfiniteQuery.fetchNext();
-```
-
-**Какие операции попадают.** По умолчанию — query-операции, у которых спека помечает
-query-параметр как курсор пагинации: hey-api сам флагует `page`, `offset`, `cursor`, `after`,
-`before`, `start`. Если у вашего API другие имена — переопределите через `match` и `pageParam`.
-
-**Первая страница.** `page` начинается с `1`, `offset` / `start` — с `0`, всё остальное — с
-`null`. Курсор `null` делает тип параметра nullable, и первый запрос уходит **без** параметра —
-никакого `?cursor=null`. Значение меняется через `initialPageParam`.
-
-**По операциям.** Все опции, кроме `match` и `suffix`, принимают ещё и функцию, поэтому один
-конфиг покрывает несколько стилей пагинации:
-
-```ts
-effectorRefetch({
-  infinite: {
-    getNextPageParam: ({ pageParam }) =>
-      pageParam === 'cursor'
-        ? { module: './pagination', name: 'byNextCursor' }
-        : { module: './pagination', name: 'byNextPage' },
-    getPreviousPageParam: ({ pageParam }) =>
-      pageParam === 'page' ? { module: './pagination', name: 'byPrevPage' } : undefined,
-  },
-});
-```
-
-Несовпавшее правило — **ошибка компиляции**, а не сюрприз в рантайме: сгенерированный запрос
-типизирует `getNextPageParam` по типу страницы самой операции, поэтому числовое правило для
-строкового курсора не пройдёт `tsc`.
+При параметре `page` первый запрос передаёт `1`, при `offset` и `start` — `0`.
+Для остальных имён курсоров начальное значение равно `null`, и первый запрос
+уходит без параметра. Правило читает `nextPage` или `nextCursor` из ответа
+и возвращает `null` в конце списка. После изменения правила проверьте типы SDK.
 
 ## Опции
 
-```ts
-effectorRefetch({
-  output: 'refetch', // имя генерируемого файла -> refetch.gen.ts
-  exportFromIndex: false, // реэкспорт из index.ts вывода
-  infinite: {
-    getNextPageParam: { module: './pagination', name: 'byNextPage' }, // обязательно, чтобы включить
-    getPreviousPageParam: undefined, // включает fetchPrevious
-    match: undefined, // (ctx) => boolean — по умолчанию параметр пагинации из спеки
-    pageParam: undefined, // переопределить имя параметра-курсора
-    initialPageParam: undefined, // переопределить значение первой страницы
-    suffix: 'InfiniteQuery', // суффикс имени экспорта
-  },
-});
-```
-
-Query или mutation — решает хук `isQuery` самого hey-api (GET → query по умолчанию), включая
-ваши переопределения через `~hooks.operations` в конфиге hey-api.
+- Хук `isQuery` в hey-api определяет, что станет запросом, а что мутацией.
+  `output` меняет имя файла, `exportFromIndex: true` добавляет экспорт из индекса.
+- `infinite.match` выбирает операции. `pageParam` меняет имя параметра,
+  который hey-api пометил как курсор. Для нестандартных имён задайте оба поля.
+- `initialPageParam` задаёт начальное значение, `getPreviousPageParam` подключает
+  правило для предыдущей страницы. Как и `getNextPageParam`, их можно настроить
+  для каждой операции. `suffix` меняет суффикс экспорта (по умолчанию `InfiniteQuery`).
 
 ## Вместе с apicraft
 
-[apicraft](https://github.com/siberiacancode/core/tree/main/packages/apicraft) — тонкая обёртка
-над той же версией `@hey-api/openapi-ts`, поэтому сгенерированные `sdk.gen.ts` / `types.gen.ts`
-идентичны — вывод плагина сочетается с API-слоем под управлением apicraft как есть. Пока
-apicraft не поддерживает внешние плагины в своём конфиге, запускайте `openapi-ts` с этим
-плагином рядом с ним (те же `input`/`output`).
+Если вы используете [apicraft](https://github.com/siberiacancode/core/tree/main/packages/apicraft),
+проверьте его версию hey-api. При отдельном запуске этого генератора выберите
+собственный каталог вывода, чтобы инструменты не удаляли файлы друг друга.

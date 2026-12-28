@@ -15,8 +15,8 @@ export default defineConfig({
     // Run examples and generated code against the sources before dist is built.
     alias: [
       {
-        find: /^effector-refetch\/solid$/,
-        replacement: fileURLToPath(new URL('./src/solid.ts', import.meta.url)),
+        find: /^effector-refetch\/(solid|apollo|tanstack|openapi)$/,
+        replacement: fileURLToPath(new URL('./src/$1.ts', import.meta.url)),
       },
       { find: /^effector-refetch$/, replacement: fileURLToPath(new URL('./src/index.ts', import.meta.url)) },
     ],
