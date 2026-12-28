@@ -1,37 +1,34 @@
 // Use VitePress's parser so fenced examples in demo slots are checked too.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
 import { createMarkdownRenderer } from 'vitepress';
 
 const md = await createMarkdownRenderer(resolve('docs'));
-const recipes = [
-  'auth-barrier',
-  'circuit-breaker',
-  'groups-and-cache',
-  'optimistic',
-  'list-updates',
-  'infinite-query',
-  'offset-pagination',
-  'graphql',
-  'dependent-queries',
-  'cancellation',
-  'auto-refetch',
-  'error-handling',
-  'defaults',
-  'shared-factory',
-  'select',
-  'inspector',
-  'file-uploads',
-  'streaming',
-  'ssr-and-testing',
-  'router',
-  'vite',
-  'vike',
-  'interop',
-  'openapi',
-];
+function recipeNames(path) {
+  return readdirSync(path)
+    .filter((name) => name.endsWith('.md'))
+    .sort()
+    .map((name) => name.slice(0, -3));
+}
+
+const recipes = recipeNames('docs/recipes');
+assert.deepEqual(recipeNames('docs/ru/recipes'), recipes, 'Missing recipe translation');
+const standalone = {
+  vike: /^(pages\/.*|src\/.*|vite\.config)\.tsx?$/,
+  nextjs: /^(app|src)\/.*\.tsx?$/,
+  'tanstack-start': /^(src\/.*|vite\.config)\.tsx?$/,
+};
 const dir = mkdtempSync('.recipe-check-');
 const files = new Set([resolve('scripts/recipe-context.d.ts')]);
 
@@ -46,11 +43,13 @@ function extract(recipe, language) {
   const blocks = tokens.filter((token) => token.type === 'fence' && /^tsx?\b/.test(token.info));
   assert.ok(blocks.length, `No TypeScript examples in ${path}`);
   for (const block of blocks) {
-    if (recipe === 'vike') {
-      // The standalone app has its own Vite version. Its test command checks these
-      // sources with both compilers and builds the actual server and client.
-      assert.ok(block.src, 'Include the tested Vike app source in ' + path);
-      assert.match(block.src[0], /\/examples\/vike\/(?:pages\/.*|src\/.*|vite\.config)\.tsx?$/);
+    if (Object.hasOwn(standalone, recipe)) {
+      // Each app's test command checks these files with both compilers and
+      // builds the actual server and client using its own framework versions.
+      assert.ok(block.src, 'Include the tested ' + recipe + ' source in ' + path);
+      assert.ok(existsSync(block.src[0]), 'Missing example ' + block.src[0]);
+      const file = relative(resolve('examples', recipe), block.src[0]).split(sep).join('/');
+      assert.match(file, standalone[recipe]);
       continue;
     }
     if (block.src) {
@@ -65,14 +64,14 @@ function extract(recipe, language) {
     writeFileSync(join(dir, file), block.content);
     sources.add(file);
   }
-  return blocks.length;
+  return blocks.map((block) => block.src?.[0] ?? block.info);
 }
 
 try {
   for (const recipe of recipes) {
-    const count = extract(recipe, 'en');
-    assert.equal(extract(recipe, 'ru'), count, `Example count differs for ${recipe}`);
-    console.log(`${recipe}: ${count} examples per language`);
+    const examples = extract(recipe, 'en');
+    assert.deepEqual(extract(recipe, 'ru'), examples, `Example sources differ for ${recipe}`);
+    console.log(`${recipe}: ${examples.length} examples per language`);
   }
   // Run the documented CLI twice in a disposable copy. The second pass
   // cleans src/api and must leave the hand-written pagination rules intact.

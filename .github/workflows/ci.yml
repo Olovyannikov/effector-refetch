@@ -31,6 +31,12 @@ jobs:
       - run: pnpm typecheck:recipes
       - run: pnpm -C examples/vike install --frozen-lockfile
       - run: pnpm -C examples/vike test
+      - run: pnpm -C examples/tanstack-start install --frozen-lockfile
+      - run: pnpm -C examples/tanstack-start test
+      - run: npm ci && npm test
+        working-directory: examples/nextjs
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
       - run: pnpm exec attw --pack . # published types resolve under node10 / node16 / bundler
       - run: pnpm size
       - run: node scripts/prepare-packed.mjs "$RUNNER_TEMP/packed"

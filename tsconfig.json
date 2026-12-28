@@ -26,5 +26,5 @@
   },
   "include": ["src", "test", "examples"],
   // The standalone framework examples use their own tsconfigs and dependencies.
-  "exclude": ["examples/nextjs", "examples/vike"]
+  "exclude": ["examples/nextjs", "examples/tanstack-start", "examples/vike"]
 }

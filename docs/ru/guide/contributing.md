@@ -49,6 +49,8 @@ pnpm install
      node scripts/bench-concurrency.mjs --check &&
      pnpm typecheck:consumer && pnpm typecheck:recipes &&
      pnpm -C examples/vike install --frozen-lockfile && pnpm -C examples/vike test &&
+     pnpm -C examples/tanstack-start install --frozen-lockfile && pnpm -C examples/tanstack-start test &&
+     (cd examples/nextjs && npm ci && npm test) &&
      pnpm exec attw --pack . && pnpm size
    ```
 
@@ -106,19 +108,10 @@ npx tsx examples/graphql.ts
 
 ### Проверка рецептов {#recipe-checks}
 
-Выполните `pnpm build && pnpm typecheck:recipes`. Оба компилятора TypeScript проверяют
-примеры на английском и русском по декларациям из `dist`. Проверка охватывает
-[авторизацию](/ru/recipes/auth-barrier), [circuit breaker](/ru/recipes/circuit-breaker),
-[группы и кэш](/ru/recipes/groups-and-cache), [обновление списков](/ru/recipes/list-updates),
-[оптимистические правки](/ru/recipes/optimistic), [пагинацию](/ru/recipes/infinite-query),
-[offset-пагинацию](/ru/recipes/offset-pagination),
-[зависимые запросы](/ru/recipes/dependent-queries), [отмену запросов](/ru/recipes/cancellation),
-[автообновление](/ru/recipes/auto-refetch), [обработку ошибок](/ru/recipes/error-handling),
-[настройки фабрики](/ru/recipes/defaults), [общую фабрику запросов](/ru/recipes/shared-factory),
-[выбор части данных](/ru/recipes/select), [логирование](/ru/recipes/inspector),
-[загрузку файлов](/ru/recipes/file-uploads), [потоковые обновления](/ru/recipes/streaming),
-[SSR и тесты](/ru/recipes/ssr-and-testing), [роутеры](/ru/recipes/router), [Vite](/ru/recipes/vite), [GraphQL](/ru/recipes/graphql),
-[интеграцию с клиентами](/ru/recipes/interop) и [OpenAPI](/ru/recipes/openapi).
+Запустите `pnpm build && pnpm typecheck:recipes`. Скрипт находит все рецепты
+в `docs/recipes` и `docs/ru/recipes`, сверяет имена файлов и подключённые
+исходники. Обе версии TypeScript проверяют примеры по декларациям из `dist`.
+У трёх приложений ниже свои команды проверки.
 
 Для Apollo, TanStack Query и сгенерированного SDK используется
 `moduleResolution: "bundler"`. Проверка дважды запускает генератор в копии
@@ -131,14 +124,18 @@ npx tsx examples/graphql.ts
 в `scripts/recipe-context.d.ts`. Относительные импорты разрешаются рядом с файлами из `examples/`.
 Команда `pnpm test` проверяет примеры на локальных ответах.
 
-Пример [Vike](/ru/recipes/vike) использует отдельную версию Vite. После сборки
-библиотеки выполните команды ниже. Обе версии TypeScript проверят исходники
-приложения из документации. Затем Vike соберёт приложение, и тесты проверят
-серверный рендер списка и карточки.
+У [Vike](/ru/recipes/vike), [TanStack Start](/ru/recipes/tanstack-start)
+и [Next.js](/ru/recipes/nextjs) отдельные зависимости. Подключайте в эти
+рецепты файлы приложения через `<<<`. После сборки библиотеки выполните
+команды ниже. Они проверяют код приложений обеими версиями TypeScript,
+собирают клиент и сервер, затем проверяют HTML и статусы HTTP.
 
 ```bash
 pnpm -C examples/vike install --frozen-lockfile
 pnpm -C examples/vike test
+pnpm -C examples/tanstack-start install --frozen-lockfile
+pnpm -C examples/tanstack-start test
+(cd examples/nextjs && npm ci && npm test)
 ```
 
 ### Размер ядра {#core-size}

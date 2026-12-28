@@ -16,3 +16,5 @@ docs/api/reference.md
 .next/
 next-env.d.ts
 *.tsbuildinfo
+examples/tanstack-start/.tanstack/
+examples/tanstack-start/src/routeTree.gen.ts
