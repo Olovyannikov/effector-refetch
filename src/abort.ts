@@ -1,4 +1,5 @@
-import { allSettled, type EventCallable, type Scope } from 'effector';
+import type { EventCallable, Scope } from 'effector';
+import { bindListener } from './engine/dispatch';
 import type { AbortReason } from './types';
 
 // The guard works across ESM and CommonJS builds. A transport DOMException
@@ -82,13 +83,7 @@ export function attachToAbortSignal(config: AttachToAbortSignalConfig): AbortSig
     // an AbortSignal fires once, but `dispose` + a manual call must not double-fire
     if (fired) return;
     fired = true;
-    for (const unit of targets) {
-      // `allSettled` (not `scopeBind`, which would work too) because it resolves once
-      // the scope has settled — the cancel is driven from outside the graph
-      // fire-and-forget: a rejected run must not surface as an unhandled rejection
-      if (scope) void allSettled(unit, { scope }).catch(() => {});
-      else unit();
-    }
+    for (const unit of targets) bindListener(unit, scope)();
   };
 
   // an ALREADY aborted signal never emits 'abort', so a plain listener would wait

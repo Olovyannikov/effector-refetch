@@ -2,7 +2,7 @@
   {
     "name": "core (effector-refetch)",
     "path": "dist/index.mjs",
-    "limit": "20.45 kB",
+    "limit": "20.50 kB",
     "ignore": ["effector"]
   },
   {

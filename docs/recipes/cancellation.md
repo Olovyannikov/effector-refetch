@@ -91,6 +91,8 @@ scope. Aborting one page load leaves other scopes alone.
 The bridge fires its targets immediately if the signal has already aborted.
 Check `aborted` before starting work because the signal will never fire again.
 Always pass the loader's `scope` and detach the listener in `finally`.
+Cancellation reaches every target immediately. In a busy scope the bridge
+shares a single wait for completion with the browser listeners.
 
 In a [TanStack Start](/recipes/tanstack-start) route, pass the controller's
 signal to the loader. A handler that receives a `Request` can use `request.signal`.

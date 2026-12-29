@@ -60,6 +60,10 @@ function more than once. The last cleanup removes the listener without cancellin
 an active request. Reconnect has its own listener. Separate browser events still
 follow the query's concurrency policy.
 
+Listeners dispatch each event immediately. While a request is waiting at a
+barrier, the browser helpers share one wait for the scope to settle, even if
+the user switches tabs many times.
+
 Import the query and its refresh helpers from the same Effector runtime.
 `refetchOnWindowFocus`, `refetchOnReconnect` and `keepFresh` throw
 `Use one Effector runtime` during registration if the live query belongs to
