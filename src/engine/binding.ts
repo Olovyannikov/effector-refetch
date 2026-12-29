@@ -19,13 +19,13 @@ export function bindingUnits<P, R, E, M, D>(query: Query<P, R, E, M, D, any, any
     config.mount = createEvent<true | 'always'>();
     sample({
       clock: config.mount,
-      source: [state, config.$expiry ?? units.stale] as const,
+      source: [state, config.$expiry ?? units.stale, config.$replay] as const,
       filter: ([state, expiry], mode) =>
         state.enabled &&
         !state.pending &&
         state.status !== 'initial' &&
         (mode === 'always' || (typeof expiry === 'number' ? Date.now() >= expiry : expiry)),
-      fn: ([state]) => (state.params ?? undefined) as P,
+      fn: ([, , params]) => params,
       target: units.refetch,
     });
   }

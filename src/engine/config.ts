@@ -16,6 +16,8 @@ import type { CacheAdapter, ConcurrencyStrategy, Mutation, ParamsOf, Query } fro
 
 // Setup is shared. Resolve store values only inside the active Effector scope.
 export interface EngineConfig<P, R, E, EP = P> {
+  readonly $replay: Store<P>;
+  readonly $owner: Store<P>;
   readonly scopeBind: typeof scopeBind;
   readonly stringify: typeof stableStringify;
   readonly name?: string;

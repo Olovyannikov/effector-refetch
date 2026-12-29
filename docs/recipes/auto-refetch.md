@@ -7,6 +7,11 @@ interval is five seconds, the next request starts seven seconds after the first.
 Retries belong to the same call. The next poll uses `refresh` with the last
 params and bypasses the cache.
 
+If your query accepts both `null` and `undefined`, polling repeats the exact
+input. For example, `start(null)` keeps polling the `null` key. Calling
+`start(undefined)` switches to the `undefined` key. The public `$params` store
+shows `null` in both cases.
+
 ```ts
 import { createStore } from 'effector';
 import { createQuery } from 'effector-refetch';

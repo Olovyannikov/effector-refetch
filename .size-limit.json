@@ -2,7 +2,7 @@
   {
     "name": "core (effector-refetch)",
     "path": "dist/index.mjs",
-    "limit": "20.30 kB",
+    "limit": "20.45 kB",
     "ignore": ["effector"]
   },
   {
@@ -22,7 +22,7 @@
   {
     "name": "core (createInfiniteQuery only)",
     "path": "dist/index.mjs",
-    "limit": "15 kB",
+    "limit": "15.05 kB",
     "ignore": ["effector"],
     "import": "{ createInfiniteQuery }"
   },

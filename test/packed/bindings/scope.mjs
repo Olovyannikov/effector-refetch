@@ -238,6 +238,33 @@ for (const [mode, load, other] of [
     const { useQuery, useSuspenseQuery } = await load('effector-refetch/' + framework);
     const name = mode + '-' + framework;
 
+    test(name + ' preserves a hydrated null on mount and a live void on focus', async () => {
+      const key = name + '-nullable';
+      const initial = foreign.createQuery({ name: key, handler: String });
+      const origin = server.fork();
+      await server.allSettled(initial.start, { scope: origin, params: null });
+      const scope = fork({ values: JSON.parse(JSON.stringify(server.serialize(origin))) });
+      const calls = [];
+      const query = createQuery({ name: key, handler: (id) => calls.push(id) });
+      const dispose = await mount(framework, load, scope, () => {
+        useQuery(query, { refetchOnMount: 'always' });
+        return null;
+      });
+      const stop = refetchOnWindowFocus(query, scope);
+      try {
+        await allSettled(scope);
+        browser.dispatchEvent(new browser.Event('focus'));
+        await allSettled(scope);
+        await allSettled(query.start, { scope, params: undefined });
+        browser.dispatchEvent(new browser.Event('focus'));
+        await allSettled(scope);
+        assert.deepEqual(calls, [null, null, undefined, undefined]);
+      } finally {
+        stop();
+        dispose();
+      }
+    });
+
     test(name + ' restores JSON from the other build and refetches only in the client fork', async (t) => {
       const initial = foreign.createQuery({ name, handler: () => 'server', cache: { staleAfter: 0 } });
       const origin = server.fork();

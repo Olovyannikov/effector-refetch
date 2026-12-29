@@ -7,6 +7,11 @@
 после первого. Повторные попытки входят в тот же вызов. При очередном опросе
 `refresh` использует последние параметры и обходит кэш.
 
+Если запрос принимает и `null`, и `undefined`, при опросе сохраняется точное
+значение. После `start(null)` опрос использует ключ `null`, а после
+`start(undefined)` переключается на ключ `undefined`. Публичный стор `$params`
+в обоих случаях показывает `null`.
+
 ```ts
 import { createStore } from 'effector';
 import { createQuery } from 'effector-refetch';

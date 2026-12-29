@@ -175,6 +175,12 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     scopeBind,
     stringify: stableStringify,
     invalidate: invalidateCache,
+    get $replay() {
+      return $replay;
+    },
+    get $owner() {
+      return $owner;
+    },
     barrier: config.barrier,
     $record,
   };
@@ -250,7 +256,6 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     config.placeholderData != null && config.initialData == null,
     ser('$isPlaceholderData'),
   );
-  const $latest = createStore<{ params: Params | null } | null>(null, ign('$latest')).reset(reset);
 
   const aborted = createEvent<{ params: Params; reason: AbortReason }>(evName('aborted'));
   type Discard = Invocation &
@@ -932,12 +937,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({ clock: scheduled, filter: ({ ms }) => ms <= 0, fn: ({ run }) => run, target: dispatch });
   sample({ clock: scheduled, filter: ({ ms }) => ms > 0, target: sleepFx });
 
-  // `?? null` because effector treats an `undefined` update as "skip" — which is why a VOID
-  // query keeps `$params === null` forever, indistinguishable from "never ran". Anything
-  // asking "has this query run?" must therefore read `$status !== 'initial'`, and anything
-  // replaying the stored params must send `params ?? undefined` (a plain `start()` passes
-  // `undefined`, and `null` is a DIFFERENT cache key).
-  $latest.on(tagged, (_, { params }) => ({ params: params ?? null }));
+  // Keep the accepted input verbatim. Public $params uses null for both null and void.
+  const $latest = createStore<{ params: Params } | null>(null, ign('$latest'))
+    .on(tagged, (_, { params }) => ({ params }))
+    .reset(reset);
 
   // ---- failure / retry ----
   const terminalFailure = createEvent<Invocation & { params: Params; mapped: unknown; error: AttemptError }>(
@@ -1202,23 +1205,51 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     stop: invalidate,
   });
 
-  // Keep the existing success snapshot sid. A failure can coexist with
-  // earlier data, so its public input needs a separate serialized slot.
-  const owner = (_: Params | null, { params }: { params: Params }) => params ?? null;
-  const $dataParams = paramsStore<Params>({ ...ser('$params'), ...nm('$dataParams') }, config.paramsSerialize)
-    .on(snapshots, owner)
-    .reset(reset);
-  const $failedParams = paramsStore<Params>(ser('$errorParams'), config.paramsSerialize)
-    .on(finalFail, owner)
-    .reset([...snapshots, reset]);
+  // Public stores use null for both void and explicit null. Transfer the
+  // distinction alongside each settled input, keeping the existing input sids.
+  // A missing marker (including an older snapshot) keeps the void fallback.
+  const allowVoid = { skipVoid: false } as const;
+  const settledParams = (
+    key: string,
+    clock: Event<{ params: Params }>[],
+    clear: Event<unknown>[],
+    name = key,
+  ) => {
+    const $values = paramsStore<Params>({ ...ser(key), ...nm(name) }, config.paramsSerialize)
+      .on(clock, (_, run) => run.params ?? null)
+      .reset(clear);
+    const $explicit = createStore(false, (config.paramsSerialize === 'ignore' ? ign : ser)(key + 'Null'))
+      .on(clock, (_, run) => run.params === null)
+      .reset(clear);
+    const $input = combine(
+      $values,
+      $explicit,
+      (value, isNull) => (isNull ? null : (value ?? undefined)) as Params,
+      allowVoid,
+    );
+    return [$values, $input] as const;
+  };
+  const [$dataParams, $dataInput] = settledParams('$params', snapshots, [reset], '$dataParams');
+  const [$failedParams, $failedInput] = settledParams('$errorParams', [finalFail], [...snapshots, reset]);
   // Use the same overlay as $error, including unsuppressed retry failures.
   const $errorParams = combine($failedParams, $active, (failed, active) =>
     active ? (active.params ?? null) : failed,
   );
   // A fork restores only settled inputs. Live replay always follows start order.
-  const $params = combine($latest, $stable, $dataParams, $failedParams, (latest, status, data, failed) =>
-    latest ? latest.params : status === 'fail' ? failed : data,
+  const $owner = combine(
+    $stable,
+    $dataInput,
+    $failedInput,
+    (status, data, failed) => (status === 'fail' ? failed : data),
+    allowVoid,
   );
+  const $replay = combine(
+    $latest,
+    $owner,
+    (latest, settled) => (latest ? latest.params : settled),
+    allowVoid,
+  );
+  const $params = $replay.map((value) => value ?? null);
   if (ns) {
     setStoreName($params, evName('$params')!);
     setStoreName($errorParams, evName('$errorParams')!);
@@ -1293,9 +1324,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   });
   const layers = createLayers<Mapped>(
     $base,
-    combine($record, $dataParams, (record, params) => (record ? record.mapped : (params ?? undefined)), {
-      skipVoid: false,
-    }),
+    combine($record, $dataInput, (record, params) => (record ? record.mapped : params), allowVoid),
     setData,
     reset,
     (mapped) => (options.cache ? ownerKey() : stableStringify(mapped)),
@@ -1308,13 +1337,13 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   function invalidateCache({ keys, revalidate }: InvalidationPolicy) {
     const current = keys === 'current';
     const params =
-      current && ($record.getState() || ownerKey() != null) ? $dataParams.getState() : $params.getState();
+      current && ($record.getState() || ownerKey() != null) ? $dataInput.getState() : $replay.getState();
     // Invalidate before admitting the refresh so it owns the new cache version.
     if (current) evictFx({ key: ownerKey(), namespace: namespace() });
     else purgeFx(true);
     if ($status.getState() === 'initial') return;
     markStale();
-    if (revalidate !== false) refresh((params ?? undefined) as Params);
+    if (revalidate !== false) refresh(params);
   }
 
   // A finite TTL travels as an absolute expiry. Hydration and mount each check
@@ -1425,13 +1454,14 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // ---- polling (refetchInterval) ----
   if (config.refetchInterval)
-    setupPolling(refresh, finishedFinally, [invalidate, tagged], {
-      ms: is.store(config.refetchInterval) ? config.refetchInterval : createStore(config.refetchInterval),
-      enabled: $enabled,
-      params: $params,
-      status: $status,
-      pending: $pending,
-    });
+    setupPolling(
+      refresh,
+      finishedFinally,
+      [invalidate, tagged],
+      config.refetchInterval,
+      stateFields,
+      $replay,
+    );
 
   // ---- introspection (devtools / logger) ----
   const inspect = {

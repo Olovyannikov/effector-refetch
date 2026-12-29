@@ -204,9 +204,9 @@ export function keepFresh<Q extends AnyQuery>(
   if (!clocks.length) return query;
   sample({
     clock: clocks,
-    source: query.$state,
-    filter: ({ status, enabled }) => status !== 'initial' && enabled,
-    fn: ({ params }) => params ?? undefined,
+    source: [query.$state, configOf(query).$replay] as const,
+    filter: ([{ status, enabled }]) => status !== 'initial' && enabled,
+    fn: ([, params]) => params,
     target: query.refetch,
   });
   return query;
