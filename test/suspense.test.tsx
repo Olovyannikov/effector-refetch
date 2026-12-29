@@ -21,6 +21,40 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
 describe('useSuspenseQuery', () => {
   afterEach(() => cleanup());
 
+  it.each(['done', 'fail'] as const)(
+    'restores root dispatch after a scoped automatic load ends in %s',
+    async (outcome) => {
+      const scope = fork();
+      const update = createEvent();
+      const count = createStore(0).on(update, (n) => n + 1);
+      const query = createQuery({
+        handler: async (id: number) => {
+          if (outcome === 'fail') throw new Error('offline');
+          return 'user-' + id;
+        },
+      });
+      function View() {
+        return <span>{useSuspenseQuery(query, 7)}</span>;
+      }
+      render(
+        <Provider value={scope}>
+          <ErrorBoundary>
+            <Suspense fallback="waiting">
+              <View />
+            </Suspense>
+          </ErrorBoundary>
+        </Provider>,
+      );
+      await screen.findByText(outcome === 'fail' ? 'boundary: offline' : 'user-7');
+      // An extra allSettled here would hide a leaked ambient fork.
+      update();
+      expect(scope.getState(query.$status)).toBe(outcome);
+      expect(scope.getState(count)).toBe(0);
+      expect(count.getState()).toBe(1);
+      expect(query.$status.getState()).toBe('initial');
+    },
+  );
+
   it.each([null, undefined])(
     'matches a hydrated null only to an explicit null, requested %s',
     async (input) => {
