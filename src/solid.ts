@@ -1,3 +1,4 @@
+import { bindingUnits, shouldRefetchOnMount } from './engine/binding';
 import { useUnit } from 'effector-solid';
 import { onMount, type Accessor } from 'solid-js';
 import type { Query, QueryStatus, UseQueryOptions } from './types';
@@ -49,68 +50,20 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
   query: Query<Params, Result, Error, Mapped, Data, any, any>,
   options?: UseQueryOptions,
 ): UseQuerySolidResult<Params, Mapped, Error, Data> {
-  const state = useUnit({
-    data: query.$data,
-    error: query.$error,
-    status: query.$status,
-    pending: query.$pending,
-    inFlight: query.$inFlight,
-    fetching: query.$fetching,
-    isInitialLoading: query.$isInitialLoading,
-    recovered: query.$recovered,
-    isRefetching: query.$isRefetching,
-    stale: query.$stale,
-    enabled: query.$enabled,
-    params: query.$params,
-    dataParams: query.$dataParams,
-    errorParams: query.$errorParams,
-  });
-
-  const triggers = useUnit({
-    start: query.start,
-    refresh: query.refresh,
-    refetch: query.refetch,
-    reset: query.reset,
-    cancel: query.cancel,
-    setData: query.setData,
-    updateData: query.updateData,
-  });
+  const { expiry, ...state } = useUnit(bindingUnits(query));
 
   // refetch-stale-on-mount (with the last params), opt-in
   onMount(() => {
-    const mode = options?.refetchOnMount;
-    // has run ⇔ status !== 'initial' — see the $params reducer in base-query.ts
-    if (!mode || state.status() === 'initial' || !state.enabled()) return;
-    if (mode === 'always' || state.stale()) triggers.refetch((state.params() ?? undefined) as Params);
+    if (shouldRefetchOnMount(options?.refetchOnMount, state.status(), state.enabled(), expiry())) {
+      state.refetch((state.params() ?? undefined) as Params);
+    }
   });
 
   return {
-    data: state.data,
-    error: state.error,
-    status: state.status,
-    pending: state.pending,
-    inFlight: state.inFlight,
-    fetching: state.fetching,
-    isInitialLoading: state.isInitialLoading,
-    recovered: state.recovered,
-    isRefetching: state.isRefetching,
-    stale: state.stale,
-    enabled: state.enabled,
-    params: state.params,
-    dataParams: state.dataParams,
-    errorParams: state.errorParams,
-    // plain accessors (not memos): they read the reactive `status` accessor on
-    // every call, so they stay correct in a tracked component scope.
+    ...state,
     isInitial: () => state.status() === 'initial',
     isPending: () => state.status() === 'pending',
     isDone: () => state.status() === 'done',
     isFail: () => state.status() === 'fail',
-    start: triggers.start,
-    refresh: triggers.refresh,
-    refetch: triggers.refetch,
-    reset: triggers.reset,
-    cancel: triggers.cancel,
-    setData: triggers.setData,
-    updateData: triggers.updateData,
   };
 }

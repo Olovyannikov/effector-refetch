@@ -81,9 +81,13 @@ useQuery(userQuery, { refetchOnMount: true }); // refetch only if data is stale
 useQuery(userQuery, { refetchOnMount: 'always' }); // refetch every mount
 ```
 
-It's a no-op until the query has run at least once (`status !== 'initial'`) and is enabled —
-it never starts a query that has no params yet. `true` needs a `cache.staleAfter` to have a notion
-of staleness; `'always'` ignores it.
+A disabled query or one that has never run stays idle. With `true`, the binding checks
+the current scope's `$stale` flag and cache deadline at mount. Either a stale flag or
+an expired deadline triggers a refetch. This also applies to data restored from SSR.
+
+For example, with `staleAfter: 30_000`, mounting 30 seconds after the data was cached
+refetches it even if `$stale` is still false. No timer runs while the component is mounted.
+`'always'` skips the freshness check.
 
 ## Suspense (React)
 

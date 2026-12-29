@@ -1,3 +1,4 @@
+import { bindingUnits, shouldRefetchOnMount } from './engine/binding';
 import { useEffect, useRef } from 'react';
 import { createWatch, type Store } from 'effector';
 import { stableStringify } from './utils';
@@ -49,42 +50,19 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
   query: Query<Params, Result, Error, Mapped, Data, any, any>,
   options?: UseQueryOptions,
 ): UseQueryResult<Params, Mapped, Error, Data> {
-  const state = useUnit({
-    data: query.$data,
-    error: query.$error,
-    status: query.$status,
-    pending: query.$pending,
-    inFlight: query.$inFlight,
-    fetching: query.$fetching,
-    isInitialLoading: query.$isInitialLoading,
-    recovered: query.$recovered,
-    isRefetching: query.$isRefetching,
-    stale: query.$stale,
-    enabled: query.$enabled,
-    params: query.$params,
-    dataParams: query.$dataParams,
-    errorParams: query.$errorParams,
-  });
-
-  const triggers = useUnit({
-    start: query.start,
-    refresh: query.refresh,
-    refetch: query.refetch,
-    reset: query.reset,
-    cancel: query.cancel,
-    setData: query.setData,
-    updateData: query.updateData,
-  });
+  const { expiry, ...state } = useUnit(bindingUnits(query));
 
   // refetch-stale-on-mount (with the last params), opt-in.
   // The ref guard keeps StrictMode's double effect-run from firing 'always' twice.
   const mountRefetched = useRef(false);
   useEffect(() => {
-    const mode = options?.refetchOnMount;
-    // has run ⇔ status !== 'initial' — see the $params reducer in base-query.ts
-    if (mountRefetched.current || !mode || state.status === 'initial' || !state.enabled) return;
+    if (
+      mountRefetched.current ||
+      !shouldRefetchOnMount(options?.refetchOnMount, state.status, state.enabled, expiry)
+    )
+      return;
     mountRefetched.current = true;
-    if (mode === 'always' || state.stale) triggers.refetch((state.params ?? undefined) as Params);
+    state.refetch((state.params ?? undefined) as Params);
     // mount-only: read the values as they are when the component first subscribes
   }, []);
 
@@ -94,7 +72,6 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
     isPending: state.status === 'pending',
     isDone: state.status === 'done',
     isFail: state.status === 'fail',
-    ...triggers,
   };
 }
 

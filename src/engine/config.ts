@@ -9,6 +9,7 @@ import type { CacheAdapter, ConcurrencyStrategy, Mutation, ParamsOf, Query } fro
 export interface EngineConfig<P, R, E, EP = P> {
   readonly name?: string;
   readonly invalidate: (policy: InvalidationPolicy) => void;
+  $expiry?: Store<boolean | number>;
   readonly $record: Store<{ mapped: unknown; key?: string } | null>;
   strategy?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
   /** A private worker can admit parallel page loads without changing how starts compete. */
