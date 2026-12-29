@@ -193,13 +193,13 @@ Run `pnpm build && pnpm size` from the repository root. CI checks the full `dist
 | `createQuery`         | 11.75 kB |
 | `createMutation`      |    12 kB |
 | `createInfiniteQuery` |    15 kB |
-| Full core             | 20.25 kB |
+| Full core             | 20.30 kB |
 
 The imports share code, so adding their sizes would count some bytes twice. To compare two builds in bytes, run `pnpm exec size-limit --json` after each build. If only one import grows, check which additional code it pulls in before changing its limit in `.size-limit.json`.
 
 ### npm tarball compatibility {#packed-core}
 
-CI tests one npm tarball in 12 isolated environments. Ten jobs install the core without framework peers. Each Node.js version (18, 20, 22, 24 and 26) runs with Effector 23.0.0 and the lockfile version (`locked`). Two more jobs test React DevTools. The required `check` status depends on the workspace checks and all 12 jobs.
+CI tests one npm tarball in 13 isolated environments. Ten jobs install the core without framework peers. Each Node.js version (18, 20, 22, 24 and 26) runs with Effector 23.0.0 and the lockfile version (`locked`). Two jobs test React DevTools and one mounts the React, Vue and Solid bindings. The required `check` status depends on the workspace checks and all 13 jobs.
 
 Each core job runs ESM and CommonJS tests. Both TypeScript versions from the lockfile check the core examples as `.mts` and `.cts` with NodeNext module resolution. The workspace runs the React, Vue and Solid examples via `pnpm typecheck:consumer`.
 
@@ -223,6 +223,14 @@ npm pkg set dependencies.react=18.0.0 dependencies.react-dom=18.0.0
 npm install --ignore-scripts --no-audit --no-fund
 npm test
 NODE_ENV=production npm test
+```
+
+The bindings job uses Node.js 22 and the browser build of Solid. It transfers JSON between ESM and CommonJS and checks that a live query from a different Effector runtime is rejected before dispatch. Run it in the directory prepared above.
+
+```bash
+cd "$consumer/bindings"
+npm install --ignore-scripts --no-audit --no-fund
+npm test
 ```
 
 ### Required repository setup

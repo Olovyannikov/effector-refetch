@@ -67,3 +67,22 @@ const reactManifest = {
   scripts: { test: 'node --test devtools.mjs' },
 };
 writeFileSync(join(reactDir, 'package.json'), JSON.stringify(reactManifest, null, 2));
+
+// Exercise the installed bindings with the same peer versions as the workspace.
+const bindingsDir = join(dir, 'bindings');
+mkdirSync(bindingsDir);
+copyFileSync('test/packed/bindings/scope.mjs', join(bindingsDir, 'scope.mjs'));
+const bindings = {
+  private: true,
+  dependencies: {
+    ...reactManifest.dependencies,
+    'solid-js': require('solid-js/package.json').version,
+    'effector-solid': require('effector-solid/package.json').version,
+    vue: require('vue/package.json').version,
+    // effector-vue does not export its package.json subpath.
+    'effector-vue': require('../node_modules/effector-vue/package.json').version,
+    'happy-dom': require('happy-dom/package.json').version,
+  },
+  scripts: { test: 'node --conditions=browser --test scope.mjs' },
+};
+writeFileSync(join(bindingsDir, 'package.json'), JSON.stringify(bindings, null, 2));

@@ -1,7 +1,6 @@
-import { bindingUnits, shouldRefetchOnMount } from './engine/binding';
+import { bindingConfig, bindingUnits, shouldRefetchOnMount } from './engine/binding';
 import { useEffect, useRef } from 'react';
 import { createWatch, type Store } from 'effector';
-import { stableStringify } from './utils';
 import { useUnit, useProvidedScope } from 'effector-react';
 import type { Caller, Query, QueryStatus, UseQueryOptions } from './types';
 
@@ -96,14 +95,14 @@ function resources(scope: object, generation: object) {
   return entries;
 }
 
-// mapData can use public params even when two inputs map to the same effect params.
-const readKey = (params: unknown, mapped: unknown) => stableStringify({ params, mapped });
-
 /** Client Suspense reads share pending work within a fork and parameter key. */
 export function useSuspenseQuery<Params, Result, Error, Mapped>(
   query: Query<Params, Result, Error, Mapped, any, any, any>,
   ...args: [Params] extends [void] ? [] : [Params]
 ): Mapped {
+  const { stringify } = bindingConfig(query);
+  // mapData can use public params even when two inputs map to the same effect params.
+  const readKey = (params: unknown, mapped: unknown) => stringify({ params, mapped });
   const scope = useProvidedScope();
   const engine = query.__.suspense;
   const gate = engine.$locked;
@@ -152,7 +151,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     const settled = state.status === 'done' ? state.dataParams : state.errorParams;
     const matches = owner
       ? matchesKey(owner)
-      : engine.canHydrate && stableStringify(settled ?? undefined) === stableStringify(params);
+      : engine.canHydrate && stringify(settled ?? undefined) === stringify(params);
     if (matches)
       entry.result =
         state.status === 'done' ? { ok: true, value: state.data } : { ok: false, value: state.error };

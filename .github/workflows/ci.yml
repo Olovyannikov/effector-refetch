@@ -97,13 +97,31 @@ jobs:
         env:
           NODE_ENV: production
 
+  bindings:
+    needs: verify
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bindings
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: packed-consumers
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm ls --depth=0
+      - run: npm test
+
   # Branch protection requires this exact status, including when a dependency was skipped.
   check:
     if: always()
-    needs: [verify, compatibility, react]
+    needs: [verify, compatibility, react, bindings]
     runs-on: ubuntu-latest
     steps:
       - run: |
           test "${{ needs.verify.result }}" = success
           test "${{ needs.compatibility.result }}" = success
           test "${{ needs.react.result }}" = success
+          test "${{ needs.bindings.result }}" = success

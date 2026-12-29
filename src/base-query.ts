@@ -172,6 +172,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   );
   const options: EngineConfig<Params, Result, AttemptError> = {
     name: config.name,
+    scopeBind,
+    stringify: stableStringify,
     invalidate: invalidateCache,
     barrier: config.barrier,
     $record,
