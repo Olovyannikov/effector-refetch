@@ -16,8 +16,14 @@ const stats = createQuery({ effect: fetchStatsFx, refetchInterval: $pollMs });
 stats.start();
 ```
 
-Set the interval to zero or disable the query to pause polling. Each fork manages
-its own timer. `cancel` clears the current timer and keeps the last result.
+Use a positive delay up to `2_147_483_647` ms (about 24.9 days). Larger delays
+can overflow the host timer and trigger a refresh every millisecond. The library
+pauses polling for these values, zero, negative numbers and `NaN`. Manual calls
+still work. When the store returns to a supported delay, an enabled query that
+has already run resumes polling with its latest params.
+
+Disabling the query also pauses polling. Each fork manages its own timer.
+`cancel` clears the current timer and keeps the last result.
 `reset` also clears the result and returns to `initial`.
 
 ## On window focus / reconnect
