@@ -186,6 +186,34 @@ type DisplayError = ErrorOf<typeof count>; // string
 
 Use `isRequestError(error)` to narrow the [JSON operation error](/api/http#json-operation-errors) before reading `kind` or `status`.
 
+### Handle unnormalized failures {#raw-request-errors}
+
+If you disable [error normalization](/api/http#error-normalization) or choose
+the flag at runtime, the effect's failure type is now `unknown`. The same
+applies to the input of `retry.filter`, `fallback` and `mapError`. This example
+keeps the original exception on the effect and exposes a string on the query.
+
+```ts
+import { createQuery, createRequestFx, isRequestError } from 'effector-refetch';
+
+const loadFx = createRequestFx(
+  async (id: number, { signal }) => {
+    const response = await fetch(`/profiles/${id}`, { signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.text();
+  },
+  { normalizeErrors: false },
+);
+
+const profile = createQuery({
+  effect: loadFx,
+  mapError: ({ error }) => {
+    if (isRequestError(error)) return error.kind;
+    return error instanceof Error ? error.message : 'Unknown failure';
+  },
+});
+```
+
 ### Update state fixtures
 
 If a test constructs a complete `QueryState`, add these fields to the initial

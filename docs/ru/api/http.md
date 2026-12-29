@@ -2,7 +2,7 @@
 
 ## createRequestFx
 
-Оборачивает любой HTTP-клиент в типизированный, abort-aware эффект с нормализованными ошибками:
+Оборачивает HTTP-клиент в типизированный эффект Effector с поддержкой отмены.
 
 ```ts
 import { ofetch } from 'ofetch';
@@ -14,10 +14,26 @@ const getUserFx = createRequestFx<{ id: number }, User>(({ id }, { signal }) =>
 const userQuery = createQuery({ effect: getUserFx, cache: true });
 ```
 
-Хендлер получает `AbortSignal`; контроллером владеет query и срабатывает им на `cancel` /
-`reset` и при вытеснении `TAKE_LATEST` — так запрос реально прерывается. Ошибки нормализуются
-в `RequestError` (`status`, `data`). Возвращает `AbortableEffect` (экспортируется, если нужно
-аннотировать); передаётся в `createQuery` / `createMutation` и т.д. как обычный `Effect`.
+`createRequestFx` возвращает `AbortableEffect`, который можно передать в
+`createQuery` или `createMutation`. Обработчик получает `AbortSignal`.
+Операция прерывает запрос по `cancel`, `reset` и при вытеснении в режиме
+`TAKE_LATEST`.
+
+### Нормализация ошибок {#error-normalization}
+
+По умолчанию `createRequestFx` преобразует ошибки в `RequestError`.
+Параметр `{ normalizeErrors: true }` даёт тот же результат. Чтобы сохранить
+исходное значение, передайте `{ normalizeErrors: false }` вторым аргументом.
+Если обработчик выбросит объект, эффект вернёт ошибку с той же ссылкой.
+
+Если флаг равен `false` или может принять это значение, тип ошибки будет
+`unknown`. Это касается и флага типа `boolean`, и переменной с аннотацией
+`CreateRequestFxOptions`. Если в общих настройках нормализация всегда включена,
+сохраните литеральный тип через `const options = { normalizeErrors: true } as const`.
+
+Перед чтением `kind` или `status` проверьте значение через `isRequestError`.
+В [примере миграции](/ru/guide/migration#raw-request-errors) показано, как
+преобразовать произвольную ошибку в публичную.
 
 ### Виды ошибок запроса {#request-error-kinds}
 
