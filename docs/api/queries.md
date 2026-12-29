@@ -423,7 +423,9 @@ What it leaves behind:
   followed a failure and the status stays `fail`; cancel the very first run and it goes back
   to `initial`.
 - **In-flight optimistic layers roll back**, so a cancelled mutation's patch doesn't stick.
-- On an already-settled query `cancel` is a **no-op** — it cannot flip `fail` into `done`.
+- On a settled query `cancel` preserves the status and stops [polling](/recipes/auto-refetch)
+  in this scope. Changing the interval or toggling `enabled` alone cannot restart it.
+  The next accepted call can resume polling after it settles.
 
 `cancel` keeps `$params` for replay and restores the last settled data and error
 with their respective inputs. `reset` returns the query to its initial state and

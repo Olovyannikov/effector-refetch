@@ -22,16 +22,23 @@ interface PollingContext {
 export function setupPolling<Params>(
   refresh: EventCallable<Params>,
   settled: Event<unknown>,
-  stop: Event<unknown>[],
+  stop: Event<unknown>,
+  accepted: Event<unknown>,
   interval: number | Store<number>,
   { enabled, pending, status }: PollingContext,
   params: Store<Params>,
 ): void {
   const $ms = is.store(interval) ? interval : createStore(interval);
-  const $timer = createStore<ReturnType<typeof setTimeout> | null>(null, { serialize: 'ignore' });
+  const local = { serialize: 'ignore' } as const;
+  const $timer = createStore<ReturnType<typeof setTimeout> | null>(null, local);
+  // Cancellation keeps the last settled status. Settings updates alone
+  // must not use that status to restart polling after teardown.
+  const $stopped = createStore(false, local)
+    .on(stop, () => true)
+    .reset(accepted);
   const scheduleFx = attach({
-    source: { timer: $timer, server: $queryServer, ms: $ms, enabled, pending, status, params },
-    effect: ({ timer, server, ms, enabled, pending, status, params }, stopped: boolean) => {
+    source: [$timer, $stopped, $queryServer, $ms, enabled, pending, status, params] as const,
+    effect: ([timer, stopped, server, ms, enabled, pending, status, params]) => {
       if (timer !== null) clearTimeout(timer);
       if (stopped || server || !enabled || pending || status === 'initial') return null;
       // An overflowing delay can become a 1 ms timer and repeat after every response.
@@ -40,10 +47,8 @@ export function setupPolling<Params>(
     },
   });
   $timer.on(scheduleFx.doneData, (_, timer) => timer);
-  sample({ clock: stop, fn: () => true, target: scheduleFx });
   sample({
-    clock: [settled, enabled.updates, $ms.updates, $queryServer.updates],
-    fn: () => false,
+    clock: [stop, accepted, settled, enabled.updates, $ms.updates, $queryServer.updates],
     target: scheduleFx,
   });
 }
