@@ -38,7 +38,7 @@ to observe attempts and cache reads.
 - **`cache`** — `true` or a config (see [caching](#caching)).
 - **`enabled`** — `Store<boolean>` gate; while `false`, `start`/`refresh` are skipped.
 - **`barrier`** — a [barrier](/recipes/auth-barrier) pauses the run before parameter mapping, cache lookup and effect execution. When it unlocks, any run still current resumes automatically. For an existing query, use [`applyBarrier(query, barrier)`](/api/operators#applybarrier).
-- **`refetchInterval`** — poll every N ms (`number` or `Store<number>`, 0 = off). See [Auto-refetch & polling](/recipes/auto-refetch).
+- **`refetchInterval`** — delay in ms after each call settles (`number` or `Store<number>`). Positive values up to `2_147_483_647` enable polling. Other values pause it. See [Auto-refetch & polling](/recipes/auto-refetch).
 - **`timeout`** — per-attempt deadline in ms (`number` or `Store<number>`, 0 = off): if a run exceeds it, the in-flight request is aborted and the run **fails** (retryable, so it composes with `retry`). Distinct from `refetchInterval` (how _often_ to poll) — `timeout` is how _long_ one attempt may take.
 - **`debounce`** — wait N ms before a run executes (`number` or `Store<number>`, 0 = off); a newer run in the same lane started during the wait supersedes it before the network — true search-as-you-type debounce under TAKE_LATEST.
 - **`fallback`** — supply a value or `({ error, params }) => value` after retries run out. [Recovery](./operators#fallback) emits `finished.recovered` and leaves the cache unchanged.

@@ -23,7 +23,9 @@ export function setupPolling<Params>(
     source: { timer: $timer, server: $queryServer, ...stores },
     effect: ({ timer, server, ms, enabled, params, status, pending }, stopped: boolean) => {
       if (timer !== null) clearTimeout(timer);
-      if (stopped || server || !enabled || pending || !(ms > 0) || status === 'initial') return null;
+      if (stopped || server || !enabled || pending || status === 'initial') return null;
+      // An overflowing delay can become a 1 ms timer and repeat after every response.
+      if (!(ms > 0 && ms <= 2_147_483_647)) return null;
       return setTimeout(scopeBind(refresh, { safe: true }), ms, (params ?? undefined) as Params);
     },
   });

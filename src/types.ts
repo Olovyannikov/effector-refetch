@@ -186,7 +186,7 @@ export interface CreateQueryConfig<
   cache?: boolean | CacheConfig<Params>;
   /** Accepts a reactive `Store<ConcurrencyStrategy>`, or the object form with a lane `key`. */
   concurrency?: ConcurrencyStrategy | Store<ConcurrencyStrategy> | ConcurrencyConfig<Params>;
-  /** Poll: refetch every N ms after each settle, while enabled and started. `Store<number>` is reactive. 0 = off. */
+  /** Poll after each settle while enabled and started. Delays outside (0, 2_147_483_647] ms pause polling. */
   refetchInterval?: number | Store<number>;
   /** Per-attempt deadline in ms: abort the in-flight request and fail (retryable) if it exceeds it. `Store<number>` is reactive. 0 = off. */
   timeout?: number | Store<number>;
