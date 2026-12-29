@@ -23,7 +23,8 @@ a regression test and a separate PR linked to its issue.
 
 ## Delivery order
 
-Version ranges guide planning. Ship compatible fixes in patches. Before 1.0, use minor releases for
+The table shows the original planning ranges. [PR #147](https://github.com/Olovyannikov/effector-refetch/pull/147) groups changes for 0.28.0 separately from the 1.0 review.
+Ship compatible fixes in patches. Before 1.0, use minor releases for
 incompatible changes with changesets, migration notes and English and Russian examples.
 
 | Target    | Outcome                                                                                                                                                                                                                                                                                                                          |
@@ -38,14 +39,42 @@ incompatible changes with changesets, migration notes and English and Russian ex
 Extended [observers and hooks](https://github.com/Olovyannikov/effector-refetch/issues/125), selective cancellation, dynamic tags and additional pagination
 modes are P2 enhancements. They can ship independently. Streaming SSR and RSC are deferred until after stabilization.
 
+## 1.0 release candidate
+
+The first candidate is [commit `d787a27`](https://github.com/Olovyannikov/effector-refetch/tree/d787a2709c7e7d16678800c93c9c6ed84de282e4).
+Try the commit build in a test project with Effector 23 installed.
+
+```bash
+npm install https://pkg.pr.new/effector-refetch@d787a2709c7e7d16678800c93c9c6ed84de282e4
+```
+
+The preview still reports `0.27.0` in `package.json`. Check the URL in your lockfile to distinguish it
+from the npm release. When [upgrading from 0.27.x](https://olovyannikov.github.io/effector-refetch/guide/migration#engine-access),
+review retries, fallback subscribers, persisted data and hand-written `QueryState` objects.
+Report regressions with the commit, import path and a small reproduction in [the readiness issue](https://github.com/Olovyannikov/effector-refetch/issues/129).
+
+The freeze covers documented exports, public members and their behavior across
+[all ten entry points](https://github.com/Olovyannikov/effector-refetch/blob/d787a2709c7e7d16678800c93c9c6ed84de282e4/test/public-api.md).
+The signature report includes private helpers to expose changes to public types. Engine hooks under
+`__` remain internal. Deprecated aliases are available during migration.
+
+The maintainer accepts this baseline by merging the PR that closes [#305](https://github.com/Olovyannikov/effector-refetch/issues/305).
+Count 30 full days from its UTC merge time. For an incompatible type or behavior change,
+record the replacement commit, reason and UTC merge time in #129 and restart the interval.
+Compatible fixes leave the current deadline unchanged. The major release requires a separate decision.
+
 ## Release criteria
 
-Record evidence in the [1.0 readiness issue](https://github.com/Olovyannikov/effector-refetch/issues/129). Recheck the public API when these changes land.
+[Candidate CI](https://github.com/Olovyannikov/effector-refetch/actions/runs/52486487421) and
+[versioned docs](https://github.com/Olovyannikov/effector-refetch/actions/runs/52486487535) cover the checks below.
+Record the final review in [#129](https://github.com/Olovyannikov/effector-refetch/issues/129).
 
-- [ ] Close all P0 and P1 work and resolve critical defects.
-- [ ] Freeze the public API and allow at least 30 days after the last incompatible RC change.
-- [ ] Verify adoption in three projects or equivalent integration scenarios.
-- [ ] Check supported Node.js, Effector and TypeScript versions, deterministic races, SSR, type contracts,
-      minimal and full bundle sizes, performance and installation from the packed artifact.
-- [ ] Verify migrations and executable examples. Snapshot English and Russian docs.
-- [ ] Verify the release pipeline and obtain maintainer approval for the major release.
+- [x] Resolve tracked P0 and P1 implementation issues and review open critical defects.
+- [x] Verify isolated requests, navigation and error handling in Vike, Next.js and TanStack Start.
+- [x] Check supported Node.js, Effector and TypeScript versions, races, SSR, type contracts,
+      bundle sizes, performance and installation from the packed artifact.
+- [x] Verify migrations and executable examples. Build English and Russian docs for main and v0.27.0.
+- [x] Verify the [publication and tagging pipeline](https://github.com/Olovyannikov/effector-refetch/actions/runs/50767480485).
+- [ ] Complete the 30-day stability period for the accepted API.
+- [ ] Recheck the final candidate for critical defects, compatibility, docs and release readiness.
+- [ ] Obtain explicit maintainer approval for 1.0.
