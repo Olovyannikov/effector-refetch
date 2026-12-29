@@ -178,8 +178,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     get $replay() {
       return $replay;
     },
-    get $owner() {
-      return $owner;
+    get settled() {
+      return settledStores;
     },
     barrier: config.barrier,
     $record,
@@ -1196,7 +1196,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const $recovered = createStore(false, ser('$recovered'))
     .on(dataRecovered, () => true)
     .reset([dataAccepted, dataCacheHit, dataStale, reset]);
-  const { $status, $error, $stable, $active } = lifecycle<PublicError, Params>(ser, {
+  const { $status, $error, $stable, $active, $failure } = lifecycle<PublicError, Params>(ser, {
     start: proceed,
     done: snapshots,
     fail: finalFail,
@@ -1243,6 +1243,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     (status, data, failed) => (status === 'fail' ? failed : data),
     allowVoid,
   );
+  const settledStores = { owner: $owner, status: $stable, error: $failure };
   const $replay = combine(
     $latest,
     $owner,

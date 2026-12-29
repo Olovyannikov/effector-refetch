@@ -141,6 +141,12 @@ loading, a late response for the old ID cannot supply the new view. The key
 includes both the hook argument and the output of `mapParams`. Use JSON-compatible
 values. Object property order does not matter.
 
+If user 1 was preloaded and user 2 is already loading when both components
+mount, the first reader shows user 1 immediately. Only the second reader waits.
+The query's public status can still be `pending`. Suspense checks the last
+settled key, including after hydration. A matching failure goes to that reader's
+Error Boundary. A request already running for the same key is still shared.
+
 If `source` changes while the first read is suspended, React checks the key again.
 For example, changing the locale from `en` to `ru` can start loading `ru/7` while
 `en/7` is still pending. If `mapParams` returns the same key, the readers keep

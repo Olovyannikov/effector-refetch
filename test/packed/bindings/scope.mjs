@@ -178,6 +178,49 @@ for (const [mode, load, other] of [
     }
   });
 
+  test(mode + ' Suspense reuses a hydrated sibling while another key loads', { timeout: 5000 }, async () => {
+    const { createElement, Suspense, useEffect } = await load('react');
+    const { useSuspenseQuery } = await load('effector-refetch/react');
+    const name = 'users-' + mode;
+    const preload = foreign.createQuery({ name, handler: () => 'Ada' });
+    const source = server.fork();
+    await server.allSettled(preload.start, { scope: source, params: 1 });
+    const scope = fork({ values: JSON.parse(JSON.stringify(server.serialize(source))) });
+    const loaded = Promise.withResolvers();
+    const committed = Promise.withResolvers();
+    const calls = [];
+    const query = createQuery({
+      name,
+      handler: (id) => {
+        calls.push(id);
+        return id === 2 ? loaded.promise : 'duplicate';
+      },
+    });
+    const second = allSettled(query.start, { scope, params: 2 });
+    function User({ id }) {
+      const value = useSuspenseQuery(query, id);
+      useEffect(() => {
+        if (id === 2) committed.resolve();
+      }, [id]);
+      return value;
+    }
+    const row = (id) => createElement(Suspense, { fallback: 'waiting' }, createElement(User, { id }));
+    const { host, dispose } = await mountReact(load, scope, createElement('div', null, row(1), row(2)));
+    try {
+      assert.equal(host.textContent, 'Adawaiting');
+      assert.equal(scope.getState(query.$status), 'pending');
+      loaded.resolve('Bob');
+      await Promise.all([second, committed.promise]);
+      assert.equal(host.textContent, 'AdaBob');
+      assert.deepEqual(calls, [2]);
+      assert.equal(query.$data.getState(), null);
+    } finally {
+      loaded.resolve('Bob');
+      await second;
+      dispose();
+    }
+  });
+
   test(mode + ' Suspense keeps mounted data visible during a refresh', { timeout: 5000 }, async () => {
     const { createElement, Suspense, useEffect } = await load('react');
     const { flushSync } = await load('react-dom');

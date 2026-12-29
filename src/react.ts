@@ -95,7 +95,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   query: Query<Params, Result, Error, Mapped, any, any, any>,
   ...args: [Params] extends [void] ? [] : [Params]
 ): Mapped {
-  const { stringify, $owner } = checkedConfig(query, scopeBind);
+  const { stringify, settled } = checkedConfig(query, scopeBind);
   // mapData can use public params even when two inputs map to the same effect params.
   const readKey = (params: unknown, mapped: unknown) => stringify({ params, mapped });
   const scope = useProvidedScope() ?? undefined;
@@ -108,17 +108,9 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     mapOf,
     canHydrate,
   } = query.__.suspense;
-  const {
-    state,
-    active,
-    snapshot,
-    src,
-    register,
-    start,
-    locked,
-    owner: settled,
-  } = useUnit({
-    owner: $owner,
+  const { state, status, error, active, snapshot, src, register, start, locked, owner } = useUnit({
+    // A sibling's pending state can mask the last settled status and error.
+    ...settled,
     ...(gate && { locked: gate }),
     state: query.$state,
     active: $activeRuns,
@@ -174,12 +166,12 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   if (!entry.pending) {
     const matchesKey = (run: { params: Params; mapped: unknown }) => readKey(run.params, run.mapped) === key;
     const running = active.find(matchesKey);
-    const done = state.status === 'done';
-    if (!locked && !running && (done || state.status === 'fail')) {
+    const done = status === 'done';
+    if (!locked && !running && (done || status === 'fail')) {
       const matches = snapshot.owner
         ? matchesKey(snapshot.owner)
-        : canHydrate && stringify(settled) === stringify(params);
-      if (matches) entry.result = { ok: done, value: done ? state.data : state.error };
+        : canHydrate && stringify(owner) === stringify(params);
+      if (matches) entry.result = { ok: done, value: done ? state.data : error };
     }
     if (!running && entry.result) {
       retain();

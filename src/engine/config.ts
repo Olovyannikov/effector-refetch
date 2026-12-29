@@ -12,12 +12,12 @@ import type {
 import type { stableStringify } from '../utils';
 import type { createEntryStore } from './cache';
 import type { Barrier } from '../barrier';
-import type { CacheAdapter, ConcurrencyStrategy, Mutation, ParamsOf, Query } from '../types';
+import type { CacheAdapter, ConcurrencyStrategy, Mutation, ParamsOf, Query, QueryStatus } from '../types';
 
 // Setup is shared. Resolve store values only inside the active Effector scope.
 export interface EngineConfig<P, R, E, EP = P> {
   readonly $replay: Store<P>;
-  readonly $owner: Store<P>;
+  readonly settled: { owner: Store<P>; status: Store<QueryStatus>; error: Store<unknown> };
   readonly scopeBind: typeof scopeBind;
   readonly stringify: typeof stableStringify;
   readonly name?: string;

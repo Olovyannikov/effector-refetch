@@ -461,6 +461,79 @@ describe('useSuspenseQuery — parameter ownership', () => {
     await waitFor(() => expect(calls.started).toEqual([1, 2]));
   });
 
+  it('reuses a preloaded key when a different key is already pending at mount', async () => {
+    const { calls, query, row } = setup();
+    const scope = fork();
+    const first = allSettled(query.start, { scope, params: 1 });
+    calls.resolve(0, 'Ada');
+    await first;
+    const second = allSettled(query.start, { scope, params: 2 });
+    expect(scope.getState(query.$status)).toBe('pending');
+    render(
+      <Provider value={scope}>
+        {row(1)}
+        {row(2)}
+      </Provider>,
+    );
+    await act(async () => Promise.resolve());
+    expect(calls.started).toEqual([1, 2]);
+    expect(screen.getByText('Ada')).toBeTruthy();
+    expect(screen.getByText('waiting for 2')).toBeTruthy();
+    await act(async () => {
+      calls.resolve(1, 'Bob');
+      await second;
+    });
+    expect(screen.getByText('Ada')).toBeTruthy();
+    expect(screen.getByText('Bob')).toBeTruthy();
+  });
+
+  it('joins a pending refresh of the same key on first mount', async () => {
+    const { calls, query, row } = setup();
+    const first = query.startAsync(1);
+    calls.resolve(0, 'Ada');
+    await first;
+    query.refresh(1);
+    render(row(1));
+    expect(screen.getByText('waiting for 1')).toBeTruthy();
+    expect(screen.queryByText('Ada')).toBeNull();
+    await act(async () => calls.resolve(1, 'Grace'));
+    expect(screen.getByText('Grace')).toBeTruthy();
+    expect(calls.started).toEqual([1, 1]);
+  });
+
+  it('keeps a hydrated failure in its own boundary when a sibling is pending at mount', async () => {
+    const { calls, query, row } = setup();
+    const server = fork({
+      handlers: [
+        [
+          query.effect,
+          () => {
+            throw new Error('missing');
+          },
+        ],
+      ],
+    });
+    await allSettled(query.start, { scope: server, params: 1 });
+    const scope = fork({ values: JSON.parse(JSON.stringify(serialize(server))) });
+    const second = allSettled(query.start, { scope, params: 2 });
+    expect(scope.getState(query.$error)).toBeNull();
+    render(
+      <Provider value={scope}>
+        <ErrorBoundary>{row(1)}</ErrorBoundary>
+        <ErrorBoundary>{row(2)}</ErrorBoundary>
+      </Provider>,
+    );
+    expect(screen.getByText('boundary: missing')).toBeTruthy();
+    expect(screen.getByText('waiting for 2')).toBeTruthy();
+    await act(async () => {
+      calls.resolve(0, 'Bob');
+      await second;
+    });
+    expect(calls.started).toEqual([2]);
+    expect(screen.getByText('Bob')).toBeTruthy();
+    expect(query.$data.getState()).toBeNull();
+  });
+
   it('shares one load per key and accepts reverse-order sibling results', async () => {
     const { calls, row } = setup();
     render(
