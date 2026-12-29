@@ -115,5 +115,5 @@ export function lifecycle<E, P = unknown>(
   const $error = combine($failure, $active, (error, active) => (active ? active.error : error));
   if (statusOptions.name) setStoreName($status, statusOptions.name);
   if (errorOptions.name) setStoreName($error, errorOptions.name);
-  return { $status, $error, $stable, $active };
+  return { $status, $error, $stable, $active, $failure };
 }
