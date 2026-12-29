@@ -16,6 +16,38 @@ for (const mode of ['esm', 'cjs']) {
     refetchOnWindowFocus,
   } = mode === 'esm' ? await import('effector-refetch') : require('effector-refetch');
 
+  function pollUntil(limit) {
+    const interval = createStore(5);
+    const calls = [];
+    const query = createQuery({
+      refetchInterval: interval,
+      handler: async (id) => calls.push(id),
+    });
+    interval.on(query.finished.done, (ms, { result }) => (result === limit ? 0 : ms));
+    const polled = new Promise((resolve) => {
+      query.finished.done.watch(({ result }) => {
+        if (result === limit) resolve();
+      });
+    });
+    return { query, calls, polled };
+  }
+
+  test(`${mode} a scoped poll restores the root after an async refresh`, { timeout: 5000 }, async () => {
+    const scope = fork();
+    const update = createEvent();
+    const count = createStore(0).on(update, (n) => n + 1);
+    const { query, calls, polled } = pollUntil(2);
+    await allSettled(query.start, { scope, params: 7 });
+    await polled;
+    await setImmediate();
+    // Calling allSettled here would hide the leaked context.
+    update();
+    assert.deepEqual(calls, [7, 7]);
+    assert.equal(scope.getState(count), 0);
+    assert.equal(count.getState(), 1);
+    assert.equal(query.$data.getState(), null);
+  });
+
   test(`${mode} browser dispatch restores the root after each busy period`, { timeout: 5000 }, async () => {
     const scope = fork();
     const update = createEvent();
@@ -93,6 +125,13 @@ for (const mode of ['esm', 'cjs']) {
         assert.equal(scope.getState(idle.$status), 'initial');
         assert.equal(scope.getState(waiting.$pending), true);
         assert.equal(queued(), before + 1);
+        // Timer ticks reuse the existing browser wait while a separate request is blocked.
+        const { query, calls, polled } = pollUntil(6);
+        scopeBind(query.start, { scope })(7);
+        await polled;
+        await setImmediate();
+        assert.deepEqual(calls, [7, 7, 7, 7, 7, 7]);
+        assert.equal(queued(), before + 1);
       } finally {
         stopFocus();
         stopReconnect();
@@ -103,6 +142,7 @@ for (const mode of ['esm', 'cjs']) {
       }
       await setImmediate();
       assert.equal(queued(), 0);
+      assert.equal(count.getState(), 0);
     },
   );
 }
