@@ -406,6 +406,8 @@ Without `mapData`, the parsed value becomes the result.
   the signal. Pass the signal to cancellable work to stop it early.
 - **Failures.** Throw an error or reject the promise. A `ValidationError` carries
   `validationErrors`, the rejected `value` and the original `cause` when available.
+  If reading or formatting the exception throws, the operation still settles with
+  the message `Response validation failed` and keeps the original cause.
   Use `null` to represent an empty result. Returning `undefined` fails validation.
 - **Cache and fallback.** Cache entries and `query.cache.read/write` use the raw effect
   result. A cache hit runs the parser again on that raw value. A rejected cache entry

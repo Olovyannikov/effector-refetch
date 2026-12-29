@@ -17,12 +17,14 @@ export interface ParserContract<Data> {
   parse: (raw: unknown, context: { signal: AbortSignal }) => Data | Promise<Data>;
 }
 
+const defaultMessage = 'Response validation failed';
+
 export class ValidationError extends Error {
   readonly validationErrors: string[];
   readonly value: unknown;
   declare readonly cause?: unknown;
   constructor(messages: string[], value: unknown, cause?: unknown) {
-    super(messages[0] ?? 'Response validation failed');
+    super(messages[0] ?? defaultMessage);
     this.name = 'ValidationError';
     this.validationErrors = messages;
     this.value = value;
@@ -48,8 +50,15 @@ export function createContract<Data>(
 }
 
 export function asValidationError(cause: unknown, raw: unknown): ValidationError {
-  if (cause instanceof ValidationError) return cause;
-  return new ValidationError([cause instanceof Error ? cause.message : String(cause)], raw, cause);
+  // This can run inside a sample. A secondary exception would leave the run pending.
+  let message = defaultMessage;
+  try {
+    if (cause instanceof ValidationError) return cause;
+    message = String(cause instanceof Error ? cause.message : cause);
+  } catch {
+    // Keep the original cause even if its message is unreadable.
+  }
+  return new ValidationError([message], raw, cause);
 }
 
 // The engine uses parse once. Keep the synchronous predicate API for direct
