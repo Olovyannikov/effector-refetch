@@ -4,9 +4,12 @@ import {
   createJsonMutation,
   createJsonQuery,
   createJsonRequestFx,
+  createMutation,
   createRequestFx,
   createQuery,
+  isAbortError,
   isHttpError,
+  isRequestError,
   isTimeoutError,
   normalizeRequestError,
   RequestError,
@@ -16,6 +19,71 @@ const url = 'https://api.test/profile';
 
 describe('request error kinds', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps the original rejection through the effect and query when normalization is disabled', async () => {
+    const raw = { code: 'offline' };
+    const loadFx = createRequestFx<void, number>(
+      async () => {
+        throw raw;
+      },
+      { normalizeErrors: false },
+    );
+    const read = createQuery({ effect: loadFx });
+    const mapError = vi.fn(({ error }: { error: unknown }) =>
+      isRequestError(error) ? error.kind : 'offline',
+    );
+    const write = createMutation({ effect: loadFx, mapError });
+    const scope = fork();
+
+    expect((await allSettled(loadFx, { scope })).value).toBe(raw);
+    expect((await allSettled(read.startAsync, { scope })).value).toBe(raw);
+    expect(scope.getState(read.$error)).toBe(raw);
+    expect(isRequestError(scope.getState(read.$error))).toBe(false);
+    expect(await allSettled(write.mutateAsync, { scope })).toEqual({ status: 'fail', value: 'offline' });
+    expect(mapError.mock.calls[0][0].error).toBe(raw);
+    expect(scope.getState(write.$error)).toBe('offline');
+  });
+
+  it.each([true, false])(
+    'handles thrown primitives with normalizeErrors set to %s',
+    async (normalizeErrors) => {
+      const request = createRequestFx<void, number>(
+        () => {
+          throw 'offline';
+        },
+        { normalizeErrors },
+      );
+      const outcome = await allSettled(request, { scope: fork() });
+      expect(outcome.status).toBe('fail');
+      if (normalizeErrors) {
+        expect(outcome.value).toBeInstanceOf(RequestError);
+        expect(outcome.value).toMatchObject({ kind: 'request', cause: 'offline' });
+      } else {
+        expect(outcome.value).toBe('offline');
+      }
+    },
+  );
+
+  it('still aborts the request and discards the rejection when normalization is disabled', async () => {
+    const aborted = vi.fn();
+    const effect = createRequestFx<void, number>(
+      (_, { signal }) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => {
+            aborted();
+            reject('stopped');
+          });
+        }),
+      { normalizeErrors: false },
+    );
+    const query = createQuery({ effect });
+    const scope = fork();
+    const pending = allSettled(query.startAsync, { scope });
+    await allSettled(query.cancel, { scope });
+    expect(aborted).toHaveBeenCalledOnce();
+    expect(isAbortError((await pending).value)).toBe(true);
+    expect(scope.getState(query.$error)).toBeNull();
+  });
 
   it('preserves the original HTTP client exception and normalized status and data', async () => {
     const cause = { message: 'not found', response: { status: 404, data: { id: 123 } } };

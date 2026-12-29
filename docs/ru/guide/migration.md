@@ -186,6 +186,34 @@ type DisplayError = ErrorOf<typeof count>; // string
 
 Перед чтением `kind` или `status` сузьте [тип ошибки JSON-операции](/ru/api/http#json-operation-errors) через `isRequestError(error)`.
 
+### Обработайте ошибки без нормализации {#raw-request-errors}
+
+Если вы отключили [нормализацию ошибок](/ru/api/http#error-normalization) или
+задаёте флаг во время выполнения, тип ошибки эффекта теперь `unknown`.
+Это относится и к ошибке на входе `retry.filter`, `fallback` и `mapError`.
+В примере эффект сохраняет исходное исключение, а запрос возвращает строку ошибки.
+
+```ts
+import { createQuery, createRequestFx, isRequestError } from 'effector-refetch';
+
+const loadFx = createRequestFx(
+  async (id: number, { signal }) => {
+    const response = await fetch(`/profiles/${id}`, { signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.text();
+  },
+  { normalizeErrors: false },
+);
+
+const profile = createQuery({
+  effect: loadFx,
+  mapError: ({ error }) => {
+    if (isRequestError(error)) return error.kind;
+    return error instanceof Error ? error.message : 'Unknown failure';
+  },
+});
+```
+
 ### Обновите ожидаемое состояние в тестах
 
 Если тест собирает полный объект `QueryState` вручную, добавьте эти поля

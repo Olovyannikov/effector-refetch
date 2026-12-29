@@ -2,7 +2,7 @@
 
 ## createRequestFx
 
-Wrap any HTTP client into a typed, abort-aware effector effect with normalized errors:
+Wrap an HTTP client in a typed Effector effect with cancellation support.
 
 ```ts
 import { ofetch } from 'ofetch';
@@ -14,11 +14,25 @@ const getUserFx = createRequestFx<{ id: number }, User>(({ id }, { signal }) =>
 const userQuery = createQuery({ effect: getUserFx, cache: true });
 ```
 
-The handler receives an `AbortSignal`; the query owns the controller and fires it on
-`cancel` / `reset` and on `TAKE_LATEST` supersede — so the request actually aborts.
-Errors are normalized to `RequestError` (`status`, `data`). It returns an `AbortableEffect`
-(exported, if you need to annotate it); pass it to `createQuery` / `createMutation` / etc. just
-like a plain `Effect`.
+`createRequestFx` returns an `AbortableEffect` that you can pass to `createQuery`
+or `createMutation`. The handler receives an `AbortSignal`. The operation aborts
+it on `cancel`, `reset` or supersession under `TAKE_LATEST`.
+
+### Error normalization {#error-normalization}
+
+By default, `createRequestFx` normalizes thrown values to `RequestError`.
+Passing `{ normalizeErrors: true }` has the same effect. Pass
+`{ normalizeErrors: false }` as the second argument to preserve the original
+exception or rejection, including its identity.
+
+When the flag is `false` or could be `false`, the failure type is `unknown`.
+This includes a `boolean` flag and an options variable annotated as
+`CreateRequestFxOptions`. For a shared configuration that always normalizes,
+preserve the literal with `const options = { normalizeErrors: true } as const`.
+
+Narrow the value with `isRequestError` before reading `kind` or `status`.
+The [migration example](/guide/migration#raw-request-errors) shows how to
+map arbitrary failures to a public error.
 
 ### Request error kinds {#request-error-kinds}
 

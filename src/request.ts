@@ -184,9 +184,11 @@ export function normalizeFailure(err: unknown, kind: 'network' | 'request'): Req
 
 export interface CreateRequestFxOptions {
   name?: string;
-  /** Normalize thrown errors into `RequestError` (default: true). */
+  /** Normalize thrown values into `RequestError` (default: true). If false is possible, failures are unknown. */
   normalizeErrors?: boolean;
 }
+
+type RequestHandler<Params, Response> = (params: Params, ctx: RequestContext) => Promise<Response> | Response;
 
 /**
  * Typed request-effect factory. Wrap any HTTP client into an effector Effect:
@@ -203,11 +205,20 @@ export interface CreateRequestFxOptions {
  * channel, not inside the params, so an attach-wrapped effect stays truly cancellable.
  */
 export function createRequestFx<Params = void, Response = unknown>(
-  handler: (params: Params, ctx: RequestContext) => Promise<Response> | Response,
+  handler: RequestHandler<Params, Response>,
+  options?: CreateRequestFxOptions & { normalizeErrors?: true },
+): AbortableEffect<Params, Response, RequestError>;
+/** When normalization can be disabled, the handler may throw any value. */
+export function createRequestFx<Params = void, Response = unknown>(
+  handler: RequestHandler<Params, Response>,
+  options?: CreateRequestFxOptions,
+): AbortableEffect<Params, Response, unknown>;
+export function createRequestFx<Params = void, Response = unknown>(
+  handler: RequestHandler<Params, Response>,
   options: CreateRequestFxOptions = {},
-): AbortableEffect<Params, Response, RequestError> {
+): AbortableEffect<Params, Response, unknown> {
   const { normalizeErrors = true, name } = options;
-  const requestFx = createEffect<Params, Response, RequestError>({
+  const requestFx = createEffect<Params, Response, unknown>({
     name,
     handler: async (params) => {
       // consume the engine-staged signal BEFORE any await — effector calls handlers
@@ -216,7 +227,7 @@ export function createRequestFx<Params = void, Response = unknown>(
       try {
         return await handler(params, { signal });
       } catch (err) {
-        throw normalizeErrors ? normalizeRequestError(err) : (err as RequestError);
+        throw normalizeErrors ? normalizeRequestError(err) : err;
       }
     },
   });
