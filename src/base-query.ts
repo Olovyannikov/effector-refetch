@@ -1454,14 +1454,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // ---- polling (refetchInterval) ----
   if (config.refetchInterval)
-    setupPolling(
-      refresh,
-      finishedFinally,
-      [invalidate, tagged],
-      config.refetchInterval,
-      stateFields,
-      $replay,
-    );
+    setupPolling(refresh, finishedFinally, invalidate, tagged, config.refetchInterval, stateFields, $replay);
 
   // ---- introspection (devtools / logger) ----
   const inspect = {

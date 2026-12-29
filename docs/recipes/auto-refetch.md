@@ -28,8 +28,13 @@ still work. When the store returns to a supported delay, an enabled query that
 has already run resumes polling with its latest params.
 
 Disabling the query also pauses polling. Each fork manages its own timer.
-`cancel` clears the current timer and keeps the last result.
-`reset` also clears the result and returns to `initial`.
+
+`cancel` stops polling in that fork and keeps the last result. Changing the
+interval or re-enabling the query alone leaves polling stopped. The next
+accepted `start` or `refresh` can schedule a timer once it settles. This
+includes refreshes from `keepFresh` or browser listeners, so dispose of
+listeners when leaving a page. `reset` also clears the result and returns
+the query to `initial`.
 
 ## On window focus / reconnect
 
