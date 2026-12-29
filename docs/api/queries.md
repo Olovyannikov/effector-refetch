@@ -656,6 +656,13 @@ use `CreateQueryMappedHandlerConfig` with a handler or `CreateQueryMappedConfig`
 
 ## Params across SSR: `paramsSerialize`
 
+Automatic refreshes distinguish an explicit `null` from an omitted argument.
+This applies to polling, `keepFresh`, focus, reconnect and `refetchOnMount`.
+The public stores `$params`, `$dataParams` and `$errorParams` show `null` for both
+inputs. Snapshots preserve the distinction separately for the data and the
+last error. Older snapshots that lack this information replay a missing input
+as `undefined`. With `paramsSerialize: 'ignore'`, neither input is transferred.
+
 `serialize(scope)` saves the inputs for the data and the last settled error.
 Hydration restores `$params` from the last settled result or failure. Pending
 inputs and intermediate retry errors stay on the server. `paramsSerialize` applies

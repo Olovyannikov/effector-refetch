@@ -94,7 +94,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   query: Query<Params, Result, Error, Mapped, any, any, any>,
   ...args: [Params] extends [void] ? [] : [Params]
 ): Mapped {
-  const { stringify } = bindingConfig(query);
+  const { stringify, $owner: owner } = bindingConfig(query);
   // mapData can use public params even when two inputs map to the same effect params.
   const readKey = (params: unknown, mapped: unknown) => stringify({ params, mapped });
   const scope = useProvidedScope() ?? undefined;
@@ -107,7 +107,17 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     mapOf,
     canHydrate,
   } = query.__.suspense;
-  const { state, active, snapshot, src, register, start, locked } = useUnit({
+  const {
+    state,
+    active,
+    snapshot,
+    src,
+    register,
+    start,
+    locked,
+    owner: settled,
+  } = useUnit({
+    owner,
     ...(gate && { locked: gate }),
     state: query.$state,
     active: $activeRuns,
@@ -165,11 +175,9 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     const running = active.find(matchesKey);
     const done = state.status === 'done';
     if (!locked && !running && (done || state.status === 'fail')) {
-      const { owner } = snapshot;
-      const settled = done ? state.dataParams : state.errorParams;
-      const matches = owner
-        ? matchesKey(owner)
-        : canHydrate && stringify(settled ?? undefined) === stringify(params);
+      const matches = snapshot.owner
+        ? matchesKey(snapshot.owner)
+        : canHydrate && stringify(settled) === stringify(params);
       if (matches) entry.result = { ok: done, value: done ? state.data : state.error };
     }
     if (!running && entry.result) {

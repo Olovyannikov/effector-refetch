@@ -21,6 +21,37 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
 describe('useSuspenseQuery', () => {
   afterEach(() => cleanup());
 
+  it.each([null, undefined])(
+    'matches a hydrated null only to an explicit null, requested %s',
+    async (input) => {
+      const calls: (number | null | undefined)[] = [];
+      const query = createQuery({
+        name: 'suspense-null-' + String(input),
+        handler: (id: number | null | undefined) => {
+          calls.push(id);
+          return String(id);
+        },
+      });
+      const server = fork();
+      await allSettled(query.start, { scope: server, params: null });
+      const scope = fork({ values: JSON.parse(JSON.stringify(serialize(server))) });
+      function View() {
+        return <span>{useSuspenseQuery(query, input)}</span>;
+      }
+      render(
+        <Provider value={scope}>
+          <Suspense fallback="waiting">
+            <View />
+          </Suspense>
+        </Provider>,
+      );
+      if (input === null) expect(screen.getByText('null')).toBeTruthy();
+      else expect(screen.queryByText('null')).toBeNull();
+      await waitFor(() => expect(screen.getByText(String(input))).toBeTruthy());
+      expect(calls).toEqual(input === null ? [null] : [null, undefined]);
+    },
+  );
+
   it('waits for login before computing a mapped Suspense key', async () => {
     const login = createEvent();
     const $user = createStore('guest').on(login, () => 'Ada');
