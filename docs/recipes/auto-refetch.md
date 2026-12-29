@@ -60,6 +60,13 @@ function more than once. The last cleanup removes the listener without cancellin
 an active request. Reconnect has its own listener. Separate browser events still
 follow the query's concurrency policy.
 
+Import the query and its refresh helpers from the same Effector runtime.
+`refetchOnWindowFocus`, `refetchOnReconnect` and `keepFresh` throw
+`Use one Effector runtime` during registration if the live query belongs to
+another instance. Mixing `require` and `import` in one app can cause this even
+with a single installed version. For SSR, pass the serialized snapshot and
+create the query in the client build.
+
 ## Offline / network mode
 
 Save this example as `stats-query.ts`. It polls a dashboard counter and uses

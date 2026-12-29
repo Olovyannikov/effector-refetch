@@ -1,6 +1,6 @@
-import { allSettled, createEvent, type EventCallable, type Scope, type Store } from 'effector';
+import { allSettled, createEvent, scopeBind, type EventCallable, type Scope, type Store } from 'effector';
 import { createBarrier, type Barrier } from './barrier';
-import { configOf } from './engine/config';
+import { checkedConfig } from './engine/config';
 import { keepFresh } from './operators';
 import type { Query } from './types';
 
@@ -24,7 +24,7 @@ type RefreshEvent = 'focus' | 'online';
 function refetchOnWindowEvent(query: AnyQuery, event: RefreshEvent, scope?: Scope): () => void {
   if (typeof window === 'undefined') return noop;
   // Both events replay the latest input through one permanent graph per query.
-  const config = configOf(query);
+  const config = checkedConfig(query, scopeBind);
   if (!config.browser) {
     const fired = createEvent();
     keepFresh(query, { triggers: [fired] });
