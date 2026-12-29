@@ -1,7 +1,6 @@
 import {
   clearNode,
   createStore,
-  merge,
   sample,
   type Event,
   type EffectParams,
@@ -191,13 +190,7 @@ export function keepFresh<Q extends AnyQuery>(
     triggers?: ReadonlyArray<Trigger | Event<unknown>>;
   },
 ): Q {
-  const clocks: Array<Unit<unknown>> = [];
-
-  if (config.source != null) {
-    const sources = Array.isArray(config.source) ? config.source : [config.source as Store<unknown>];
-    clocks.push(...sources);
-  }
-
+  const clocks = ([] as Unit<unknown>[]).concat(config.source ?? []);
   for (const t of config.triggers ?? []) {
     if (isTrigger(t)) {
       const { fired, setup } = t['@@trigger']();
@@ -208,17 +201,12 @@ export function keepFresh<Q extends AnyQuery>(
     }
   }
 
-  if (clocks.length === 0) return query;
-  const clock = clocks.length === 1 ? clocks[0] : merge(clocks);
-
-  type Snapshot = { params: unknown; status: string; enabled: boolean };
+  if (!clocks.length) return query;
   sample({
-    clock,
-    source: { params: query.$params, status: query.$status, enabled: query.$enabled },
-    // has run ⇔ status !== 'initial', not `params != null`: a void query keeps
-    // `$params === null` forever — see the $params reducer in base-query.ts
-    filter: ({ status, enabled }: Snapshot) => status !== 'initial' && enabled,
-    fn: ({ params }: Snapshot) => params ?? undefined,
+    clock: clocks,
+    source: query.$state,
+    filter: ({ status, enabled }) => status !== 'initial' && enabled,
+    fn: ({ params }) => params ?? undefined,
     target: query.refetch,
   });
   return query;

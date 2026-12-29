@@ -62,9 +62,47 @@ for (const [mode, load, other] of [
 ]) {
   const { fork, allSettled, scopeBind } = await load('effector');
   const { inspect } = await load('effector/inspect');
-  const { createQuery, createBarrier } = await load('effector-refetch');
+  const { createQuery, createBarrier, refetchOnWindowFocus, refetchOnReconnect } =
+    await load('effector-refetch');
   const server = await other('effector');
   const foreign = await other('effector-refetch');
+
+  for (const [event, listen] of [
+    ['focus', refetchOnWindowFocus],
+    ['online', refetchOnReconnect],
+  ]) {
+    test(mode + ' shares ' + event + ' subscriptions in each fork', async () => {
+      const calls = [];
+      const query = createQuery({ handler: (id) => calls.push(id) });
+      const a = fork();
+      const b = fork();
+      await allSettled(query.start, { scope: a, params: 7 });
+      await allSettled(query.start, { scope: b, params: 8 });
+      const first = listen(query, a);
+      const second = listen(query, a);
+      const other = listen(query, b);
+      const dispatch = async () => {
+        browser.dispatchEvent(new browser.Event(event));
+        await Promise.all([allSettled(a), allSettled(b)]);
+      };
+      try {
+        await dispatch();
+        assert.deepEqual(calls, [7, 8, 7, 8]);
+        first();
+        first();
+        other();
+        await dispatch();
+        assert.deepEqual(calls, [7, 8, 7, 8, 7]);
+        second();
+        await dispatch();
+        assert.deepEqual(calls, [7, 8, 7, 8, 7]);
+      } finally {
+        first();
+        second();
+        other();
+      }
+    });
+  }
 
   test(mode + ' Suspense waits for the barrier in its own fork', { timeout: 5000 }, async () => {
     const { createElement, Suspense, useEffect } = await load('react');

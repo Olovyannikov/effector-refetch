@@ -1,5 +1,7 @@
-import { allSettled, createEvent, sample, type EventCallable, type Scope, type Store } from 'effector';
+import { allSettled, createEvent, type EventCallable, type Scope, type Store } from 'effector';
 import { createBarrier, type Barrier } from './barrier';
+import { configOf } from './engine/config';
+import { keepFresh } from './operators';
 import type { Query } from './types';
 
 type AnyQuery = Query<any, any, any, any>;
@@ -12,47 +14,36 @@ function onWindow(event: string, handler: () => void): () => void {
   return () => window.removeEventListener(event, handler);
 }
 
-// One `fired` event + `sample` per (query, window event) — effector graph nodes cannot be
-// removed, so per-call wiring would leak when subscribing on every component mount.
-// Subscriptions differ only in their DOM listener (and scope), which IS removable.
-const wiring = new WeakMap<AnyQuery, Map<string, EventCallable<void>>>();
-
-function firedFor(query: AnyQuery, event: string): EventCallable<void> {
-  let byEvent = wiring.get(query);
-  if (!byEvent) {
-    byEvent = new Map();
-    wiring.set(query, byEvent);
-  }
-  let fired = byEvent.get(event);
-  if (!fired) {
-    fired = createEvent();
-    sample({
-      clock: fired,
-      source: { params: query.$params, enabled: query.$enabled, status: query.$status },
-      // has run ⇔ status !== 'initial' — see the $params reducer in base-query.ts
-      filter: ({ enabled, status }) => enabled && status !== 'initial',
-      fn: ({ params }) => (params ?? undefined) as never,
-      target: query.refetch,
-    });
-    byEvent.set(event, fired);
-  }
-  return fired;
+// DOM callbacks need to dispatch into the scope that registered them.
+function trigger(unit: EventCallable<void>, scope?: Scope) {
+  return scope ? () => void allSettled(unit, { scope }) : () => unit();
 }
 
-/**
- * Refetch the query (with its last params) on a window event, if it has run and is
- * enabled. The DOM listener fires a plain event; params/enabled are read declaratively
- * through `sample` `source` (no `getState`). Pass a `scope` to run the trigger in it via
- * `allSettled` — params/enabled are then read from that scope and the refetch runs there
- * (fork-correct). `allSettled` (not `scopeBind`) is used because it holds the fork context
- * across the query's async run chain. Without a scope it targets the no-scope store
- * (ideal for a single-client app). Safe to call on every mount: the effector wiring is
- * created once per (query, event); unsubscribe removes only the DOM listener.
- */
-function refetchOnWindowEvent(query: AnyQuery, event: string, scope?: Scope): () => void {
-  const fired = firedFor(query, event);
-  const trigger = scope ? () => void allSettled(fired, { scope }) : () => fired();
-  return onWindow(event, trigger);
+type RefreshEvent = 'focus' | 'online';
+
+function refetchOnWindowEvent(query: AnyQuery, event: RefreshEvent, scope?: Scope): () => void {
+  if (typeof window === 'undefined') return noop;
+  // Both events replay the latest input through one permanent graph per query.
+  const config = configOf(query);
+  if (!config.browser) {
+    const fired = createEvent();
+    keepFresh(query, { triggers: [fired] });
+    config.browser = { fired, scopes: new WeakMap() };
+  }
+  const { fired, scopes } = config.browser;
+  // Without a provider, the query itself identifies the root subscription.
+  const owner = scope ?? query;
+  let listeners = scopes.get(owner);
+  if (!listeners) {
+    listeners = { focus: 0, online: 0, fire: trigger(fired, scope) };
+    scopes.set(owner, listeners);
+  }
+  if (listeners[event]++ === 0) window.addEventListener(event, listeners.fire);
+  return () => {
+    if (listeners && --listeners[event] === 0) window.removeEventListener(event, listeners.fire);
+    // Each disposer owns one reference, even if cleanup runs twice.
+    listeners = undefined;
+  };
 }
 
 /**
@@ -106,13 +97,12 @@ export interface CreateNetworkBarrierConfig {
 export function createNetworkBarrier(config: CreateNetworkBarrierConfig = {}): NetworkBarrier {
   const barrier = createBarrier();
   const { scope } = config;
-  // `allSettled` (not a raw call) keeps the fork context across the waiting runs it releases
-  const fire = (unit: EventCallable<void>) => (scope ? () => void allSettled(unit, { scope }) : () => unit());
+  const lock = trigger(barrier.lock, scope);
   // Node also exposes navigator, but has no browser online event to release a lock.
-  if (typeof window !== 'undefined' && window.navigator?.onLine === false) fire(barrier.lock)();
+  if (typeof window !== 'undefined' && window.navigator?.onLine === false) lock();
 
-  const offOffline = onWindow('offline', fire(barrier.lock));
-  const offOnline = onWindow('online', fire(barrier.unlock));
+  const offOffline = onWindow('offline', lock);
+  const offOnline = onWindow('online', trigger(barrier.unlock, scope));
 
   return {
     ...barrier,

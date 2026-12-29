@@ -1,12 +1,120 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, afterEach } from 'vitest';
-import { allSettled, createEffect, fork } from 'effector';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { allSettled, createEffect, createStore, fork } from 'effector';
 import { createQuery, refetchOnReconnect, refetchOnWindowFocus } from '../src';
+import { deferredEffect } from './support/harness';
 
-describe('refetchOnWindowFocus / refetchOnReconnect (no-scope)', () => {
+describe('refetchOnWindowFocus / refetchOnReconnect', () => {
   const teardowns: Array<() => void> = [];
   afterEach(() => {
     teardowns.splice(0).forEach((t) => t());
+  });
+
+  it.each([
+    ['focus', refetchOnWindowFocus],
+    ['online', refetchOnReconnect],
+  ] as const)('shares %s subscriptions until the last listener leaves', async (event, listen) => {
+    const calls: number[] = [];
+    const query = createQuery({ handler: (id: number) => calls.push(id) });
+    await query.startAsync(7);
+    const first = listen(query);
+    const second = listen(query);
+    teardowns.push(first, second);
+
+    window.dispatchEvent(new Event(event));
+    expect(calls).toEqual([7, 7]);
+    first();
+    first();
+    window.dispatchEvent(new Event(event));
+    expect(calls).toEqual([7, 7, 7]);
+
+    second();
+    window.dispatchEvent(new Event(event));
+    expect(calls).toEqual([7, 7, 7]);
+    const third = listen(query);
+    teardowns.push(third);
+    second();
+    window.dispatchEvent(new Event(event));
+    expect(calls).toEqual([7, 7, 7, 7]);
+  });
+
+  it('keeps queries, events and forks independent and reads the current enabled state', async () => {
+    const calls: number[] = [];
+    const $enabled = createStore(true);
+    const handler = (id: number) => calls.push(id);
+    const query = createQuery({ handler, enabled: $enabled });
+    const another = createQuery({ handler });
+    const a = fork();
+    const b = fork();
+    const stop = refetchOnWindowFocus(query, a);
+    teardowns.push(
+      stop,
+      refetchOnWindowFocus(query, a),
+      refetchOnWindowFocus(query, b),
+      refetchOnReconnect(query, a),
+      refetchOnWindowFocus(another, a),
+    );
+    window.dispatchEvent(new Event('focus'));
+    expect(calls).toEqual([]);
+
+    await allSettled(query.start, { scope: a, params: 1 });
+    await allSettled(query.start, { scope: b, params: 2 });
+    await allSettled(another.start, { scope: a, params: 3 });
+    window.dispatchEvent(new Event('focus'));
+    await Promise.all([allSettled(a), allSettled(b)]);
+    expect(calls).toEqual([1, 2, 3, 1, 2, 3]);
+
+    stop();
+    await allSettled($enabled, { scope: b, params: false });
+    await allSettled(query.start, { scope: a, params: 4 });
+    window.dispatchEvent(new Event('online'));
+    await allSettled(a);
+    window.dispatchEvent(new Event('focus'));
+    await Promise.all([allSettled(a), allSettled(b)]);
+    expect(calls.slice(6)).toEqual([4, 4, 4, 3]);
+    expect(a.getState(query.$params)).toBe(4);
+    expect(b.getState(query.$params)).toBe(2);
+  });
+
+  it('removes the last listener without cancelling an active refresh or later manual launches', async () => {
+    const gate = deferredEffect<number, string>();
+    const query = createQuery({ effect: gate.fx });
+    const scope = fork();
+    const load = allSettled(query.start, { scope, params: 1 });
+    gate.resolve(0, 'first');
+    await load;
+    const stop = refetchOnReconnect(query, scope);
+    teardowns.push(stop);
+    window.dispatchEvent(new Event('online'));
+    stop();
+    window.dispatchEvent(new Event('online'));
+    expect(gate.started).toEqual([1, 1]);
+    gate.resolve(1, 'updated');
+    await allSettled(scope);
+    expect(scope.getState(query.$data)).toBe('updated');
+
+    const manual = allSettled(query.refetch, { scope, params: 2 });
+    gate.resolve(2, 'manual');
+    await manual;
+    expect(scope.getState(query.$data)).toBe('manual');
+  });
+
+  it('does not count a server registration as a browser subscriber', async () => {
+    const calls: number[] = [];
+    const query = createQuery({ handler: (id: number) => calls.push(id) });
+    await query.startAsync(7);
+    vi.stubGlobal('window', undefined);
+    try {
+      teardowns.push(refetchOnWindowFocus(query));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const stop = refetchOnWindowFocus(query);
+    teardowns.push(stop);
+    window.dispatchEvent(new Event('focus'));
+    stop();
+    window.dispatchEvent(new Event('focus'));
+    expect(calls).toEqual([7, 7]);
   });
 
   it('refetches on window focus once the query has run', async () => {
@@ -88,15 +196,18 @@ describe('refetchOnWindowFocus / refetchOnReconnect (no-scope)', () => {
     expect(query.$status.getState()).toBe('initial'); // global store untouched
   });
 
-  it('re-subscribing does not grow the effector graph (wiring is one per query+event)', () => {
+  it('reuses one graph for both event types across subscriptions', () => {
     const query = createQuery({ effect: createEffect(async (id: number) => id) });
     // the wiring is created lazily on the first subscribe — measure after one full cycle
     refetchOnWindowFocus(query)();
     const links = () =>
-      (query.$params as unknown as { graphite: { family: { links: unknown[] } } }).graphite.family.links
+      (query.$state as unknown as { graphite: { family: { links: unknown[] } } }).graphite.family.links
         .length;
     const before = links();
-    for (let i = 0; i < 5; i++) refetchOnWindowFocus(query)();
+    for (let i = 0; i < 5; i++) {
+      refetchOnWindowFocus(query)();
+      refetchOnReconnect(query)();
+    }
     expect(links()).toBe(before);
   });
 
