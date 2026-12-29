@@ -54,6 +54,12 @@ describe('useSuspenseQuery', () => {
     });
     await waitFor(() => expect(screen.getByText('Ada7')).toBeTruthy());
     expect(new Set(seen)).toEqual(new Set(['Ada']));
+
+    await act(async () => scopeBind(barrier.lock, { scope })());
+    expect(screen.getByText('waiting')).toBeTruthy();
+    await act(async () => scopeBind(barrier.unlock, { scope })());
+    expect(screen.queryByText('waiting')).toBeNull();
+    expect(screen.getByText('Ada7')).toBeTruthy();
   });
 
   it('suspends while loading, then renders the data', async () => {
@@ -231,6 +237,96 @@ describe('useSuspenseQuery — parameter ownership', () => {
     );
     return { calls, query, row };
   }
+
+  it('keeps both mounted readers visible during a same-key refresh', async () => {
+    const { calls, query, row } = setup();
+    const scope = fork();
+    const view = (count: number) => (
+      <Provider value={scope}>
+        {row(1)}
+        {count === 2 && row(1)}
+      </Provider>
+    );
+    const ui = render(view(2));
+    await waitFor(() => expect(calls.started).toEqual([1]));
+    await act(async () => calls.resolve(0, 'Ada'));
+    expect(screen.getAllByText('Ada')).toHaveLength(2);
+
+    await act(async () => scopeBind(query.refetch, { scope })(1));
+    expect(screen.queryAllByText('waiting for 1')).toHaveLength(0);
+    expect(screen.getAllByText('Ada')).toHaveLength(2);
+    ui.rerender(view(1));
+    expect(screen.queryAllByText('waiting for 1')).toHaveLength(0);
+    expect(screen.getByText('Ada')).toBeTruthy();
+    await act(async () => calls.resolve(1, 'Grace'));
+    expect(screen.getByText('Grace')).toBeTruthy();
+    expect(calls.started).toEqual([1, 1]);
+  });
+
+  it('retains a hydrated success until a refresh fails, then reaches the error boundary', async () => {
+    const { calls, query, row } = setup();
+    const server = fork({ handlers: [[query.effect, () => 'Ada']] });
+    await allSettled(query.start, { scope: server, params: 1 });
+    const scope = fork({ values: JSON.parse(JSON.stringify(serialize(server))) });
+    render(
+      <Provider value={scope}>
+        <ErrorBoundary>{row(1)}</ErrorBoundary>
+      </Provider>,
+    );
+    expect(screen.getByText('Ada')).toBeTruthy();
+    await act(async () => scopeBind(query.refresh, { scope })(1));
+    expect(screen.queryAllByText('waiting for 1')).toHaveLength(0);
+    await act(async () => calls.reject(0, new Error('offline')));
+    expect(screen.getByText('boundary: offline')).toBeTruthy();
+    expect(calls.started).toEqual([1]);
+  });
+
+  it('keeps the previous value on cancellation and forgets it on reset', async () => {
+    const { calls, query, row } = setup();
+    render(row(1));
+    await waitFor(() => expect(calls.started).toEqual([1]));
+    await act(async () => calls.resolve(0, 'Ada'));
+    await act(async () => query.refresh(1));
+    expect(screen.queryAllByText('waiting for 1')).toHaveLength(0);
+    await act(async () => query.cancel());
+    expect(screen.getByText('Ada')).toBeTruthy();
+    await act(async () => query.reset());
+    await waitFor(() => expect(calls.started).toEqual([1, 1, 1]));
+    expect(screen.getByText('waiting for 1')).toBeTruthy();
+    await act(async () => calls.resolve(1, 'obsolete'));
+    expect(screen.getByText('waiting for 1')).toBeTruthy();
+    await act(async () => calls.resolve(2, 'Grace'));
+    expect(screen.getByText('Grace')).toBeTruthy();
+  });
+
+  it('suspends again when the mapped key changes during a refresh', async () => {
+    const calls = deferredEffect<number, string>();
+    const change = createEvent<number>();
+    const query = createQuery({
+      effect: calls.fx,
+      source: createStore(0).on(change, (_, n) => n),
+      mapParams: (id: number, offset) => id + offset,
+    });
+    function View() {
+      return <span>{useSuspenseQuery(query, 1)}</span>;
+    }
+    render(
+      <Suspense fallback="waiting">
+        <View />
+      </Suspense>,
+    );
+    await waitFor(() => expect(calls.started).toEqual([1]));
+    await act(async () => calls.resolve(0, 'Ada'));
+    await act(async () => query.refresh(1));
+    expect(screen.queryByText('waiting')).toBeNull();
+    await act(async () => change(10));
+    await waitFor(() => expect(calls.started).toEqual([1, 1, 11]));
+    expect(screen.getByText('waiting')).toBeTruthy();
+    await act(async () => calls.resolve(1, 'obsolete'));
+    expect(screen.getByText('waiting')).toBeTruthy();
+    await act(async () => calls.resolve(2, 'Grace'));
+    expect(screen.getByText('Grace')).toBeTruthy();
+  });
 
   it('keeps a loaded sibling on its own result while another key loads', async () => {
     const { calls, query, row } = setup();

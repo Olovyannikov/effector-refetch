@@ -121,8 +121,14 @@ concurrency settings.
 ## Suspense (React)
 
 `useSuspenseQuery(userQuery, id)` returns the data for that `id`. React shows the
-nearest `<Suspense>` fallback while the data loads and sends failures to the
+nearest `<Suspense>` fallback on the first load and sends failures to the
 nearest Error Boundary.
+
+Once a component displays a successful result, refreshing the same key in the same
+scope keeps that result visible. Success replaces it, cancellation leaves it in place,
+and a terminal failure reaches the Error Boundary. For a query-wide refresh indicator,
+read `useUnit(userQuery.$isRefetching)`. A new key without data, a reset or a locked
+barrier can show the fallback again.
 
 Within one scope, two components with `id={1}` share one load. A component with
 `id={2}` can load in parallel, even under `TAKE_LATEST`. If the ID changes during

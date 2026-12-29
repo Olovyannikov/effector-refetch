@@ -60,7 +60,7 @@ for (const [mode, load, other] of [
   ['esm', esm, cjs],
   ['cjs', cjs, esm],
 ]) {
-  const { fork, allSettled } = await load('effector');
+  const { fork, allSettled, scopeBind } = await load('effector');
   const { inspect } = await load('effector/inspect');
   const { createQuery, createBarrier } = await load('effector-refetch');
   const server = await other('effector');
@@ -105,6 +105,48 @@ for (const [mode, load, other] of [
       assert.equal(scope.getState(query.$data), 'Ada');
       assert.equal(other.getState(query.$data), null);
     } finally {
+      dispose();
+    }
+  });
+
+  test(mode + ' Suspense keeps mounted data visible during a refresh', { timeout: 5000 }, async () => {
+    const { createElement, Suspense, useEffect } = await load('react');
+    const { flushSync } = await load('react-dom');
+    const { useSuspenseQuery } = await load('effector-refetch/react');
+    const scope = fork();
+    const refresh = Promise.withResolvers();
+    const updated = Promise.withResolvers();
+    const calls = [];
+    const query = createQuery({
+      handler: (id) => {
+        calls.push(id);
+        return calls.length === 1 ? 'Ada' : refresh.promise;
+      },
+    });
+    await allSettled(query.start, { scope, params: 7 });
+    function View() {
+      const name = useSuspenseQuery(query, 7);
+      useEffect(() => {
+        if (name === 'Grace') updated.resolve();
+      }, [name]);
+      return name;
+    }
+    const { host, dispose } = await mountReact(
+      load,
+      scope,
+      createElement(Suspense, { fallback: 'waiting' }, createElement(View)),
+    );
+    try {
+      assert.equal(host.textContent, 'Ada');
+      flushSync(() => scopeBind(query.refetch, { scope })(7));
+      assert.equal(scope.getState(query.$pending), true);
+      assert.equal(host.textContent, 'Ada');
+      refresh.resolve('Grace');
+      await updated.promise;
+      assert.equal(host.textContent, 'Grace');
+      assert.deepEqual(calls, [7, 7]);
+    } finally {
+      refresh.resolve('Grace');
       dispose();
     }
   });

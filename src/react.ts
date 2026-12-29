@@ -121,10 +121,13 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
       entry.expiry.unref?.();
     }
   };
-  useEffect(() => {
+  const activate = () => {
     clearTimeout(entry.expiry);
     entry.expiry = undefined;
     entries.set(key, entry);
+  };
+  useEffect(() => {
+    activate();
     entry.users++;
     return () => {
       entry.users--;
@@ -132,79 +135,77 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     };
   }, [entries, key, entry]);
 
-  if (entry.promise) throw entry.promise;
+  if (!entry.promise) {
+    const matchesKey = (run: { params: Params; mapped: unknown }) => readKey(run.params, run.mapped) === key;
+    const running = active.find(matchesKey);
+    const done = state.status === 'done';
+    if (!locked && !running && (done || state.status === 'fail')) {
+      const { owner } = snapshot;
+      const settled = done ? state.dataParams : state.errorParams;
+      const matches = owner
+        ? matchesKey(owner)
+        : engine.canHydrate && stringify(settled ?? undefined) === stringify(params);
+      if (matches) entry.result = { ok: done, value: done ? state.data : state.error };
+    }
+    if (!running && entry.result) {
+      retain();
+      if (!entry.result.ok) throw entry.result.value;
+      return entry.result.value as Mapped;
+    }
 
-  const matchesKey = (run: { params: Params; mapped: unknown }) => readKey(run.params, run.mapped) === key;
-  const running = active.find(matchesKey);
-  if (!locked && !running && (state.status === 'done' || state.status === 'fail')) {
-    const { owner } = snapshot;
-    const settled = state.status === 'done' ? state.dataParams : state.errorParams;
-    const matches = owner
-      ? matchesKey(owner)
-      : engine.canHydrate && stringify(settled ?? undefined) === stringify(params);
-    if (matches)
-      entry.result =
-        state.status === 'done' ? { ok: true, value: state.data } : { ok: false, value: state.error };
-  }
-  if (!running && entry.result) {
-    retain();
-    if (!entry.result.ok) throw entry.result.value;
-    return entry.result.value as Mapped;
-  }
-
-  // Share one scoped wake-up across keys. A locked render cannot read the
-  // source to build a key or reuse a previous user's Suspense resource.
-  if (locked || (!running && !state.enabled)) {
-    let wake = gates.get(entries);
-    if (!wake) {
-      wake = new Promise<void>((resolve) => {
-        const stop = createWatch<unknown>({
-          unit: [(locked ? gate! : query.$enabled).updates, query.reset],
-          scope: scope ?? undefined,
-          fn: () => {
-            stop();
-            gates.delete(entries);
-            resolve();
-          },
+    // Share one scoped wake-up across keys. A locked render cannot read the
+    // source to build a key or reuse a previous user's Suspense resource.
+    if (locked || (!running && !state.enabled)) {
+      let wake = gates.get(entries);
+      if (!wake) {
+        wake = new Promise<void>((resolve) => {
+          const stop = createWatch<unknown>({
+            unit: [(locked ? gate! : query.$enabled).updates, query.reset],
+            scope: scope ?? undefined,
+            fn: () => {
+              stop();
+              gates.delete(entries);
+              resolve();
+            },
+          });
         });
-      });
-      gates.set(entries, wake);
+        gates.set(entries, wake);
+      }
+      throw wake;
     }
-    throw wake;
-  }
 
-  clearTimeout(entry.expiry);
-  entry.expiry = undefined;
-  entries.set(key, entry);
-  const promise = new Promise<void>((wake) => {
-    const settle: Caller = (outcome, value) => {
-      entry.promise = undefined;
-      if (outcome !== 'discarded') {
-        entry.result = { ok: outcome === 'done', value };
-        retain();
-      } else release();
-      wake();
-    };
-    if (running) {
-      running.callers.push(settle);
-      return;
-    }
-    // Starting synchronously here would update subscribed siblings during render.
-    // Retry if a reset, new result, source change or matching start raced us.
-    queueMicrotask(() => {
-      const read = <T>(store: Store<T>) => (scope ? scope.getState(store) : store.getState());
-      if (
-        read(engine.$snapshot) !== snapshot ||
-        !Object.is(read(engine.$mapSrc), src) ||
-        read(engine.$activeRuns).some(matchesKey)
-      ) {
-        settle('discarded', null);
+    activate();
+    entry.promise = new Promise<void>((wake) => {
+      const settle: Caller = (outcome, value) => {
+        entry.promise = undefined;
+        if (outcome !== 'discarded') {
+          entry.result = { ok: outcome === 'done', value };
+          retain();
+        } else release();
+        wake();
+      };
+      if (running) {
+        running.callers.push(settle);
         return;
       }
-      register({ callers: [settle], lane: Symbol() });
-      start(params);
+      // Starting synchronously here would update subscribed siblings during render.
+      // Retry if a reset, new result, source change or matching start raced us.
+      queueMicrotask(() => {
+        const read = <T>(store: Store<T>) => (scope ? scope.getState(store) : store.getState());
+        if (
+          read(engine.$snapshot) !== snapshot ||
+          !Object.is(read(engine.$mapSrc), src) ||
+          read(engine.$activeRuns).some(matchesKey)
+        ) {
+          settle('discarded', null);
+          return;
+        }
+        register({ callers: [settle], lane: Symbol() });
+        start(params);
+      });
     });
-  });
-  entry.promise = promise;
-  throw promise;
+  }
+  // An abandoned render can leave a result behind, but has no mounted readers.
+  if (entry.users && entry.result?.ok) return entry.result.value as Mapped;
+  throw entry.promise;
 }
