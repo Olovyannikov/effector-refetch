@@ -73,6 +73,11 @@ SSR restores the classification and status while omitting `data` and `cause`.
 Keep sensitive details out of the message, which travels in the snapshot.
 Validation errors and discarded calls have their own guards, `isValidationError` and `isAbortError`.
 
+If an HTTP client throws while reading an exception field, normalization skips
+that field. For example, an unreadable `response.data` still leaves a readable
+404 status available to the retry policy. A missing, unreadable or non-string
+`message` defaults to `Request failed`.
+
 For HTTP errors, `RequestError.retryAfterMs` reports the server's minimum delay in
 milliseconds when a valid `Retry-After` is available. SSR snapshots omit this field.
 See the [retry policy](/api/operators#retry).
