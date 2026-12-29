@@ -22,6 +22,10 @@ export interface EngineConfig<P, R, E, EP = P> {
   readonly invalidate: (policy: InvalidationPolicy) => void;
   $expiry?: Store<boolean | number>;
   mount?: EventCallable<true | 'always'>;
+  browser?: {
+    fired: EventCallable<void>;
+    scopes: WeakMap<object, { focus: number; online: number; fire: () => void }>;
+  };
   readonly $record: Store<{ mapped: unknown; key?: string } | null>;
   strategy?: ConcurrencyStrategy | Store<ConcurrencyStrategy>;
   /** A private worker can admit parallel page loads without changing how starts compete. */

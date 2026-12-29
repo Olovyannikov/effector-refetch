@@ -38,6 +38,12 @@ export function dispose() {
 }
 ```
 
+If two components subscribe to focus events for the same query and scope, one
+focus event triggers one refresh. Each component can safely call its cleanup
+function more than once. The last cleanup removes the listener without cancelling
+an active request. Reconnect has its own listener. Separate browser events still
+follow the query's concurrency policy.
+
 ## Offline / network mode
 
 Save this example as `stats-query.ts`. It polls a dashboard counter and uses

@@ -3,6 +3,21 @@ import { allSettled, createEffect, createEvent, createStore, fork } from 'effect
 import { createQuery, keepFresh } from '../src';
 
 describe('keepFresh', () => {
+  it('combines a read-only list of source stores with external triggers', async () => {
+    const calls: number[] = [];
+    const query = createQuery({ handler: (id: number) => calls.push(id) });
+    const first = createStore(0);
+    const second = createStore('en');
+    const ping = createEvent();
+    keepFresh(query, { source: Object.freeze([first, second]), triggers: [ping] });
+    const scope = fork();
+    await allSettled(query.start, { scope, params: 7 });
+    await allSettled(first, { scope, params: 1 });
+    await allSettled(second, { scope, params: 'ru' });
+    await allSettled(ping, { scope });
+    expect(calls).toEqual([7, 7, 7, 7]);
+  });
+
   it('refetches with the last params when a source changes', async () => {
     let calls = 0;
     const fx = createEffect(async (id: number) => {
