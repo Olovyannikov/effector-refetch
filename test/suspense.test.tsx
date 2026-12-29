@@ -299,6 +299,88 @@ describe('useSuspenseQuery — parameter ownership', () => {
     expect(screen.getByText('Grace')).toBeTruthy();
   });
 
+  it('retries the first suspended read when its source changes before commit', async () => {
+    const calls = deferredEffect<number, string>();
+    const change = createEvent<number>();
+    const query = createQuery({
+      effect: calls.fx,
+      source: createStore(0).on(change, (_, n) => n),
+      mapParams: (id: number, offset) => id + offset,
+    });
+    const scope = fork();
+    function View() {
+      return <span>{useSuspenseQuery(query, 1)}</span>;
+    }
+    render(
+      <Provider value={scope}>
+        <Suspense fallback="waiting">
+          <View />
+          <View />
+        </Suspense>
+      </Provider>,
+    );
+    try {
+      await waitFor(() => expect(calls.started).toEqual([1]));
+      await act(async () => scopeBind(change, { scope })(10));
+      await waitFor(() => expect(calls.started).toEqual([1, 11]));
+      await act(async () => calls.resolve(1, 'Grace'));
+      expect(screen.getAllByText('Grace')).toHaveLength(2);
+      await act(async () => calls.resolve(0, 'obsolete'));
+      expect(screen.getAllByText('Grace')).toHaveLength(2);
+      expect(calls.started).toEqual([1, 11]);
+    } finally {
+      await act(async () => calls.resolveAll('cleanup'));
+    }
+  });
+
+  it('reuses a manual load across equivalent source updates and wakes only its own fork', async () => {
+    const calls = deferredEffect<number, string>();
+    const change = createEvent<number>();
+    const seen: number[] = [];
+    const query = createQuery({
+      effect: calls.fx,
+      source: { offset: createStore(0).on(change, (_, n) => n) },
+      mapParams: (id: number, { offset }) => {
+        seen.push(offset);
+        return id + Math.floor(offset / 10);
+      },
+    });
+    const scope = fork();
+    const other = fork();
+    const manual = scopeBind(query.startAsync, { scope })(1);
+    function View() {
+      return <span>{useSuspenseQuery(query, 1)}</span>;
+    }
+    render(
+      <Provider value={scope}>
+        <Suspense fallback="waiting">
+          <View />
+        </Suspense>
+      </Provider>,
+    );
+    try {
+      await waitFor(() => expect(calls.started).toEqual([1]));
+      await act(async () => scopeBind(change, { scope: other })(20));
+      expect(calls.started).toEqual([1]);
+      expect(seen).not.toContain(20);
+
+      // Waking once for an equivalent key must not lose the next notification.
+      await act(async () => scopeBind(change, { scope })(1));
+      await waitFor(() => expect(seen).toContain(1));
+      expect(calls.started).toEqual([1]);
+      await act(async () => scopeBind(change, { scope })(10));
+      await waitFor(() => expect(calls.started).toEqual([1, 2]));
+      await act(async () => calls.resolve(1, 'Grace'));
+      expect(screen.getByText('Grace')).toBeTruthy();
+      await act(async () => calls.resolve(0, 'Ada'));
+      await expect(manual).resolves.toBe('Ada');
+      expect(screen.getByText('Grace')).toBeTruthy();
+      expect(other.getState(query.$status)).toBe('initial');
+    } finally {
+      await act(async () => calls.resolveAll('cleanup'));
+    }
+  });
+
   it('suspends again when the mapped key changes during a refresh', async () => {
     const calls = deferredEffect<number, string>();
     const change = createEvent<number>();
