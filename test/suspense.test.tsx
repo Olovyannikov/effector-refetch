@@ -681,6 +681,95 @@ describe('useSuspenseQuery — parameter ownership', () => {
     expect(calls.started).toHaveLength(1);
   });
 
+  async function disabledReader(barrier?: ReturnType<typeof createBarrier>) {
+    const enabled = createStore(true);
+    const locale = createStore('en');
+    const calls: string[] = [];
+    const mapped: string[] = [];
+    const query = createQuery({
+      enabled,
+      barrier,
+      source: locale,
+      mapParams: (id: number, lang) => {
+        mapped.push(lang);
+        return lang + '/' + id;
+      },
+      effect: createEffect((key: string) => {
+        calls.push(key);
+        return key;
+      }),
+    });
+    const scope = fork();
+    await allSettled(query.start, { scope, params: 7 });
+    await allSettled(enabled, { scope, params: false });
+    await allSettled(locale, { scope, params: 'ru' });
+    function View() {
+      return <span>{useSuspenseQuery(query, 7)}</span>;
+    }
+    render(
+      <Provider value={scope}>
+        <Suspense fallback="waiting">
+          <View />
+        </Suspense>
+      </Provider>,
+    );
+    return { scope, enabled, locale, query, calls, mapped };
+  }
+
+  it('rechecks a disabled read when its source returns to a preloaded key', async () => {
+    const { scope, enabled, locale, calls, mapped } = await disabledReader();
+    const other = fork();
+    const switchLocale = (lang: string, target = scope) =>
+      act(async () => {
+        await allSettled(locale, { scope: target, params: lang });
+      });
+    expect(screen.getByText('waiting')).toBeTruthy();
+    const before = mapped.length;
+    await switchLocale('fr', other);
+    expect(mapped).toHaveLength(before);
+    await switchLocale('de');
+    expect(mapped).toContain('de');
+    expect(screen.getByText('waiting')).toBeTruthy();
+    await switchLocale('en');
+    expect(screen.getByText('en/7')).toBeTruthy();
+    expect(scope.getState(enabled)).toBe(false);
+    expect(calls).toEqual(['en/7']);
+  });
+
+  it('waits for unlock before reusing a matching key while still disabled', async () => {
+    const barrier = createBarrier();
+    const { scope, enabled, locale, calls, mapped } = await disabledReader(barrier);
+    await act(async () => scopeBind(barrier.lock, { scope })());
+    const before = mapped.length;
+    await act(async () => {
+      await allSettled(locale, { scope, params: 'en' });
+    });
+    expect(mapped).toHaveLength(before);
+    expect(screen.getByText('waiting')).toBeTruthy();
+    await act(async () => scopeBind(barrier.unlock, { scope })());
+    expect(screen.getByText('en/7')).toBeTruthy();
+    expect(scope.getState(enabled)).toBe(false);
+    expect(calls).toEqual(['en/7']);
+  });
+
+  it('forgets a preloaded key on reset and waits for enablement after unlock', async () => {
+    const barrier = createBarrier();
+    const { scope, enabled, locale, query, calls } = await disabledReader(barrier);
+    await act(async () => scopeBind(barrier.lock, { scope })());
+    await act(async () => scopeBind(query.reset, { scope })());
+    await act(async () => scopeBind(barrier.unlock, { scope })());
+    await act(async () => {
+      await allSettled(locale, { scope, params: 'en' });
+    });
+    expect(screen.getByText('waiting')).toBeTruthy();
+    expect(calls).toEqual(['en/7']);
+    await act(async () => {
+      await allSettled(enabled, { scope, params: true });
+    });
+    expect(screen.getByText('en/7')).toBeTruthy();
+    expect(calls).toEqual(['en/7', 'en/7']);
+  });
+
   it('joins a matching manual start between render and the scheduled auto-start', async () => {
     const { calls, query, row } = setup();
     render(row(1));

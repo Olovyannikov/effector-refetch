@@ -152,6 +152,12 @@ For example, changing the locale from `en` to `ru` can start loading `ru/7` whil
 `en/7` is still pending. If `mapParams` returns the same key, the readers keep
 sharing the original request. A manual caller still receives its own result.
 
+When `query.$enabled` is `false`, the hook can display a matching result
+without starting a request. If `en/7` was preloaded and the reader is waiting for `ru/7`, switching
+back to `en` lets the component mount with the saved result. A locked
+barrier delays the key check until unlock. After `reset`, the reader waits for
+the query to be enabled again.
+
 ```tsx
 import { Suspense } from 'react';
 import { useSuspenseQuery } from 'effector-refetch/react';
