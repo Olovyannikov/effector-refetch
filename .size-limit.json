@@ -2,27 +2,27 @@
   {
     "name": "core (effector-refetch)",
     "path": "dist/index.mjs",
-    "limit": "20.50 kB",
+    "limit": "20.60 kB",
     "ignore": ["effector"]
   },
   {
     "name": "core (createQuery only)",
     "path": "dist/index.mjs",
-    "limit": "11.75 kB",
+    "limit": "11.95 kB",
     "ignore": ["effector"],
     "import": "{ createQuery }"
   },
   {
     "name": "core (createMutation only)",
     "path": "dist/index.mjs",
-    "limit": "12 kB",
+    "limit": "12.15 kB",
     "ignore": ["effector"],
     "import": "{ createMutation }"
   },
   {
     "name": "core (createInfiniteQuery only)",
     "path": "dist/index.mjs",
-    "limit": "15.05 kB",
+    "limit": "15.15 kB",
     "ignore": ["effector"],
     "import": "{ createInfiniteQuery }"
   },

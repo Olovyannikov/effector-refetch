@@ -28,6 +28,10 @@ still work. When the store returns to a supported delay, an enabled query that
 has already run resumes polling with its latest params.
 
 Disabling the query also pauses polling. Each fork manages its own timer.
+The timer runs outside Effector, so `allSettled` can finish between polls.
+Once the fork settles, unbound events go to the root again. If another request
+keeps the fork busy, polls and browser listeners share one wait for it to settle.
+Use `scopeBind` for external callbacks that must target a particular fork.
 
 `cancel` stops polling in that fork and keeps the last result. Changing the
 interval or re-enabling the query alone leaves polling stopped. The next

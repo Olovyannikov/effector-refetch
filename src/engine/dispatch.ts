@@ -13,10 +13,15 @@ async function settle(scope: Scope) {
 }
 
 export function bindListener(unit: EventCallable<void>, scope?: Scope) {
-  if (!scope) return () => unit();
-  const fire = scopeBind(unit, { scope });
-  return () => {
-    fire();
+  const fire = scope ? bindExternal(unit, scope) : unit;
+  return () => fire();
+}
+
+export function bindExternal<P>(unit: EventCallable<P>, scope: Scope | undefined) {
+  const fire = scopeBind(unit, { scope, safe: true });
+  if (!scope) return fire;
+  return (params: P) => {
+    fire(params);
     if (dirty.has(scope)) dirty.set(scope, true);
     else void settle(scope);
   };

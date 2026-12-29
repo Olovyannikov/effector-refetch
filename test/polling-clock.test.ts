@@ -61,6 +61,27 @@ describe('polling clocks', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('leaves unbound actions at the root after polling different keys in two forks', async () => {
+    const update = createEvent();
+    const count = createStore(0).on(update, (n) => n + 1);
+    const interval = createStore(50);
+    const handler = vi.fn(async (id: number) => id);
+    const query = createQuery({ handler, refetchInterval: interval });
+    const a = fork();
+    const b = fork({ values: [[interval, 100]] });
+    await allSettled(query.start, { scope: a, params: 1 });
+    await allSettled(query.start, { scope: b, params: 2 });
+    await vi.advanceTimersByTimeAsync(50);
+    update();
+    await allSettled(query.cancel, { scope: a });
+    await vi.advanceTimersByTimeAsync(50);
+    update();
+    await allSettled(query.cancel, { scope: b });
+    expect(handler.mock.calls).toEqual([[1], [2], [1], [2]]);
+    expect([a.getState(count), b.getState(count), count.getState()]).toEqual([0, 0, 2]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('updates the interval from the response without leaving a second timer', async () => {
     const ms = createStore(100);
     const handler = vi.fn(() => 200);
