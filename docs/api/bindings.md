@@ -71,6 +71,28 @@ React works with `<Provider value={scope}>`, Vue with the `EffectorScopePlugin`,
 effector-solid's `<Provider>` — all for SSR / `fork`. Bindings require the matching optional
 peers (`react`+`effector-react` / `vue`+`effector-vue` / `solid-js`+`effector-solid`).
 
+### Keep one runtime per application
+
+Create the query and import the provider and binding from the same set of packages.
+In a single application, use `import` throughout or `require` throughout. A single
+installed version of Effector can still load twice if the bundler resolves both entry points.
+
+If `useQuery` or React `useSuspenseQuery` throws `Use one Effector runtime`, check the
+imports of the model and the component. Also check that they resolve to the same
+version of `effector-refetch`. Older queries lack the runtime marker.
+A hook bound through a different Effector instance can read the correct data
+and then write to global state. The bindings
+reject that combination before dispatch. Direct `useUnit` calls bypass this check.
+
+If a hook sees the initial state instead of the provider's data, check for duplicate
+framework and adapter modules too. Two copies of `effector-react` or `effector-solid`
+can create separate contexts. An invisible provider looks like ordinary global usage
+to the hook.
+
+The server and client can use different module formats. Create a named query in
+each build, pass [serialized state](/recipes/ssr-and-testing) as JSON and restore it in a client fork.
+Keep live queries and scopes in the application that created them.
+
 ## Refetch on mount
 
 `useQuery` (all three frameworks) takes an options object — `refetchOnMount` refetches the query

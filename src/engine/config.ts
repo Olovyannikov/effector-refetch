@@ -1,12 +1,15 @@
 import type { InvalidationPolicy } from '../invalidate';
 import type { RetryPolicy } from './retry';
-import type { EventPayload, EffectParams, EffectResult, Event, Store } from 'effector';
+import type { scopeBind, EventPayload, EffectParams, EffectResult, Event, Store } from 'effector';
+import type { stableStringify } from '../utils';
 import type { createEntryStore } from './cache';
 import type { Barrier } from '../barrier';
 import type { CacheAdapter, ConcurrencyStrategy, Mutation, ParamsOf, Query } from '../types';
 
 // Setup is shared. Resolve store values only inside the active Effector scope.
 export interface EngineConfig<P, R, E, EP = P> {
+  readonly scopeBind: typeof scopeBind;
+  readonly stringify: typeof stableStringify;
   readonly name?: string;
   readonly invalidate: (policy: InvalidationPolicy) => void;
   $expiry?: Store<boolean | number>;
