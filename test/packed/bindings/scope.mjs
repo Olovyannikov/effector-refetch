@@ -263,6 +263,51 @@ for (const [mode, load, other] of [
     }
   });
 
+  test(mode + ' disabled Suspense returns to a loaded key before commit', { timeout: 5000 }, async () => {
+    const { createElement, Suspense, useEffect } = await load('react');
+    const { createStore, createEffect } = await load('effector');
+    const { useSuspenseQuery } = await load('effector-refetch/react');
+    const enabled = createStore(true);
+    const locale = createStore('en');
+    const scope = fork();
+    const committed = Promise.withResolvers();
+    const calls = [];
+    const query = createQuery({
+      enabled,
+      source: locale,
+      mapParams: (id, lang) => lang + '/' + id,
+      effect: createEffect((key) => {
+        calls.push(key);
+        return key;
+      }),
+    });
+    await allSettled(query.start, { scope, params: 7 });
+    await allSettled(enabled, { scope, params: false });
+    await allSettled(locale, { scope, params: 'ru' });
+    function View() {
+      const value = useSuspenseQuery(query, 7);
+      useEffect(() => committed.resolve(value), [value]);
+      return value;
+    }
+    const { host, dispose } = await mountReact(
+      load,
+      scope,
+      createElement(Suspense, { fallback: 'waiting' }, createElement(View)),
+    );
+    try {
+      await setImmediate();
+      assert.equal(host.textContent, 'waiting');
+      await allSettled(locale, { scope, params: 'en' });
+      assert.equal(await committed.promise, 'en/7');
+      assert.equal(host.textContent, 'en/7');
+      assert.deepEqual(calls, ['en/7']);
+      assert.equal(scope.getState(query.$enabled), false);
+      assert.equal(query.$data.getState(), null);
+    } finally {
+      dispose();
+    }
+  });
+
   test(mode + ' Suspense follows a changed source before the first commit', { timeout: 5000 }, async () => {
     const { createElement, Suspense, useEffect } = await load('react');
     const { createStore, createEvent, createEffect } = await load('effector');

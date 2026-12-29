@@ -179,10 +179,13 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
       return entry.result.value as Mapped;
     }
 
-    // Share one scoped wake-up across keys. A locked render cannot read the
-    // source to build a key or reuse a previous user's Suspense resource.
+    // All keys share this wait. A disabled reader can return to a loaded
+    // key when its source changes. Behind a lock only unlock or reset matters.
     if (locked || (!running && !state.enabled)) {
-      return suspend(entries, [(locked ? gate! : query.$enabled).updates, query.reset]);
+      const clocks: Unit<unknown>[] = [query.reset];
+      if (gate) clocks.push(gate.updates);
+      if (!locked) clocks.push(query.$enabled.updates, $mapSrc.updates);
+      return suspend(entries, clocks);
     }
 
     activate();
