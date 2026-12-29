@@ -71,6 +71,37 @@ for (const [mode, load, other] of [
     ['focus', refetchOnWindowFocus],
     ['online', refetchOnReconnect],
   ]) {
+    test(
+      mode + ' rejects a foreign ' + event + ' subscription before registering or reusing a listener',
+      async (t) => {
+        const calls = [];
+        const query = foreign.createQuery({ handler: (id) => calls.push(id) });
+        const scope = server.fork();
+        await server.allSettled(query.start, { scope, params: 7 });
+        const add = t.mock.method(browser, 'addEventListener');
+        const subscribe = () => {
+          const stop = listen(query, scope);
+          t.after(stop);
+        };
+        assert.throws(subscribe, /Use one Effector runtime/);
+        assert.equal(add.mock.callCount(), 0);
+
+        const local = event === 'focus' ? foreign.refetchOnWindowFocus : foreign.refetchOnReconnect;
+        const stop = local(query, scope);
+        t.after(stop);
+        assert.throws(subscribe, /Use one Effector runtime/);
+        assert.equal(add.mock.callCount(), 1);
+        browser.dispatchEvent(new browser.Event(event));
+        await server.allSettled(scope);
+        stop();
+        browser.dispatchEvent(new browser.Event(event));
+        await server.allSettled(scope);
+        assert.deepEqual(calls, [7, 7]);
+        assert.equal(scope.getState(query.$data), 2);
+        assert.equal(query.$data.getState(), null);
+      },
+    );
+
     test(mode + ' shares ' + event + ' subscriptions in each fork', async () => {
       const calls = [];
       const query = createQuery({ handler: (id) => calls.push(id) });

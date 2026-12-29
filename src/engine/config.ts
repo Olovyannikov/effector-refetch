@@ -77,3 +77,11 @@ type ConfigOf<Q extends ConfigurableOperation> = EngineConfig<
 export function configOf<Q extends ConfigurableOperation>(operation: Q): ConfigOf<Q> {
   return (operation.__ as unknown as { [configKey]: ConfigOf<Q> })[configKey];
 }
+
+// Each runtime tracks its own active fork. Compare the query's marker with
+// the caller's scopeBind before wiring units or registering external listeners.
+export function checkedConfig(query: Query<any, any, any, any, any, any, any>, bind: typeof scopeBind) {
+  const config = configOf(query);
+  if (config?.scopeBind !== bind) throw new Error('Use one Effector runtime');
+  return config;
+}

@@ -2,6 +2,7 @@ import {
   clearNode,
   createStore,
   sample,
+  scopeBind,
   type Event,
   type EffectParams,
   type EffectResult,
@@ -11,7 +12,7 @@ import {
 import { $queryCache } from './cache';
 import { storeOptions } from './engine/snapshot';
 import { cachePrefix, createEntryStore } from './engine/cache';
-import { configOf, type AttemptError, type ConfigurableOperation } from './engine/config';
+import { checkedConfig, configOf, type AttemptError, type ConfigurableOperation } from './engine/config';
 import { stableStringify } from './utils';
 import { isTrigger, type Trigger } from './trigger';
 import type { Barrier } from './barrier';
@@ -190,6 +191,8 @@ export function keepFresh<Q extends AnyQuery>(
     triggers?: ReadonlyArray<Trigger | Event<unknown>>;
   },
 ): Q {
+  // Validate before a trigger's setup can install a permanent listener.
+  const engine = checkedConfig(query, scopeBind);
   const clocks = ([] as Unit<unknown>[]).concat(config.source ?? []);
   for (const t of config.triggers ?? []) {
     if (isTrigger(t)) {
@@ -204,7 +207,7 @@ export function keepFresh<Q extends AnyQuery>(
   if (!clocks.length) return query;
   sample({
     clock: clocks,
-    source: [query.$state, configOf(query).$replay] as const,
+    source: [query.$state, engine.$replay] as const,
     filter: ([{ status, enabled }]) => status !== 'initial' && enabled,
     fn: ([, params]) => params,
     target: query.refetch,

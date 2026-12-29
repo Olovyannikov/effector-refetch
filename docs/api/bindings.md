@@ -84,6 +84,11 @@ A hook bound through a different Effector instance can read the correct data
 and then write to global state. The bindings
 reject that combination before dispatch. Direct `useUnit` calls bypass this check.
 
+The [automatic refresh helpers](/recipes/auto-refetch) perform the same check
+before installing listeners or running trigger setup. It compares the helper
+with the live query. Keep the scope, source stores and trigger events in the same
+runtime too. The check cannot identify their origin.
+
 If a hook sees the initial state instead of the provider's data, check for duplicate
 framework and adapter modules too. Two copies of `effector-react` or `effector-solid`
 can create separate contexts. An invisible provider looks like ordinary global usage

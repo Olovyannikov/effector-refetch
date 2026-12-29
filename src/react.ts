@@ -1,6 +1,7 @@
-import { bindingConfig, bindingUnits } from './engine/binding';
+import { bindingUnits } from './engine/binding';
+import { checkedConfig } from './engine/config';
 import { useEffect } from 'react';
-import { createWatch, type Store, type Unit } from 'effector';
+import { createWatch, scopeBind, type Store, type Unit } from 'effector';
 import { useUnit, useProvidedScope } from 'effector-react';
 import type { Caller, Query, QueryStatus, UseQueryOptions } from './types';
 
@@ -94,7 +95,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   query: Query<Params, Result, Error, Mapped, any, any, any>,
   ...args: [Params] extends [void] ? [] : [Params]
 ): Mapped {
-  const { stringify, $owner: owner } = bindingConfig(query);
+  const { stringify, $owner } = checkedConfig(query, scopeBind);
   // mapData can use public params even when two inputs map to the same effect params.
   const readKey = (params: unknown, mapped: unknown) => stringify({ params, mapped });
   const scope = useProvidedScope() ?? undefined;
@@ -117,7 +118,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     locked,
     owner: settled,
   } = useUnit({
-    owner,
+    owner: $owner,
     ...(gate && { locked: gate }),
     state: query.$state,
     active: $activeRuns,
