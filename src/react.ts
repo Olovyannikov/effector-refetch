@@ -1,5 +1,5 @@
-import { bindingConfig, bindingUnits, shouldRefetchOnMount } from './engine/binding';
-import { useEffect, useRef } from 'react';
+import { bindingConfig, bindingUnits } from './engine/binding';
+import { useEffect } from 'react';
 import { createWatch, type Store } from 'effector';
 import { useUnit, useProvidedScope } from 'effector-react';
 import type { Caller, Query, QueryStatus, UseQueryOptions } from './types';
@@ -49,20 +49,10 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
   query: Query<Params, Result, Error, Mapped, Data, any, any>,
   options?: UseQueryOptions,
 ): UseQueryResult<Params, Mapped, Error, Data> {
-  const { expiry, ...state } = useUnit(bindingUnits(query));
+  const { mount, ...state } = useUnit(bindingUnits(query));
 
-  // refetch-stale-on-mount (with the last params), opt-in.
-  // The ref guard keeps StrictMode's double effect-run from firing 'always' twice.
-  const mountRefetched = useRef(false);
   useEffect(() => {
-    if (
-      mountRefetched.current ||
-      !shouldRefetchOnMount(options?.refetchOnMount, state.status, state.enabled, expiry)
-    )
-      return;
-    mountRefetched.current = true;
-    state.refetch((state.params ?? undefined) as Params);
-    // mount-only: read the values as they are when the component first subscribes
+    if (options?.refetchOnMount) mount(options.refetchOnMount);
   }, []);
 
   return {

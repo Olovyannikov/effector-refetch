@@ -860,7 +860,8 @@ export interface UseQueryOptions {
   /**
    * Refetch on subscribe/mount with the query's last params:
    *  - `true` — only if `$stale` is set or the cache deadline has passed;
-   *  - `'always'` — every mount.
+   *  - `'always'` — on mount regardless of freshness.
+   * Both modes reuse a pending request for this query in the current scope.
    * No-op until the query has run at least once (`status !== 'initial'`) and is enabled.
    */
   refetchOnMount?: boolean | 'always';

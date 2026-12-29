@@ -83,6 +83,8 @@ for (const [mode, load, other] of [
       const seen = [];
       const dispose = await mount(framework, load, scope, () => {
         const { data } = useQuery(query, { refetchOnMount: true });
+        // Both subscriptions mount against the same hydrated snapshot.
+        useQuery(query, { refetchOnMount: true });
         seen.push(framework === 'solid' ? data() : framework === 'vue' ? data.value : data);
         return null;
       });

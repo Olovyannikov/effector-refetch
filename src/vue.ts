@@ -1,4 +1,4 @@
-import { bindingUnits, shouldRefetchOnMount } from './engine/binding';
+import { bindingUnits } from './engine/binding';
 import { computed, onMounted, type Ref } from 'vue';
 import { useUnit } from 'effector-vue/composition';
 import type { Query, QueryStatus, UseQueryOptions } from './types';
@@ -43,15 +43,10 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
   query: Query<Params, Result, Error, Mapped, Data, any, any>,
   options?: UseQueryOptions,
 ): UseQueryVueResult<Params, Mapped, Error, Data> {
-  const { expiry, ...state } = useUnit(bindingUnits(query));
+  const { mount, ...state } = useUnit(bindingUnits(query));
 
-  // refetch-stale-on-mount (with the last params), opt-in
   onMounted(() => {
-    if (
-      shouldRefetchOnMount(options?.refetchOnMount, state.status.value, state.enabled.value, expiry.value)
-    ) {
-      state.refetch((state.params.value ?? undefined) as Params);
-    }
+    if (options?.refetchOnMount) mount(options.refetchOnMount);
   });
 
   return {
