@@ -477,8 +477,9 @@ const { data, isPending, start } = useQuery(userQuery); // data(), isPending()
 React works with `<Provider value={scope}>`, Vue with the `EffectorScopePlugin`, Solid with
 effector-solid's `<Provider>` — all for SSR. Bindings require the matching optional peers.
 
-For React Suspense there's `useSuspenseQuery` (auto-starts, suspends while loading, throws to
-the nearest Error Boundary): `import { useSuspenseQuery } from 'effector-refetch/react'`.
+Import `useSuspenseQuery` from `effector-refetch/react` for client-side React Suspense.
+It starts the first load automatically and suspends until data is ready. Mounted readers
+keep their result during a refresh of the same key. Failures reach the nearest Error Boundary.
 
 ### Devtools
 

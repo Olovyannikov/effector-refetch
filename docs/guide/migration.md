@@ -249,7 +249,9 @@ const initialFields = {
   to replay the previous page parameters.
 - `useSuspenseQuery` schedules automatic starts in a microtask. In tests, wait
   for the request to start before resolving or cancelling it. Siblings with
-  different parameters can load concurrently.
+  different parameters can load concurrently. A mounted reader keeps its successful
+  result during a refresh of the same key. If you relied on the Suspense fallback
+  to indicate background work, use `query.$isRefetching` for a query-wide indicator.
 
 ### Check existing call sites
 
