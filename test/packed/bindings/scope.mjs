@@ -151,6 +151,51 @@ for (const [mode, load, other] of [
     }
   });
 
+  test(mode + ' Suspense follows a changed source before the first commit', { timeout: 5000 }, async () => {
+    const { createElement, Suspense, useEffect } = await load('react');
+    const { createStore, createEvent, createEffect } = await load('effector');
+    const { useSuspenseQuery } = await load('effector-refetch/react');
+    const scope = fork();
+    const change = createEvent();
+    const first = Promise.withResolvers();
+    const committed = Promise.withResolvers();
+    const calls = [];
+    const query = createQuery({
+      source: createStore('en').on(change, (_, locale) => locale),
+      mapParams: (id, locale) => locale + '/' + id,
+      effect: createEffect((key) => {
+        calls.push(key);
+        return key === 'en/7' ? first.promise : key;
+      }),
+    });
+    function View() {
+      const value = useSuspenseQuery(query, 7);
+      useEffect(() => committed.resolve(value), [value]);
+      return value;
+    }
+    const { host, dispose } = await mountReact(
+      load,
+      scope,
+      createElement(Suspense, { fallback: 'waiting' }, createElement(View)),
+    );
+    try {
+      // Let React finish any scheduled retry of the initial render first.
+      await setImmediate();
+      assert.deepEqual(calls, ['en/7']);
+      assert.equal(host.textContent, 'waiting');
+      scopeBind(change, { scope })('ru');
+      assert.equal(await committed.promise, 'ru/7');
+      first.resolve('en/7');
+      await allSettled(scope);
+      await setImmediate();
+      assert.equal(host.textContent, 'ru/7');
+      assert.deepEqual(calls, ['en/7', 'ru/7']);
+    } finally {
+      first.resolve('en/7');
+      dispose();
+    }
+  });
+
   for (const framework of ['react', 'solid', 'vue']) {
     const { useQuery, useSuspenseQuery } = await load('effector-refetch/' + framework);
     const name = mode + '-' + framework;

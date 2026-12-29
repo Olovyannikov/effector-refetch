@@ -1,6 +1,6 @@
 import { bindingConfig, bindingUnits } from './engine/binding';
 import { useEffect } from 'react';
-import { createWatch, type Store } from 'effector';
+import { createWatch, type Store, type Unit } from 'effector';
 import { useUnit, useProvidedScope } from 'effector-react';
 import type { Caller, Query, QueryStatus, UseQueryOptions } from './types';
 
@@ -64,8 +64,13 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
   };
 }
 
-interface Entry {
+interface Waiter {
   promise?: Promise<void>;
+  wake?: () => void;
+}
+
+interface Entry extends Waiter {
+  pending?: boolean;
   result?: { ok: boolean; value: unknown };
   users: number;
   // Browser timers are numbers. Node timers can also release the event loop.
@@ -73,9 +78,8 @@ interface Entry {
 }
 
 // Reset replaces the query's generation. Forks and generations can both be collected.
-const root = {};
-const gates = new WeakMap<object, Promise<void>>();
-const byScope = new WeakMap<object, WeakMap<object, Map<string, Entry>>>();
+type Entries = Map<string, Entry> & Waiter;
+const byScope = new WeakMap<object, WeakMap<object, Entries>>();
 
 function resources(scope: object, generation: object) {
   let queries = byScope.get(scope);
@@ -93,24 +97,31 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   const { stringify } = bindingConfig(query);
   // mapData can use public params even when two inputs map to the same effect params.
   const readKey = (params: unknown, mapped: unknown) => stringify({ params, mapped });
-  const scope = useProvidedScope();
-  const engine = query.__.suspense;
-  const gate = engine.$locked;
+  const scope = useProvidedScope() ?? undefined;
+  const {
+    $locked: gate,
+    $snapshot,
+    $activeRuns,
+    $mapSrc,
+    registerCaller,
+    mapOf,
+    canHydrate,
+  } = query.__.suspense;
   const { state, active, snapshot, src, register, start, locked } = useUnit({
     ...(gate && { locked: gate }),
     state: query.$state,
-    active: engine.$activeRuns,
-    snapshot: engine.$snapshot,
-    src: engine.$mapSrc,
-    register: engine.registerCaller,
+    active: $activeRuns,
+    snapshot: $snapshot,
+    src: $mapSrc,
+    register: registerCaller,
     start: query.start,
   });
-  const entries = resources(scope ?? root, snapshot.generation);
+  const entries = resources(scope ?? query, snapshot.generation);
   const params = args[0] as Params;
-  const key = locked ? '' : readKey(params, engine.mapOf(params, src));
+  const key = locked ? '' : readKey(params, mapOf(params, src));
   const entry: Entry = entries.get(key) ?? { users: 0 };
   const release = () => {
-    if (!entry.users && !entry.promise && entries.get(key) === entry) entries.delete(key);
+    if (!entry.users && !entry.pending && entries.get(key) === entry) entries.delete(key);
   };
   // React may abandon a suspended tree without running effect cleanup. Keep
   // outcomes long enough for a retry, including siblings in the same boundary.
@@ -135,7 +146,21 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     };
   }, [entries, key, entry]);
 
-  if (!entry.promise) {
+  // Before commit React has no store subscription. Waking a render must
+  // leave the underlying transport and its other callers alone.
+  const suspend = (waiter: Waiter, unit: Unit<unknown> | Unit<unknown>[]): never => {
+    waiter.promise ??= new Promise<void>((resolve) => {
+      waiter.wake = () => {
+        stop();
+        waiter.wake = waiter.promise = undefined;
+        resolve();
+      };
+      const stop = createWatch({ unit, scope, fn: waiter.wake });
+    });
+    throw waiter.promise;
+  };
+
+  if (!entry.pending) {
     const matchesKey = (run: { params: Params; mapped: unknown }) => readKey(run.params, run.mapped) === key;
     const running = active.find(matchesKey);
     const done = state.status === 'done';
@@ -144,7 +169,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
       const settled = done ? state.dataParams : state.errorParams;
       const matches = owner
         ? matchesKey(owner)
-        : engine.canHydrate && stringify(settled ?? undefined) === stringify(params);
+        : canHydrate && stringify(settled ?? undefined) === stringify(params);
       if (matches) entry.result = { ok: done, value: done ? state.data : state.error };
     }
     if (!running && entry.result) {
@@ -156,46 +181,29 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     // Share one scoped wake-up across keys. A locked render cannot read the
     // source to build a key or reuse a previous user's Suspense resource.
     if (locked || (!running && !state.enabled)) {
-      let wake = gates.get(entries);
-      if (!wake) {
-        wake = new Promise<void>((resolve) => {
-          const stop = createWatch<unknown>({
-            unit: [(locked ? gate! : query.$enabled).updates, query.reset],
-            scope: scope ?? undefined,
-            fn: () => {
-              stop();
-              gates.delete(entries);
-              resolve();
-            },
-          });
-        });
-        gates.set(entries, wake);
-      }
-      throw wake;
+      return suspend(entries, [(locked ? gate! : query.$enabled).updates, query.reset]);
     }
 
     activate();
-    entry.promise = new Promise<void>((wake) => {
-      const settle: Caller = (outcome, value) => {
-        entry.promise = undefined;
-        if (outcome !== 'discarded') {
-          entry.result = { ok: outcome === 'done', value };
-          retain();
-        } else release();
-        wake();
-      };
-      if (running) {
-        running.callers.push(settle);
-        return;
-      }
+    entry.pending = true;
+    const settle: Caller = (outcome, value) => {
+      entry.pending = false;
+      if (outcome !== 'discarded') {
+        entry.result = { ok: outcome === 'done', value };
+        retain();
+      } else release();
+      entry.wake?.();
+    };
+    if (running) running.callers.push(settle);
+    else {
       // Starting synchronously here would update subscribed siblings during render.
       // Retry if a reset, new result, source change or matching start raced us.
       queueMicrotask(() => {
         const read = <T>(store: Store<T>) => (scope ? scope.getState(store) : store.getState());
         if (
-          read(engine.$snapshot) !== snapshot ||
-          !Object.is(read(engine.$mapSrc), src) ||
-          read(engine.$activeRuns).some(matchesKey)
+          read($snapshot) !== snapshot ||
+          !Object.is(read($mapSrc), src) ||
+          read($activeRuns).some(matchesKey)
         ) {
           settle('discarded', null);
           return;
@@ -203,9 +211,9 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
         register({ callers: [settle], lane: Symbol() });
         start(params);
       });
-    });
+    }
   }
   // An abandoned render can leave a result behind, but has no mounted readers.
   if (entry.users && entry.result?.ok) return entry.result.value as Mapped;
-  throw entry.promise;
+  return suspend(entry, $mapSrc.updates);
 }

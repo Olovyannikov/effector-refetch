@@ -136,6 +136,11 @@ loading, a late response for the old ID cannot supply the new view. The key
 includes both the hook argument and the output of `mapParams`. Use JSON-compatible
 values. Object property order does not matter.
 
+If `source` changes while the first read is suspended, React checks the key again.
+For example, changing the locale from `en` to `ru` can start loading `ru/7` while
+`en/7` is still pending. If `mapParams` returns the same key, the readers keep
+sharing the original request. A manual caller still receives its own result.
+
 ```tsx
 import { Suspense } from 'react';
 import { useSuspenseQuery } from 'effector-refetch/react';
