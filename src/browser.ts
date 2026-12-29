@@ -1,7 +1,8 @@
-import { allSettled, createEvent, scopeBind, type EventCallable, type Scope, type Store } from 'effector';
+import { createEvent, scopeBind, type Scope, type Store } from 'effector';
 import { createBarrier, type Barrier } from './barrier';
 import { checkedConfig } from './engine/config';
 import { keepFresh } from './operators';
+import { bindListener } from './engine/dispatch';
 import type { Query } from './types';
 
 type AnyQuery = Query<any, any, any, any>;
@@ -12,11 +13,6 @@ function onWindow(event: string, handler: () => void): () => void {
   if (typeof window === 'undefined') return noop;
   window.addEventListener(event, handler);
   return () => window.removeEventListener(event, handler);
-}
-
-// DOM callbacks need to dispatch into the scope that registered them.
-function trigger(unit: EventCallable<void>, scope?: Scope) {
-  return scope ? () => void allSettled(unit, { scope }) : () => unit();
 }
 
 type RefreshEvent = 'focus' | 'online';
@@ -35,7 +31,7 @@ function refetchOnWindowEvent(query: AnyQuery, event: RefreshEvent, scope?: Scop
   const owner = scope ?? query;
   let listeners = scopes.get(owner);
   if (!listeners) {
-    listeners = { focus: 0, online: 0, fire: trigger(fired, scope) };
+    listeners = { focus: 0, online: 0, fire: bindListener(fired, scope) };
     scopes.set(owner, listeners);
   }
   if (listeners[event]++ === 0) window.addEventListener(event, listeners.fire);
@@ -49,8 +45,7 @@ function refetchOnWindowEvent(query: AnyQuery, event: RefreshEvent, scope?: Scop
 /**
  * Refetch the query when the window regains focus (browser only). The query must
  * have run at least once and be enabled. Returns an unsubscribe function. Pass a
- * `scope` to make the refetch fork-correct (fires into that scope via `allSettled`,
- * which holds the fork context across the async run chain).
+ * `scope` to bind the listener to the fork that owns the query.
  */
 export function refetchOnWindowFocus(query: AnyQuery, scope?: Scope): () => void {
   return refetchOnWindowEvent(query, 'focus', scope);
@@ -97,12 +92,12 @@ export interface CreateNetworkBarrierConfig {
 export function createNetworkBarrier(config: CreateNetworkBarrierConfig = {}): NetworkBarrier {
   const barrier = createBarrier();
   const { scope } = config;
-  const lock = trigger(barrier.lock, scope);
+  const lock = bindListener(barrier.lock, scope);
   // Node also exposes navigator, but has no browser online event to release a lock.
   if (typeof window !== 'undefined' && window.navigator?.onLine === false) lock();
 
   const offOffline = onWindow('offline', lock);
-  const offOnline = onWindow('online', trigger(barrier.unlock, scope));
+  const offOnline = onWindow('online', bindListener(barrier.unlock, scope));
 
   return {
     ...barrier,

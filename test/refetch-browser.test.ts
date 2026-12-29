@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { allSettled, createEffect, createStore, fork } from 'effector';
-import { createQuery, refetchOnReconnect, refetchOnWindowFocus } from '../src';
+import { createBarrier, createQuery, refetchOnReconnect, refetchOnWindowFocus } from '../src';
 import { deferredEffect } from './support/harness';
 
 describe('refetchOnWindowFocus / refetchOnReconnect', () => {
@@ -36,6 +36,30 @@ describe('refetchOnWindowFocus / refetchOnReconnect', () => {
     second();
     window.dispatchEvent(new Event(event));
     expect(calls).toEqual([7, 7, 7, 7]);
+  });
+
+  it('keeps every accepted focus refresh behind a barrier after unsubscribe', async () => {
+    const calls: number[] = [];
+    const barrier = createBarrier();
+    const query = createQuery({
+      handler: (id: number) => calls.push(id),
+      barrier,
+      concurrency: 'TAKE_EVERY',
+    });
+    const scope = fork();
+    await allSettled(query.start, { scope, params: 7 });
+    await allSettled(barrier.lock, { scope });
+    const stop = refetchOnWindowFocus(query, scope);
+    teardowns.push(stop);
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('focus'));
+    stop();
+    window.dispatchEvent(new Event('focus'));
+    expect(scope.getState(query.$inFlight)).toBe(2);
+    expect(calls).toEqual([7]);
+    await allSettled(barrier.unlock, { scope });
+    expect(calls).toEqual([7, 7, 7]);
+    expect(scope.getState(query.$inFlight)).toBe(0);
   });
 
   it('keeps queries, events and forks independent and reads the current enabled state', async () => {
