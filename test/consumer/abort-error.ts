@@ -3,14 +3,16 @@ import {
   AbortError,
   type AbortReason,
   type MappingError,
+  type TimeoutError,
   createMutation,
   createQuery,
   isAbortError,
 } from 'effector-refetch';
 
-type Failure = { code: number };
+type Domain = { code: number };
+type Failure = Domain | TimeoutError;
 declare function expectAssignable<T>(value: T): void;
-const effect = createEffect<number, { name: string }, Failure>();
+const effect = createEffect<number, { name: string }, Domain>();
 const q = createQuery({
   effect,
   mapParams: (key: string) => Number(key),

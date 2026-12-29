@@ -3,6 +3,8 @@ import { createEffect, createStore, type Effect, type Event, type EventCallable,
 import {
   type QueryInspect,
   type MappingError,
+  type TimeoutError,
+  isTimeoutError,
   type RunStarted,
   type RunSettled,
   applyBarrier,
@@ -29,10 +31,11 @@ import { useQuery as useVueQuery } from 'effector-refetch/vue';
 import { useQuery as useSolidQuery } from 'effector-refetch/solid';
 
 type User = { id: number; name: string };
-type Failure = { code: number };
+type Domain = { code: number };
+type Failure = Domain | TimeoutError;
 declare function expectAssignable<T>(value: T): void;
 
-const fetchUserFx = createEffect<number, User, Failure>();
+const fetchUserFx = createEffect<number, User, Domain>();
 const guest = { id: 0, name: 'guest' };
 const user = createQuery({ effect: fetchUserFx, initialData: guest });
 const empty = createQuery({ effect: fetchUserFx });
@@ -73,7 +76,7 @@ expectAssignable<string>(second);
 expectAssignable<User | null>(third);
 // @ts-expect-error third query is nullable
 expectAssignable<User>(third);
-const nullableFx = createEffect<number, User | null, Failure>();
+const nullableFx = createEffect<number, User | null, Domain>();
 const nullable = createQuery({ effect: nullableFx, mapParams: (id: string) => +id, initialData: null });
 setQueryData(nullable, guest);
 setQueryData(nullable, null);
@@ -82,7 +85,10 @@ fallback(user, guest);
 fallback(user, null);
 // @ts-expect-error a number cannot recover a User
 fallback(user, 12345);
-fallback(name, ({ error, params }) => ({ id: error.code, name: params.toUpperCase() }));
+fallback(name, ({ error, params }) => ({
+  id: isTimeoutError(error) ? 0 : error.code,
+  name: params.toUpperCase(),
+}));
 // @ts-expect-error fallback runs before mapData
 fallback(name, () => 'guest');
 // @ts-expect-error callback gets the public params
@@ -93,7 +99,7 @@ cache(name, { key: (id) => id.toUpperCase() });
 concurrency(name, { key: (key) => key.toLowerCase() });
 // @ts-expect-error lanes use the public params
 concurrency(name, { key: (key) => key.toFixed() });
-retry(name, { times: 1, filter: ({ error }) => error.code === 503 });
+retry(name, { times: 1, filter: ({ error }) => !isTimeoutError(error) && error.code === 503 });
 // @ts-expect-error only the declared error fields are available
 retry(name, { times: 1, filter: ({ error }) => error.missing });
 
@@ -107,7 +113,7 @@ concurrency(save, { strategy: $strategy }).mutate(1);
 // @ts-expect-error a store must contain a supported strategy
 concurrency(save, { strategy: createStore('unknown') });
 concurrency(save, { key: (id) => id.toFixed() });
-retry(save, { times: 1, filter: ({ error }) => error.code === 503 });
+retry(save, { times: 1, filter: ({ error }) => !isTimeoutError(error) && error.code === 503 });
 timeout(save, 1000);
 debounce(save, 100);
 // @ts-expect-error mutation params must survive composition
@@ -226,7 +232,7 @@ name.settled.watch((outcome) => {
 });
 
 // Raw effects and public events use different input and output types.
-expectAssignable<Effect<number, User, Failure>>(name.effect);
+expectAssignable<Effect<number, User, Domain>>(name.effect);
 expectAssignable<QueryInspect<string, string, Failure | MappingError, Failure>>(name.inspect);
 expectAssignable<Promise<User>>(name.effect(1));
 // @ts-expect-error mapParams converts the public string before the raw effect runs
@@ -240,7 +246,7 @@ name.inspect.done.watch(({ params, result }) => {
   result.id;
 });
 name.inspect.fail.watch(({ error }) => expectAssignable<Failure | MappingError>(error));
-expectAssignable<Effect<number, User, Failure>>(save.effect);
+expectAssignable<Effect<number, User, Domain>>(save.effect);
 expectAssignable<QueryInspect<number, User, Failure>>(save.inspect);
 expectAssignable<typeof save.inspect>(save.__.inspect);
 expectAssignable<typeof name.effect>(name.__.effect);

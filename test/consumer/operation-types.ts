@@ -35,7 +35,7 @@ const read = createQuery({
   mapParams: (key: string, n) => key.length + n,
   contract: createContract({ parse: (raw) => Number(raw) }),
   mapData: ({ result }) => result > 0,
-  mapError: ({ error, params }) => ({ key: params, code: 'status' in error ? error.status : 0 }),
+  mapError: ({ error, params }) => ({ key: params, code: 'status' in error ? (error.status ?? 0) : 0 }),
   initialData: false,
 });
 type Read = typeof read;
@@ -52,7 +52,7 @@ const empty: DataOf<Read> = null;
 const write = createMutation({
   effect,
   mapData: ({ result }) => result.length,
-  mapError: ({ error }) => ('status' in error ? error.status : 0),
+  mapError: ({ error }) => ('status' in error ? (error.status ?? 0) : 0),
 });
 type Write = typeof write;
 type WriteInput = Check<Equal<ParamsOf<Write>, number>>;
@@ -88,7 +88,7 @@ const feed = createInfiniteQuery({
   effect: createEffect<{ params: { tag: string }; pageParam: Cursor }, Page, RawFailure>(),
   initialPageParam: { offset: 0 },
   getNextPageParam: ({ lastPage }) => lastPage.next,
-  mapError: ({ error }) => error.status,
+  mapError: ({ error }) => error.status ?? 0,
 });
 type Feed = typeof feed;
 type FeedInput = Check<Equal<ParamsOf<Feed>, { tag: string }>>;

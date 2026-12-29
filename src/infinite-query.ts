@@ -23,6 +23,7 @@ import { invalidateTag, tagPolicy } from './invalidate';
 import type {
   ConcurrencyStrategy,
   ExposedError,
+  ProcessingError,
   Operation,
   OperationShape,
   ParamsSerialize,
@@ -44,9 +45,11 @@ export interface GetPreviousPageParamCtx<PageParam, Page> {
   allPageParams: PageParam[];
 }
 
-interface BaseInfiniteConfig<Params, PageParam, Page, Error = unknown, MappedError = Error> {
+type PageFailure<E, M> = ExposedError<ProcessingError<E>, M>;
+
+interface BaseInfiniteConfig<Params, PageParam, Page, Error = unknown, MappedError = ProcessingError<Error>> {
   /** Map page and reload failures using the public input. */
-  mapError?: (ctx: { error: Error; params: Params }) => MappedError;
+  mapError?: (ctx: { error: ProcessingError<Error>; params: Params }) => MappedError;
   initialPageParam: PageParam;
   /** Return the next page param, or `null` / `undefined` when there are no more pages. */
   getNextPageParam: (ctx: GetNextPageParamCtx<PageParam, Page>) => PageParam | null | undefined;
@@ -77,7 +80,7 @@ interface BaseInfiniteConfig<Params, PageParam, Page, Error = unknown, MappedErr
    * `barrier`, a retried attempt waits for it to open — that is what turns a 401 into
    * "refresh the token, then load the page again".
    */
-  retry?: number | RetryConfig<Error>;
+  retry?: number | RetryConfig<ProcessingError<Error>>;
   /** Per-attempt deadline (ms) for a page fetch; exceeding it fails the attempt (retryable). 0 = off. */
   timeout?: number | Store<number>;
   /** Invalidation tags: a matching `invalidateTag(...)` triggers `refetchAll`. */
@@ -101,7 +104,7 @@ export interface CreateInfiniteQueryConfig<
   PageParam,
   Page,
   Error = unknown,
-  MappedError = Error,
+  MappedError = ProcessingError<Error>,
 > extends BaseInfiniteConfig<Params, PageParam, Page, Error, MappedError> {
   /** Effect fetching a single page. */
   effect: Effect<{ params: Params; pageParam: PageParam }, Page, unknown>;
@@ -111,7 +114,7 @@ export interface CreateInfiniteQueryHandlerConfig<
   PageParam,
   Page,
   Error = unknown,
-  MappedError = Error,
+  MappedError = ProcessingError<Error>,
 > extends BaseInfiniteConfig<Params, PageParam, Page, Error, MappedError> {
   handler: (ctx: { params: Params; pageParam: PageParam }) => Promise<Page> | Page;
 }
@@ -253,25 +256,37 @@ export function createInfiniteQuery(
 export function createInfiniteQuery<Params, PageParam, Page, Error, MappedError>(
   config: BaseInfiniteConfig<Params, PageParam, Page, Error, MappedError> & {
     effect: Effect<{ params: Params; pageParam: PageParam }, Page, Error>;
-    mapError: (ctx: { error: Error; params: Params }) => MappedError;
+    mapError: (ctx: { error: ProcessingError<Error>; params: Params }) => MappedError;
   },
-): InfiniteQuery<Params, PageParam, Page, ExposedError<Error, MappedError>>;
+): InfiniteQuery<Params, PageParam, Page, PageFailure<Error, MappedError>>;
 export function createInfiniteQuery<Params, PageParam, Page, Error>(
   config: BaseInfiniteConfig<Params, PageParam, Page, Error> & {
     effect: Effect<{ params: Params; pageParam: PageParam }, Page, Error>;
     mapError?: never;
   },
-): InfiniteQuery<Params, PageParam, Page, Error>;
-export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, MappedError = Error>(
+): InfiniteQuery<Params, PageParam, Page, ProcessingError<Error>>;
+export function createInfiniteQuery<
+  Params,
+  PageParam,
+  Page,
+  Error = unknown,
+  MappedError = ProcessingError<Error>,
+>(
   config:
     | CreateInfiniteQueryConfig<Params, PageParam, Page, Error, MappedError>
     | CreateInfiniteQueryHandlerConfig<Params, PageParam, Page, Error, MappedError>,
-): InfiniteQuery<Params, PageParam, Page, ExposedError<Error, MappedError>>;
-export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, MappedError = Error>(
+): InfiniteQuery<Params, PageParam, Page, PageFailure<Error, MappedError>>;
+export function createInfiniteQuery<
+  Params,
+  PageParam,
+  Page,
+  Error = unknown,
+  MappedError = ProcessingError<Error>,
+>(
   config:
     | CreateInfiniteQueryConfig<Params, PageParam, Page, Error, MappedError>
     | CreateInfiniteQueryHandlerConfig<Params, PageParam, Page, Error, MappedError>,
-): InfiniteQuery<Params, PageParam, Page, ExposedError<Error, MappedError>> {
+): InfiniteQuery<Params, PageParam, Page, PageFailure<Error, MappedError>> {
   const { initialPageParam, getNextPageParam, getPreviousPageParam, maxPages, mapError } = config;
 
   // devtools labelling: name the public units when a `name` (or `debug`) is given.
@@ -340,7 +355,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   const reset = createEvent<void>(evName('reset'));
   const stop = merge([cancel, reset]);
 
-  const calls = createWindowCalls<Page, ExposedError<Error, MappedError>>(evName);
+  const calls = createWindowCalls<Page, PageFailure<Error, MappedError>>(evName);
   const first = calls.bind<Params, Page[]>(start, 'startAsync');
   const next = calls.bind(fetchNext, 'fetchNextAsync');
   const previous = calls.bind(fetchPrevious, 'fetchPreviousAsync');
@@ -561,7 +576,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   // The public state belongs to the selected window only. Keep the existing
   // window visible during reload and keep failed warm-ups entirely silent.
   const $pagePending = $loading.map((active) => active.length > 0);
-  const { $status, $error } = lifecycle<ExposedError<Error, MappedError>>(ser, {
+  const { $status, $error } = lifecycle<PageFailure<Error, MappedError>>(ser, {
     start: accepted,
     pending: $pagePending,
     done: [pageDone, warm.finished.done, reloaded],
@@ -577,7 +592,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   const $isFetchingPreviousPage = loading('prepend');
   // Hydrate each settled error independently. A retry only hides it in the active scope.
   const directionError = (mode: Request['mode'], suffix: string, $busy: Store<boolean>) => {
-    const $settled = errorStore<ExposedError<Error, MappedError>>(ser(suffix))
+    const $settled = errorStore<PageFailure<Error, MappedError>>(ser(suffix))
       .on(pageFailed, (prev, { params, error }) => (params.mode === mode ? error : prev))
       .on(pageDone, (prev, { params }) => (params.mode === mode ? null : prev))
       .reset([reset, selected, warm.finished.done]);
@@ -703,7 +718,7 @@ export function createInfiniteQuery<Params, PageParam, Page, Error = unknown, Ma
   }>(evName('finished.done'));
   const finishedFail = createEvent<{
     params: Params;
-    error: ExposedError<Error, MappedError>;
+    error: PageFailure<Error, MappedError>;
     direction: InfiniteFailDirection;
   }>(evName('finished.fail'));
   // Restoring an accumulated window is atomic, like refetchAll. A stream

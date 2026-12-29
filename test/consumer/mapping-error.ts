@@ -1,5 +1,12 @@
 import { createEffect } from 'effector';
-import { createQuery, createJsonQuery, MappingError, isMappingError, type ErrorOf } from 'effector-refetch';
+import {
+  createQuery,
+  createJsonQuery,
+  MappingError,
+  isTimeoutError,
+  isMappingError,
+  type ErrorOf,
+} from 'effector-refetch';
 
 declare const value: unknown;
 if (isMappingError(value)) {
@@ -17,7 +24,7 @@ const query = createQuery({
   effect: createEffect<number, number, { code: number }>(),
   mapParams: (key: string) => +key,
   mapData: ({ result }) => String(result),
-  mapError: ({ error }) => (isMappingError(error) ? error.stage : error.code),
+  mapError: ({ error }) => (isMappingError(error) ? error.stage : isTimeoutError(error) ? 0 : error.code),
 });
 type Failure = ErrorOf<typeof query>;
 const stage: Failure = 'mapData';

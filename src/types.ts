@@ -1,3 +1,4 @@
+import type { TimeoutError } from './request';
 import type { MappingError } from './mapping-error';
 import type { Effect, Event, EventCallable, Store } from 'effector';
 import type { Contract, ParserContract, ValidationError } from './validation';
@@ -149,7 +150,9 @@ export interface CacheConfig<Params = unknown> {
 export type ProcessingFailure = ValidationError | MappingError;
 export type Stages<Extra> = (MappingError extends Extra ? unknown : { mapData?: never }) &
   (ValidationError extends Extra ? unknown : { validate?: never; contract?: never });
-export type ProcessingError<E, Extra> = E | Exclude<Extra, E>;
+// Deadlines can be enabled after construction by an operator or scoped default.
+// Keep effects precise and avoid adding redundant subtypes to Error or RequestError.
+export type ProcessingError<E, Extra = never> = E | Exclude<Extra | TimeoutError, E>;
 // Mapping failures are terminal. An effect can itself throw any E, including MappingError.
 type Recoverable<E, Extra> = ProcessingError<E, Extract<Extra, ValidationError>>;
 
@@ -541,8 +544,8 @@ export type QueryUnitShape<Params, Mapped, Error, Data = Mapped | null> = QueryW
  * by `createQuery({ initialData })` to `Mapped`, which can itself include `null`.
  * With `mapParams`, the effect and cache key receive `EffectParams` while the
  * public triggers, lane key and lifecycle events keep `Params`.
- * `RawError` describes the effect. `RecoveryError` also covers failures
- * between a successful effect and the decision to retry or use a fallback.
+ * `RawError` describes the effect. `RecoveryError` also covers deadlines
+ * and validation failures that can reach retry or fallback.
  */
 export interface Query<
   Params,
@@ -637,7 +640,7 @@ export interface Query<
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
       any,
-      RawError
+      ProcessingError<RawError>
     >;
     /** @deprecated Use `inspect` directly on the operation. */
     inspect: QueryInspect<Params, Mapped, Error, RecoveryError>;
@@ -771,7 +774,7 @@ export interface Mutation<
     runFx: Effect<
       { runId: number; params: Params; mapped: unknown; timeoutMs: number; attempts: number; swr: boolean },
       any,
-      RawError
+      ProcessingError<RawError>
     >;
   };
 

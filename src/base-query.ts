@@ -29,6 +29,7 @@ import type {
   CreateQueryHandlerConfig,
   QueryOutput,
   ExposedError,
+  ProcessingError,
   QueryCache,
   QueryCacheEntry,
 } from './types';
@@ -102,7 +103,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     | CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError, never>,
   { runtimeOnly = false, readWindow }: WorkerOptions<Params, Result> = {},
 ): QueryOutput<Params, Result, Error, Mapped, MappedError> {
-  type PublicError = ExposedError<Error, MappedError>;
+  type AttemptError = ProcessingError<Error>;
+  type PublicError = ExposedError<AttemptError, MappedError>;
   const effectFx =
     'effect' in config ? config.effect : (createEffect(config.handler) as Effect<Params, Result, Error>);
 
@@ -146,9 +148,9 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const mapData = config.mapData ?? (({ result }) => result as unknown as Mapped);
   // Keep policy decisions raw. Map each failure once at the observation boundary
   // so stores, inspection, lifecycle events and joined callers share its identity.
-  const exposeFailure = <F extends { error: Error; params: Params }>(failure: F) => {
+  const exposeFailure = <F extends { error: AttemptError; params: Params }>(failure: F) => {
     const { error, params, ...run } = failure;
-    let exposed: Error | MappedError = error;
+    let exposed: AttemptError | MappedError = error;
     try {
       if (config.mapError) {
         const value = config.mapError({ error, params });
@@ -168,7 +170,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     null,
     ign('$record'),
   );
-  const options: EngineConfig<Params, Result, Error> = {
+  const options: EngineConfig<Params, Result, AttemptError> = {
     name: config.name,
     invalidate: invalidateCache,
     barrier: config.barrier,
@@ -360,7 +362,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         release();
       }
     },
-  }) as unknown as Effect<Run<Params>, ExecDone<Params, Result>, Error>;
+  }) as unknown as Effect<Run<Params>, ExecDone<Params, Result>, AttemptError>;
 
   // Standalone applyBarrier can attach after the graph is built. Read the
   // selected stores synchronously inside the calling scope's graph.
@@ -526,7 +528,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
         return {
           kind: 'error' as const,
           active,
-          run: { ...run, ...mapping, error: mapping.broken as unknown as Error },
+          run: { ...run, ...mapping, error: mapping.broken as unknown as AttemptError },
         };
       // More callers may have joined during an interrupted cache read.
       const current = active.find((item) => item.runId === run.runId)!;
@@ -936,17 +938,19 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   $latest.on(tagged, (_, { params }) => ({ params: params ?? null }));
 
   // ---- failure / retry ----
-  const terminalFailure = createEvent<Invocation & { params: Params; mapped: unknown; error: Error }>(
+  const terminalFailure = createEvent<Invocation & { params: Params; mapped: unknown; error: AttemptError }>(
     evName('finalFail'),
   );
   const finalFail = terminalFailure.map(exposeFailure);
   // unified failure stream: transport failures + validation failures
-  const failed = createEvent<Run<Params> & { error: Error; confirmedWrite?: boolean }>(evName('failed'));
+  const failed = createEvent<Run<Params> & { error: AttemptError; confirmedWrite?: boolean }>(
+    evName('failed'),
+  );
 
   // ---- result acceptance (concurrency) ----
   // Parsing holds the run's queue slot but is no longer a transport attempt.
   // Keep the original value alongside the decoded result for cache writes.
-  type Recovery = ExecDone<Params, Result> & { originalError: Error };
+  type Recovery = ExecDone<Params, Result> & { originalError: AttemptError };
   type Candidate = ExecDone<Params, Result> | Recovery;
   const recovery = createEvent<Recovery>();
   const recovered = createEvent<Recovery>();
@@ -988,7 +992,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       filter: ({ params }) => !('originalError' in params),
       fn: ({ params: { result, ...run }, error }) => ({
         ...run,
-        error: asValidationError(error, result) as unknown as Error,
+        error: asValidationError(error, result) as unknown as AttemptError,
       }),
       target: failed,
     });
@@ -1043,7 +1047,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     filter: ({ invalid }) => invalid !== null,
     fn: ({ result: _result, invalid, ...run }) => ({
       ...run,
-      error: invalid as unknown as Error,
+      error: invalid as unknown as AttemptError,
     }),
     target: failed,
   });
@@ -1059,7 +1063,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     clock: barrierWaitFx.fail,
     source: runState,
     filter: (s, { params }) => currentIn(s, params.run),
-    fn: (_, { params: { run }, error }) => ({ ...run, error: error as Error }),
+    fn: (_, { params: { run }, error }) => ({ ...run, error: error as AttemptError }),
     target: terminalFailure,
   });
 
@@ -1072,7 +1076,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   sample({
     clock: requested,
     filter: (r) => r.broken != null,
-    fn: (r) => ({ ...r, error: r.broken as Error }),
+    fn: (r) => ({ ...r, error: r.broken as AttemptError }),
     target: terminalFailure,
   });
 
@@ -1169,12 +1173,11 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       try {
         return { done: { ...run, result: mapData({ result, params: run.params }) } };
       } catch (cause) {
-        return { fail: { ...run, error: new MappingError('mapData', cause) as unknown as Error } };
+        return { fail: { ...run, error: new MappingError('mapData', cause) as unknown as AttemptError } };
       }
     });
-    const failure: Event<Invocation & { params: Params; mapped: unknown; error: Error }> = outcome.filterMap(
-      (value) => value.fail,
-    );
+    const failure: Event<Invocation & { params: Params; mapped: unknown; error: AttemptError }> =
+      outcome.filterMap((value) => value.fail);
     sample({ clock: failure, target: terminalFailure });
     return outcome.filterMap((value) => value.done);
   };
@@ -1459,10 +1462,10 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
 
   // A shared execution has one legacy finished event, but every public
   // caller gets its own params and id. Suspense listeners add no extra runs.
-  const settled = createEvent<RunSettled<Params, Mapped, PublicError, Error>>(evName('settled'));
+  const settled = createEvent<RunSettled<Params, Mapped, PublicError, AttemptError>>(evName('settled'));
   type Terminal = Invocation & { params: Params } & (
       | { result: Mapped }
-      | { result: Mapped; originalError: Error }
+      | { result: Mapped; originalError: AttemptError }
       | { error: PublicError }
       | { reason: AbortReason }
     );
@@ -1480,7 +1483,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
       const notify = (kind: Parameters<Caller>[0], value: unknown) => {
         for (const callback of callers?.splice(0) ?? []) callback(kind, value);
       };
-      let payload: RunOutcome<Mapped, PublicError, Error>;
+      let payload: RunOutcome<Mapped, PublicError, AttemptError>;
       if ('reason' in outcome) {
         const { reason } = outcome;
         if (callers?.length) notify('discarded', new AbortError(reason));

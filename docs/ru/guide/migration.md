@@ -164,10 +164,25 @@ export const write = user.setData;
 Исключения из `mapParams` и `mapData` теперь обёрнуты в `MappingError`.
 После проверки `isMappingError(error)` доступны `stage` и `cause`.
 
-В [запросах и мутациях с типизированным эффектом](/ru/api/queries#effect-errors)
-перед чтением полей вроде `error.code` исключите ошибки обработки.
-Если операция проверяет ответ и вы явно указали типы параметров `retry.filter`
-или `fallback`, добавьте в них `ValidationError`.
+В [операциях с типизированным эффектом](/ru/api/queries#effect-errors)
+проверяйте `isTimeoutError(error)` перед чтением прикладных полей, даже если
+в конструкторе нет `timeout`. Его можно задать позже в скоупе. Если указываете
+типы параметров `retry.filter` или `fallback` вручную, учтите `TimeoutError`,
+а при проверке ответа ещё и `ValidationError`. Тип ошибки самого эффекта сохраняется.
+
+```ts
+import { createEffect } from 'effector';
+import { createQuery, isTimeoutError, type ErrorOf } from 'effector-refetch';
+
+type DomainError = { code: string };
+const loadFx = createEffect<void, number, DomainError>(async () => 42);
+const count = createQuery({
+  effect: loadFx,
+  mapError: ({ error }) => (isTimeoutError(error) ? 'expired' : error.code),
+});
+
+type DisplayError = ErrorOf<typeof count>; // string
+```
 
 Перед чтением `kind` или `status` сузьте [тип ошибки JSON-операции](/ru/api/http#json-operation-errors) через `isRequestError(error)`.
 

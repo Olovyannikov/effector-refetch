@@ -100,9 +100,18 @@ The `connectQuery` and `invalidate` predicates treat exceptions as `false`.
 
 ## Errors from typed effects {#effect-errors}
 
-With `createQuery({ effect })` or `createMutation({ effect })`, the operation starts
-with the effect's declared error type `E`. Extra options can add failures even
-when the effect succeeds. The same rules apply to factory methods.
+An operation can fail with `TimeoutError` even if its effect only declares
+a domain error `E`. This applies to queries, mutations, infinite queries and
+factory methods. The operation includes this possibility from the start because
+`timeout(query, ms)` can change an existing query and `$queryDefaults.timeout`
+can vary by scope. This type does not enable a deadline.
+
+`TimeoutError` is the subset of `RequestError` with `kind` and `reason` both
+equal to `'timeout'`. A request deadline can reach `retry.filter` and a query's
+`fallback`. A server barrier timeout goes straight to `mapError` without
+dispatching or retrying the blocked request.
+
+Queries and mutations can also fail during processing.
 
 | Option                                            | Additional failure | Where it can appear                                                                 |
 | ------------------------------------------------- | ------------------ | ----------------------------------------------------------------------------------- |
@@ -115,7 +124,7 @@ public error. Returning `undefined` or throwing preserves the original failure.
 Async callers can also receive `AbortError` on cancellation.
 
 For example, if `E` is `{ code: string }` and a query validates the response,
-check `isValidationError(error)` before reading `error.code`. If `E` is `unknown`,
+check `isTimeoutError(error)` and `isValidationError(error)` before reading `error.code`. If `E` is `unknown`,
 the union stays `unknown`. An annotation such as `CreateQueryConfig<P, R, E>`
 allows both stages. Let TypeScript infer the options to keep the narrowest type.
 

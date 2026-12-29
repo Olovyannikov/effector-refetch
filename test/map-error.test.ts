@@ -9,6 +9,7 @@ import {
   createContract,
   createMutation,
   createQueryFactory,
+  isTimeoutError,
   isMappingError,
   ValidationError,
 } from '../src';
@@ -164,7 +165,8 @@ describe('mapError', () => {
       mapData: () => {
         throw new Error('invalid result');
       },
-      mapError: ({ error }) => (isMappingError(error) ? error.stage : error.code),
+      mapError: ({ error }) =>
+        isMappingError(error) ? error.stage : isTimeoutError(error) ? 'timeout' : error.code,
     });
     const scope = fork();
     const outcome = await allSettled(read.startAsync, { scope, params: 'key' });

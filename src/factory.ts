@@ -16,7 +16,6 @@ import type {
   CreateMutationHandlerConfig,
   CreateQueryConfig,
   CreateQueryHandlerConfig,
-  Mutation,
   Query,
   RetryConfig,
 } from './types';
@@ -139,21 +138,24 @@ export function createQueryFactory(defaults: QueryFactoryDefaults = {}): QueryFa
     };
   }
 
-  function factoryQuery<Params, Result, Error = unknown, Mapped = Result>(
+  function factoryQuery<Params, Result, Error, Mapped, MappedError>(
     config:
-      | CreateQueryConfig<Params, Result, Error, Mapped, Result, Error, never>
-      | CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, Error, never>,
-  ): Query<Params, Result, Error, Mapped> {
-    const query = buildQuery<Params, Result, Error, Mapped>(readOptions(config));
+      | CreateQueryConfig<Params, Result, Error, Mapped, Result, MappedError, never>
+      | CreateQueryHandlerConfig<Params, Result, Error, Mapped, Result, MappedError, never>,
+  ) {
+    const query = buildQuery<Params, Result, Error, Mapped, MappedError>(readOptions(config));
     return register(query);
   }
 
-  function factoryMutation<Params, Result, Error = unknown, Mapped = Result>(
+  function factoryMutation<Params, Result, Error, Mapped, MappedError>(
     config:
-      | CreateMutationConfig<Params, Result, Error, Mapped, Result, Error, never>
-      | CreateMutationHandlerConfig<Params, Result, Error, Mapped, Result, Error, never>,
-  ): Mutation<Params, Result, Error, Mapped> {
-    return buildMutation<Params, Result, Error, Mapped>({ ...mutationDefaults, ...definedOptions(config) });
+      | CreateMutationConfig<Params, Result, Error, Mapped, Result, MappedError, never>
+      | CreateMutationHandlerConfig<Params, Result, Error, Mapped, Result, MappedError, never>,
+  ) {
+    return buildMutation<Params, Result, Error, Mapped, MappedError>({
+      ...mutationDefaults,
+      ...definedOptions(config),
+    });
   }
 
   function factoryJsonQuery<P, R, M, E>(config: CreateJsonQueryConfig<P, R, M, R, E>) {

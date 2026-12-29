@@ -147,10 +147,11 @@ export function isHttpError(e: unknown, status?: number | ((status: number) => b
   return typeof status === 'function' ? status(e.status) : e.status === status;
 }
 
-/** True if `e` is a {@link RequestError} produced by a `timeout` (aborted past its deadline). */
-export function isTimeoutError(
-  e: unknown,
-): e is RequestError & { readonly kind: 'timeout'; readonly reason: 'timeout' } {
+/** A request deadline or server barrier wait expired. Narrow with {@link isTimeoutError}. */
+export type TimeoutError = RequestError & { readonly kind: 'timeout'; readonly reason: 'timeout' };
+
+/** True when a request or server barrier wait exceeded its deadline. */
+export function isTimeoutError(e: unknown): e is TimeoutError {
   return e instanceof RequestError && e.kind === 'timeout';
 }
 

@@ -370,6 +370,10 @@ side-канал, так что загрузка страниц остаётся 
 
 ### `retry` и `timeout`
 
+[Тип ошибки операции](/ru/api/queries#effect-errors) учитывает `TimeoutError`,
+даже если таймаут задан через настройки скоупа. Используйте `isTimeoutError`
+в `mapError` или перед чтением прикладных полей ошибки конкретного направления.
+
 Загрузка страницы принимает те же опции `retry` и `timeout`, что и `createQuery` — они
 действуют для `start`, `fetchNext`, `fetchPrevious` и для каждой страницы `refetchAll`:
 

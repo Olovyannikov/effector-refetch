@@ -72,6 +72,7 @@ export {
   createRequestFx,
   RequestError,
   type RequestErrorKind,
+  type TimeoutError,
   normalizeRequestError,
   isRequestError,
   isHttpError,
