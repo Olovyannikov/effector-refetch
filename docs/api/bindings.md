@@ -100,7 +100,7 @@ Keep live queries and scopes in the application that created them.
 
 ```ts
 useQuery(userQuery, { refetchOnMount: true }); // refetch only if data is stale
-useQuery(userQuery, { refetchOnMount: 'always' }); // refetch every mount
+useQuery(userQuery, { refetchOnMount: 'always' }); // refresh even fresh data
 ```
 
 A disabled query or one that has never run stays idle. With `true`, the binding checks
@@ -110,6 +110,13 @@ an expired deadline triggers a refetch. This also applies to data restored from 
 For example, with `staleAfter: 30_000`, mounting 30 seconds after the data was cached
 refetches it even if `$stale` is still false. No timer runs while the component is mounted.
 `'always'` skips the freshness check.
+
+Both modes share a pending request for this query in the current scope, including a
+request started manually. If two components mount together, the first can start a
+refresh and the second observes it. Unmounting either component leaves the request
+running. After success or failure, the next mount checks again. Other scopes are
+independent. Explicit `start` and `refetch` calls still follow the query's cache and
+concurrency settings.
 
 ## Suspense (React)
 

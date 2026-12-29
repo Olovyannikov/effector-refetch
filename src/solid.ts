@@ -1,4 +1,4 @@
-import { bindingUnits, shouldRefetchOnMount } from './engine/binding';
+import { bindingUnits } from './engine/binding';
 import { useUnit } from 'effector-solid';
 import { onMount, type Accessor } from 'solid-js';
 import type { Query, QueryStatus, UseQueryOptions } from './types';
@@ -50,13 +50,10 @@ export function useQuery<Params, Result, Error, Mapped, Data>(
   query: Query<Params, Result, Error, Mapped, Data, any, any>,
   options?: UseQueryOptions,
 ): UseQuerySolidResult<Params, Mapped, Error, Data> {
-  const { expiry, ...state } = useUnit(bindingUnits(query));
+  const { mount, ...state } = useUnit(bindingUnits(query));
 
-  // refetch-stale-on-mount (with the last params), opt-in
   onMount(() => {
-    if (shouldRefetchOnMount(options?.refetchOnMount, state.status(), state.enabled(), expiry())) {
-      state.refetch((state.params() ?? undefined) as Params);
-    }
+    if (options?.refetchOnMount) mount(options.refetchOnMount);
   });
 
   return {

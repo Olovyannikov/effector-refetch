@@ -2,6 +2,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { allSettled, createEffect, createEvent, createStore, fork, serialize, type Scope } from 'effector';
 import { createQuery, invalidate } from '../src';
+import { deferredEffect } from './support/harness';
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 async function until(p: () => boolean) {
@@ -132,8 +133,10 @@ async function mountProfile(
   framework: string,
   query: ReturnType<typeof cachedProfile>['query'],
   scope: Scope,
+  count = 1,
+  refetchOnMount: true | 'always' = true,
 ) {
-  const options = { refetchOnMount: true };
+  const options = { refetchOnMount };
   if (framework === 'React') {
     const { StrictMode } = await import('react');
     const { Provider } = await import('effector-react');
@@ -146,7 +149,9 @@ async function mountProfile(
     const view = render(
       <StrictMode>
         <Provider value={scope}>
-          <View />
+          {Array.from({ length: count }, (_, key) => (
+            <View key={key} />
+          ))}
         </Provider>
       </StrictMode>,
     );
@@ -156,13 +161,15 @@ async function mountProfile(
     const { mount } = await import('@vue/test-utils');
     const { EffectorScopePlugin } = await import('effector-vue');
     const { useQuery } = await import('../src/vue');
-    const view = mount(
-      {
-        setup() {
-          useQuery(query, options);
-          return () => null;
-        },
+    const { h } = await import('vue');
+    const View = {
+      setup() {
+        useQuery(query, options);
+        return () => null;
       },
+    };
+    const view = mount(
+      { render: () => Array.from({ length: count }, () => h(View)) },
       { global: { plugins: [EffectorScopePlugin({ scope }) as never] } },
     );
     return () => view.unmount();
@@ -174,8 +181,12 @@ async function mountProfile(
     createComponent(Provider, {
       value: scope,
       get children() {
-        useQuery(query, options);
-        return null;
+        return Array.from({ length: count }, () =>
+          createComponent(() => {
+            useQuery(query, options);
+            return null;
+          }, {}),
+        );
       },
     });
     return dispose;
@@ -184,6 +195,68 @@ async function mountProfile(
 
 describe.each(['React', 'Vue', 'Solid'])('%s mount freshness', (framework) => {
   afterEach(() => vi.restoreAllMocks());
+
+  it.each([true, 'always'] as const)(
+    'shares a refresh between siblings with refetchOnMount=%s',
+    async (mode) => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
+      const { query, calls } = cachedProfile(framework + mode);
+      const scope = fork();
+      await allSettled(query.start, { scope, params: 7 });
+      clock.mockReturnValue(110);
+      const unmount = await mountProfile(framework, query, scope, 2, mode);
+      try {
+        await allSettled(scope);
+        expect(calls).toEqual([7, 7]);
+      } finally {
+        unmount();
+      }
+    },
+  );
+
+  it('leaves a manual request running after unmount and lets another fork refresh independently', async () => {
+    const { query, calls } = cachedProfile(framework + 'busy');
+    const gate = deferredEffect<number, number>();
+    const scope = fork({ handlers: [[query.effect, gate.fx]] });
+    const other = fork();
+    await allSettled(query.start, { scope: other, params: 8 });
+    const manual = allSettled(query.startAsync, { scope, params: 8 });
+    await until(() => gate.started.length === 1);
+    try {
+      const dispose = await mountProfile(framework, query, scope, 2, 'always');
+      dispose();
+      const unmount = await mountProfile(framework, query, other, 2, 'always');
+      unmount();
+      await allSettled(other);
+      expect(gate.started).toEqual([8]);
+      expect(calls).toEqual([8, 8]);
+      expect(scope.getState(query.$pending)).toBe(true);
+    } finally {
+      gate.resolveAll(42);
+    }
+    await expect(manual).resolves.toEqual({ status: 'done', value: 42 });
+  });
+
+  it('allows a new refresh after the shared refresh fails', async () => {
+    const { query } = cachedProfile(framework + 'failure');
+    const handler = vi
+      .fn()
+      .mockResolvedValueOnce(1)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(3);
+    const scope = fork({ handlers: [[query.effect, handler]] });
+    await allSettled(query.start, { scope, params: 7 });
+    for (const status of ['fail', 'done']) {
+      const unmount = await mountProfile(framework, query, scope, 2, 'always');
+      try {
+        await allSettled(scope);
+        expect(scope.getState(query.$status)).toBe(status);
+      } finally {
+        unmount();
+      }
+    }
+    expect(handler.mock.calls).toEqual([[7], [7], [7]]);
+  });
 
   it.each(['live', 'hydrated'])('checks the %s deadline in the provider scope', async (kind) => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
@@ -199,7 +272,7 @@ describe.each(['React', 'Vue', 'Solid'])('%s mount freshness', (framework) => {
       [111, [7, 7]],
     ] as const) {
       clock.mockReturnValue(time);
-      const unmount = await mountProfile(framework, query, scope);
+      const unmount = await mountProfile(framework, query, scope, 2);
       try {
         await allSettled(scope);
         expect(calls).toEqual(expected);
@@ -226,7 +299,7 @@ describe.each(['React', 'Vue', 'Solid'])('%s mount freshness', (framework) => {
     disabled();
     expect(calls).toEqual([8]);
     await allSettled($enabled, { scope, params: true });
-    const unmount = await mountProfile(framework, query, scope);
+    const unmount = await mountProfile(framework, query, scope, 2);
     try {
       await allSettled(scope);
       expect(calls).toEqual([8, 8]);

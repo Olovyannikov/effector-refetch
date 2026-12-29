@@ -1,5 +1,5 @@
-import { scopeBind } from 'effector';
-import type { Query, QueryStatus, UseQueryOptions } from '../types';
+import { createEvent, sample, scopeBind } from 'effector';
+import type { Query } from '../types';
 import { configOf } from './config';
 
 // Each Effector runtime tracks its own active fork. Binding a foreign unit can
@@ -10,18 +10,24 @@ export function bindingConfig(query: Query<any, any, any, any, any, any, any>) {
   return config;
 }
 
-// Keep the deadline private. Each framework binds the store to its own provider.
+// Sibling components can render the same idle snapshot. Decide inside the fork
+// when each mount fires, after earlier mounts have updated the pending state.
 export function bindingUnits<P, R, E, M, D>(query: Query<P, R, E, M, D, any, any>) {
+  const config = bindingConfig(query);
   const { state, isPlaceholderData, startAsync, ...units } = query['@@unitShape']();
-  return { ...units, expiry: bindingConfig(query).$expiry ?? query.$stale };
-}
-
-export function shouldRefetchOnMount(
-  mode: UseQueryOptions['refetchOnMount'],
-  status: QueryStatus,
-  enabled: boolean,
-  expiry: boolean | number,
-) {
-  if (!mode || status === 'initial' || !enabled) return false;
-  return mode === 'always' || expiry === true || (typeof expiry === 'number' && Date.now() >= expiry);
+  if (!config.mount) {
+    config.mount = createEvent<true | 'always'>();
+    sample({
+      clock: config.mount,
+      source: [state, config.$expiry ?? units.stale] as const,
+      filter: ([state, expiry], mode) =>
+        state.enabled &&
+        !state.pending &&
+        state.status !== 'initial' &&
+        (mode === 'always' || (typeof expiry === 'number' ? Date.now() >= expiry : expiry)),
+      fn: ([state]) => (state.params ?? undefined) as P,
+      target: units.refetch,
+    });
+  }
+  return { ...units, mount: config.mount };
 }
