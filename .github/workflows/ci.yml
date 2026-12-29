@@ -99,6 +99,12 @@ jobs:
 
   bindings:
     needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        effector: ['23.0.0', locked]
+        react: ['18.0.0', locked]
+    name: Bindings / Effector ${{ matrix.effector }} / React ${{ matrix.react }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -110,6 +116,10 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: packed-consumers
+      - if: matrix.effector != 'locked'
+        run: npm pkg set dependencies.effector=${{ matrix.effector }}
+      - if: matrix.react != 'locked'
+        run: npm pkg set dependencies.react=${{ matrix.react }} dependencies.react-dom=${{ matrix.react }}
       - run: npm install --ignore-scripts --no-audit --no-fund
       - run: npm ls --depth=0
       - run: npm test

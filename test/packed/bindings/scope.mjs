@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { after, test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { Window } from 'happy-dom';
 
 const require = createRequire(import.meta.url);
@@ -12,16 +13,21 @@ after(() => browser.close());
 const esm = (id) => import(id);
 const cjs = (id) => require(id);
 
-async function mount(framework, load, scope, View) {
+async function mountReact(load, scope, child) {
+  const { createElement } = await load('react');
+  const { createRoot } = await load('react-dom/client');
+  const { flushSync } = await load('react-dom');
+  const { Provider } = await load('effector-react');
   const host = document.createElement('div');
+  const root = createRoot(host);
+  flushSync(() => root.render(createElement(Provider, { value: scope }, child)));
+  return { host, dispose: () => root.unmount() };
+}
+
+async function mount(framework, load, scope, View) {
   if (framework === 'react') {
     const { createElement } = await load('react');
-    const { createRoot } = await load('react-dom/client');
-    const { flushSync } = await load('react-dom');
-    const { Provider } = await load('effector-react');
-    const root = createRoot(host);
-    flushSync(() => root.render(createElement(Provider, { value: scope }, createElement(View))));
-    return () => root.unmount();
+    return (await mountReact(load, scope, createElement(View))).dispose;
   }
   if (framework === 'solid') {
     const { createComponent, createRoot } = await load('solid-js');
@@ -36,6 +42,7 @@ async function mount(framework, load, scope, View) {
       return dispose;
     });
   }
+  const host = document.createElement('div');
   const { createApp } = await load('vue');
   // The root effector-vue ESM entry imports a default export absent in Vue 3.
   const { EffectorScopePlugin } = require('effector-vue');
@@ -53,18 +60,60 @@ for (const [mode, load, other] of [
   ['esm', esm, cjs],
   ['cjs', cjs, esm],
 ]) {
-  const { fork, allSettled, scopeBind } = await load('effector');
-  const { createQuery } = await load('effector-refetch');
+  const { fork, allSettled } = await load('effector');
+  const { inspect } = await load('effector/inspect');
+  const { createQuery, createBarrier } = await load('effector-refetch');
   const server = await other('effector');
-  // Capture the root before mount. An async continuation can still see the provider scope.
-  const rootState = scopeBind((store) => store.getState(), { safe: true });
   const foreign = await other('effector-refetch');
+
+  test(mode + ' Suspense waits for the barrier in its own fork', { timeout: 5000 }, async () => {
+    const { createElement, Suspense, useEffect } = await load('react');
+    const { useSuspenseQuery } = await load('effector-refetch/react');
+    const barrier = createBarrier({ active: true });
+    const calls = [];
+    const query = createQuery({
+      barrier,
+      handler: (id) => {
+        calls.push(id);
+        return 'Ada';
+      },
+    });
+    const scope = fork();
+    const other = fork();
+    const { promise: committed, resolve } = Promise.withResolvers();
+    function View() {
+      const name = useSuspenseQuery(query, 7);
+      useEffect(() => resolve(name), [name]);
+      return name;
+    }
+    const { host, dispose } = await mountReact(
+      load,
+      scope,
+      createElement(Suspense, { fallback: 'waiting' }, createElement(View)),
+    );
+    try {
+      assert.equal(host.textContent, 'waiting');
+      await allSettled(barrier.unlock, { scope: other });
+      await setImmediate();
+      assert.deepEqual(calls, []);
+      assert.equal(scope.getState(query.$status), 'initial');
+      assert.equal(host.textContent, 'waiting');
+      await allSettled(barrier.unlock, { scope });
+      assert.equal(await committed, 'Ada');
+      assert.equal(host.textContent, 'Ada');
+      assert.deepEqual(calls, [7]);
+      assert.equal(scope.getState(query.$data), 'Ada');
+      assert.equal(other.getState(query.$data), null);
+    } finally {
+      dispose();
+    }
+  });
 
   for (const framework of ['react', 'solid', 'vue']) {
     const { useQuery, useSuspenseQuery } = await load('effector-refetch/' + framework);
     const name = mode + '-' + framework;
 
-    test(name + ' restores JSON from the other build and refetches only in the client fork', async () => {
+    test(name + ' restores JSON from the other build and refetches only in the client fork', async (t) => {
       const initial = foreign.createQuery({ name, handler: () => 'server', cache: { staleAfter: 0 } });
       const origin = server.fork();
       await server.allSettled(initial.start, { scope: origin, params: 7 });
@@ -80,6 +129,20 @@ for (const [mode, load, other] of [
           return 'client';
         },
       });
+      // Observe both destinations. A direct getState() after allSettled can still
+      // see the provider, and Effector 23.0.0 cannot scopeBind a plain function.
+      const writes = { root: [], client: [] };
+      for (const target of [undefined, scope]) {
+        const stop = inspect({
+          scope: target,
+          fn({ kind, name, value }) {
+            if (kind === 'store' && name === query.$data.shortName) {
+              writes[target ? 'client' : 'root'].push(value);
+            }
+          },
+        });
+        t.after(() => stop());
+      }
       const seen = [];
       const dispose = await mount(framework, load, scope, () => {
         const { data } = useQuery(query, { refetchOnMount: true });
@@ -93,7 +156,7 @@ for (const [mode, load, other] of [
         assert.equal(seen[0], 'server');
         assert.deepEqual(calls, [7]);
         assert.equal(scope.getState(query.$data), 'client');
-        assert.equal(rootState(query.$data), null);
+        assert.deepEqual(writes, { root: [], client: ['client'] });
         assert.equal(origin.getState(initial.$data), 'server');
       } finally {
         dispose();
