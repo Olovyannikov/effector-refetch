@@ -45,9 +45,10 @@ export function readRetryAfter(response?: { headers?: unknown }): number | undef
     const headers = response?.headers;
     if (!headers || typeof headers !== 'object') return;
     const map = headers as Record<string, unknown>;
+    const get = map.get;
     const value =
-      typeof map.get === 'function'
-        ? map.get('Retry-After')
+      typeof get === 'function'
+        ? get.call(map, 'Retry-After')
         : map[Object.keys(map).find((key) => key.toLowerCase() === 'retry-after') ?? ''];
     if (typeof value !== 'string' && typeof value !== 'number') return;
     const raw = String(value).trim();
@@ -159,26 +160,36 @@ export function normalizeRequestError(err: unknown): RequestError {
   return normalizeFailure(err, 'request');
 }
 
+// Client exceptions can expose lazy getters. A failing getter only removes
+// that field, so the retry policy can still use a readable HTTP status.
+function read<T>(field: () => T): T | undefined {
+  try {
+    return field();
+  } catch {
+    return undefined;
+  }
+}
+
 /** @internal Only the fetch boundary can distinguish network failures from request setup. */
 export function normalizeFailure(err: unknown, kind: 'network' | 'request'): RequestError {
-  if (err instanceof RequestError) return err;
+  const existing = read(() => (err instanceof RequestError ? err : undefined));
+  if (existing) return existing;
   const e = err as {
-    message?: string;
+    message?: unknown;
     status?: number;
     statusCode?: number;
     data?: unknown;
     response?: { status?: number; data?: unknown; headers?: unknown };
   };
-  const status = e?.response?.status ?? e?.status ?? e?.statusCode;
-  const data = e?.response?.data ?? e?.data;
-  const message = e?.message ?? 'Request failed';
-  return new RequestError(message, {
-    status,
-    data,
+  const response = read(() => e?.response);
+  const message = read(() => e?.message);
+  return new RequestError(typeof message === 'string' ? message : 'Request failed', {
+    status: read(() => response?.status) ?? read(() => e?.status) ?? read(() => e?.statusCode),
+    data: read(() => response?.data) ?? read(() => e?.data),
     reason: err,
     cause: err,
     kind,
-    retryAfterMs: readRetryAfter(e?.response),
+    retryAfterMs: readRetryAfter(response),
   });
 }
 
