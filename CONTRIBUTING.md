@@ -45,10 +45,15 @@ against source with no build step: `npx tsx examples/graphql.ts`.
 
    ```bash
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
-     pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
+     pnpm test:coverage && pnpm build && pnpm api:check &&
+     node scripts/bench-store-cache.mjs --check &&
      node scripts/bench-concurrency.mjs --check &&
      pnpm typecheck:consumer && pnpm typecheck:recipes && pnpm exec attw --pack . && pnpm size
    ```
+
+   For an intentional API change, run `pnpm api:update` and review the
+   [signature diff](https://olovyannikov.github.io/effector-refetch/guide/contributing#api-checks)
+   before committing `test/public-api.md`.
 
 4. **Add a changeset:** `pnpm changeset` — pick `patch` / `minor` / `major` and write one line. It
    becomes the changelog entry and drives the release. PRs that change `src/` should include one

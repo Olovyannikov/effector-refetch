@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, it } from 'vitest';
@@ -61,3 +61,68 @@ it('checks declarations and runtime exports independently for every published pa
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+it('reviews the rolled-up signatures and paths without silently accepting drift', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'refetch-signatures-'));
+  const write = (file: string, text: string) => writeFileSync(join(cwd, file), text);
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [resolve('scripts/check-api.mjs'), ...args], { cwd, encoding: 'utf8' });
+  const targets = { import: { types: './panel.d.ts' }, require: { types: './panel.d.cts' } };
+  const manifest = (paths: string[]) =>
+    write(
+      'package.json',
+      JSON.stringify({ name: 'fixture', exports: Object.fromEntries(paths.map((path) => [path, targets])) }),
+    );
+  const declaration = [
+    'interface Options { readonly id?: string }',
+    'export declare function panel(options?: Options): string;',
+    'export declare function panel(options: number): number;',
+  ];
+  const both = (text: string) => {
+    write('panel.d.ts', text);
+    write('panel.d.cts', text);
+  };
+  try {
+    mkdirSync(join(cwd, 'test'));
+    const snapshot = () => readFileSync(join(cwd, 'test/public-api.md'), 'utf8');
+    manifest(['./nested/panel', '.']);
+    both(declaration.join('\n'));
+    const update = run('--write');
+    expect(update.status, update.stderr).toBe(0);
+    const original = snapshot();
+    expect(original).toContain('fixture/nested/panel');
+    expect(original).toContain('readonly id?: string');
+
+    manifest(['.', './nested/panel']);
+    both('/** New docs */\r\n' + declaration.join('\r\n'));
+    const unchanged = run();
+    expect(unchanged.status, unchanged.stderr).toBe(0);
+
+    for (const change of [
+      declaration.join('\n').replace('options?', 'options'),
+      declaration.join('\n').replace('id?', 'id'),
+      [declaration[0], declaration[2], declaration[1]].join('\n'),
+    ]) {
+      both(change);
+      const drift = run();
+      expect(drift.status).toBe(1);
+      expect(drift.stderr).toContain('pnpm api:update');
+      expect(snapshot()).toBe(original);
+    }
+
+    both(declaration.join('\n'));
+    manifest(['.']);
+    expect(run().status).toBe(1);
+    expect(snapshot()).toBe(original);
+
+    write('panel.d.cts', declaration.join('\n').replace('id?', 'id'));
+    for (const args of [[], ['--write']]) {
+      const mismatch = run(...args);
+      expect(mismatch.status).toBe(1);
+      expect(mismatch.stderr).toContain('panel.d.cts');
+      expect(snapshot()).toBe(original);
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 15000);
