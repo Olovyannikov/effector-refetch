@@ -1315,8 +1315,8 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     if (revalidate !== false) refresh((params ?? undefined) as Params);
   }
 
-  // A finite TTL travels as an absolute expiry. Evaluate it once on hydration,
-  // leaving live SWR transitions in charge of the flag after that.
+  // A finite TTL travels as an absolute expiry. Hydration and mount each check
+  // the deadline. Elapsed time alone never updates the live $stale flag.
   const $expiry = createStore<boolean | number, boolean | number>(false, {
     ...ser('$stale'),
     serialize: runtimeOnly
@@ -1339,6 +1339,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
     },
     target: $expiry,
   });
+  options.$expiry = $expiry;
   const $stale = $expiry.map((value) => value === true);
 
   $isPlaceholderData.on(snapshots, () => false).reset(reset);

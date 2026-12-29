@@ -859,7 +859,7 @@ export type ItemOf<Q> =
 export interface UseQueryOptions {
   /**
    * Refetch on subscribe/mount with the query's last params:
-   *  - `true` — only if the data is stale (`$stale`);
+   *  - `true` — only if `$stale` is set or the cache deadline has passed;
    *  - `'always'` — every mount.
    * No-op until the query has run at least once (`status !== 'initial'`) and is enabled.
    */

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, afterEach } from 'vitest';
-import { createEffect } from 'effector';
-import { createQuery } from '../src';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { allSettled, createEffect, createEvent, createStore, fork, serialize, type Scope } from 'effector';
+import { createQuery, invalidate } from '../src';
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 async function until(p: () => boolean) {
@@ -111,5 +111,127 @@ describe('refetchOnMount', () => {
       dispose();
       host.remove();
     });
+  });
+});
+
+function cachedProfile(name: string) {
+  const calls: number[] = [];
+  const changed = createEvent();
+  const $enabled = createStore(true);
+  const query = createQuery({
+    name,
+    enabled: $enabled,
+    handler: (id: number) => calls.push(id),
+    cache: { staleAfter: 10 },
+  });
+  invalidate({ on: changed, refetch: query, revalidate: false });
+  return { query, calls, changed, $enabled };
+}
+
+async function mountProfile(
+  framework: string,
+  query: ReturnType<typeof cachedProfile>['query'],
+  scope: Scope,
+) {
+  const options = { refetchOnMount: true };
+  if (framework === 'React') {
+    const { StrictMode } = await import('react');
+    const { Provider } = await import('effector-react');
+    const { render } = await import('@testing-library/react');
+    const { useQuery } = await import('../src/react');
+    function View() {
+      useQuery(query, options);
+      return null;
+    }
+    const view = render(
+      <StrictMode>
+        <Provider value={scope}>
+          <View />
+        </Provider>
+      </StrictMode>,
+    );
+    return () => view.unmount();
+  }
+  if (framework === 'Vue') {
+    const { mount } = await import('@vue/test-utils');
+    const { EffectorScopePlugin } = await import('effector-vue');
+    const { useQuery } = await import('../src/vue');
+    const view = mount(
+      {
+        setup() {
+          useQuery(query, options);
+          return () => null;
+        },
+      },
+      { global: { plugins: [EffectorScopePlugin({ scope }) as never] } },
+    );
+    return () => view.unmount();
+  }
+  const { Provider } = await import('effector-solid');
+  const { createComponent, createRoot } = await import('solid-js');
+  const { useQuery } = await import('../src/solid');
+  return createRoot((dispose) => {
+    createComponent(Provider, {
+      value: scope,
+      get children() {
+        useQuery(query, options);
+        return null;
+      },
+    });
+    return dispose;
+  });
+}
+
+describe.each(['React', 'Vue', 'Solid'])('%s mount freshness', (framework) => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each(['live', 'hydrated'])('checks the %s deadline in the provider scope', async (kind) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(100);
+    const { query, calls } = cachedProfile(framework + kind);
+    const origin = fork();
+    await allSettled(query.start, { scope: origin, params: 7 });
+    const scope = kind === 'live' ? origin : fork({ values: JSON.parse(JSON.stringify(serialize(origin))) });
+    const other = fork();
+
+    for (const [time, expected] of [
+      [109, [7]],
+      [110, [7, 7]],
+      [111, [7, 7]],
+    ] as const) {
+      clock.mockReturnValue(time);
+      const unmount = await mountProfile(framework, query, scope);
+      try {
+        await allSettled(scope);
+        expect(calls).toEqual(expected);
+        expect(scope.getState(query.$data)).toBe(expected.length);
+        expect(other.getState(query.$status)).toBe('initial');
+      } finally {
+        unmount();
+      }
+    }
+  });
+
+  it('respects disabled and initial queries and refetches an invalidated result', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(100);
+    const { query, calls, changed, $enabled } = cachedProfile(framework);
+    const scope = fork();
+    const initial = await mountProfile(framework, query, scope);
+    initial();
+    expect(calls).toEqual([]);
+    await allSettled(query.start, { scope, params: 8 });
+    await allSettled(changed, { scope });
+    expect(scope.getState(query.$stale)).toBe(true);
+    await allSettled($enabled, { scope, params: false });
+    const disabled = await mountProfile(framework, query, scope);
+    disabled();
+    expect(calls).toEqual([8]);
+    await allSettled($enabled, { scope, params: true });
+    const unmount = await mountProfile(framework, query, scope);
+    try {
+      await allSettled(scope);
+      expect(calls).toEqual([8, 8]);
+    } finally {
+      unmount();
+    }
   });
 });
