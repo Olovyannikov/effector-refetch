@@ -46,7 +46,8 @@ pnpm install
 
    ```bash
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
-     pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
+     pnpm test:coverage && pnpm build && pnpm api:check &&
+     node scripts/bench-store-cache.mjs --check &&
      node scripts/bench-concurrency.mjs --check &&
      pnpm typecheck:consumer && pnpm typecheck:recipes &&
      pnpm -C examples/vike install --frozen-lockfile && pnpm -C examples/vike test &&
@@ -137,6 +138,15 @@ pnpm docs:preview
 `pnpm build` сверяет экспорты исходников с декларациями ESM и CommonJS,
 затем загружает оба JavaScript-файла и проверяет имена доступных значений.
 Сигнатуры проверяйте в тестах типов на стороне потребителя.
+
+После сборки запустите `pnpm api:check`. CI сверяет декларации ESM и CommonJS для каждого
+пути импорта со снимком `test/public-api.md`. В нём видны порядок перегрузок и изменения
+вспомогательных типов, от которых зависят публичные сигнатуры. Комментарии пропускаются.
+Изменение снимка требует проверки совместимости. Вспомогательные типы остаются внутренними.
+
+Если вы меняете API намеренно, выполните `pnpm api:update`. Команда пересоберёт пакет
+и обновит снимок. Проверьте `git diff -- test/public-api.md`, добавьте тест типов
+на стороне потребителя и включите снимок в тот же PR.
 
 `pnpm docs:gen` обновляет [справочник API](/ru/api/reference) на обоих языках.
 `pnpm docs:versions` сверяет готовые таблицы с текущими исходниками.

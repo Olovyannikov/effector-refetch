@@ -46,7 +46,8 @@ pnpm install
 
    ```bash
    pnpm typecheck && pnpm typecheck:tsc && pnpm lint && pnpm format:check &&
-     pnpm test:coverage && pnpm build && node scripts/bench-store-cache.mjs --check &&
+     pnpm test:coverage && pnpm build && pnpm api:check &&
+     node scripts/bench-store-cache.mjs --check &&
      node scripts/bench-concurrency.mjs --check &&
      pnpm typecheck:consumer && pnpm typecheck:recipes &&
      pnpm -C examples/vike install --frozen-lockfile && pnpm -C examples/vike test &&
@@ -137,6 +138,15 @@ to its source in `tsconfig.json` and add a library entry in `vite.config.ts`.
 `pnpm build` compares the source exports with the ESM and CommonJS declarations
 and loads both JavaScript files to check the runtime names. Use consumer type
 tests to verify the signatures.
+
+After building, run `pnpm api:check`. CI checks the ESM and CommonJS declarations for
+every import path against `test/public-api.md`. The report preserves overload order
+and helper types that affect public signatures. It omits comments. Changes need a
+compatibility review. Private helpers remain internal.
+
+For an intentional API change, run `pnpm api:update` to rebuild and refresh the report.
+Review `git diff -- test/public-api.md`, add a consumer type test and commit the report
+in the same PR.
 
 `pnpm docs:gen` regenerates the [API reference](/api/reference) in both languages.
 `pnpm docs:versions` checks the rendered tables against the current sources.

@@ -25,6 +25,7 @@ jobs:
       - run: pnpm format:check
       - run: pnpm test:coverage
       - run: pnpm build
+      - run: pnpm api:check
       - run: node scripts/bench-store-cache.mjs --check
       - run: node scripts/bench-concurrency.mjs --check
       - run: pnpm typecheck:consumer
