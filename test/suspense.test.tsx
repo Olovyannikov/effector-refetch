@@ -407,6 +407,59 @@ describe('useSuspenseQuery — parameter ownership', () => {
     expect(count()).toBe(before);
   });
 
+  it.each(['unchanged', 'refreshed', 'failed'] as const)(
+    'keeps a shared %s result when the mounted reader leaves during another render',
+    async (outcome) => {
+      const { calls, query, row } = setup('TAKE_EVERY');
+      const scope = fork();
+      const first = allSettled(query.start, { scope, params: 1 });
+      calls.resolve(0, 'Ada');
+      await first;
+      const mounted = render(<Provider value={scope}>{row(1)}</Provider>);
+      function Both() {
+        const a = useSuspenseQuery(query, 1);
+        const b = useSuspenseQuery(query, 2);
+        return (
+          <span>
+            {a} and {b}
+          </span>
+        );
+      }
+      const pending = render(
+        <Provider value={scope}>
+          <ErrorBoundary>
+            <Suspense fallback="waiting">
+              <Both />
+            </Suspense>
+          </ErrorBoundary>
+        </Provider>,
+      );
+      try {
+        await waitFor(() => expect(calls.started).toEqual([1, 2]));
+        mounted.unmount();
+        if (outcome !== 'unchanged') {
+          scopeBind(query.refresh, { scope })(1);
+          await act(async () => {
+            if (outcome === 'refreshed') calls.resolve(2, 'Grace');
+            else calls.reject(2, new Error('offline'));
+          });
+        }
+        await act(async () => calls.resolve(1, 'Bob'));
+        expect(calls.started).toEqual(outcome === 'unchanged' ? [1, 2] : [1, 2, 1]);
+        expect(pending.container.textContent).toBe(
+          outcome === 'failed'
+            ? 'boundary: offline'
+            : outcome === 'refreshed'
+              ? 'Grace and Bob'
+              : 'Ada and Bob',
+        );
+      } finally {
+        pending.unmount();
+        await act(async () => calls.resolveAll('cleanup'));
+      }
+    },
+  );
+
   it('keeps both mounted readers visible during a same-key refresh', async () => {
     const { calls, query, row } = setup();
     const scope = fork();
@@ -961,34 +1014,44 @@ describe('useSuspenseQuery — parameter ownership', () => {
     },
   );
 
-  it('releases the observer when React abandons a retained result before commit', async () => {
-    const { calls, query } = setup();
-    const first = query.startAsync(1);
-    calls.resolve(0, 'Ada');
-    await first;
-    const updates = query.__.suspense.$snapshot.updates;
-    const count = () => (updates as unknown as { graphite: { next: unknown[] } }).graphite.next.length;
-    const before = count();
-    const blocked = new Promise<never>(() => {});
-    function View(): never {
-      useSuspenseQuery(query, 1);
-      throw blocked;
-    }
-    vi.useFakeTimers();
-    try {
-      const ui = render(
-        <Suspense fallback="waiting">
-          <View />
-        </Suspense>,
-      );
-      expect(count()).toBe(before + 1);
-      ui.unmount();
-      vi.advanceTimersByTime(30_000);
-      expect(count()).toBe(before);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+  it.each(['absent', 'leaves', 'stays'] as const)(
+    'expires an abandoned render when a mounted reader is %s',
+    async (reader) => {
+      const { calls, query, row } = setup();
+      const first = query.startAsync(1);
+      calls.resolve(0, 'Ada');
+      await first;
+      const updates = query.__.suspense.$snapshot.updates;
+      const count = () => (updates as unknown as { graphite: { next: unknown[] } }).graphite.next.length;
+      const before = count();
+      const blocked = new Promise<never>(() => {});
+      function View(): never {
+        useSuspenseQuery(query, 1);
+        throw blocked;
+      }
+      vi.useFakeTimers();
+      try {
+        const mounted = reader === 'absent' ? undefined : render(row(1));
+        const ui = render(
+          <Suspense fallback="waiting">
+            <View />
+          </Suspense>,
+        );
+        ui.unmount();
+        if (reader === 'leaves') mounted?.unmount();
+        vi.advanceTimersByTime(29_999);
+        expect(count()).toBe(before + 1);
+        vi.advanceTimersByTime(1);
+        if (reader === 'stays') {
+          expect(count()).toBe(before + 1);
+          mounted?.unmount();
+        }
+        expect(count()).toBe(before);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it('keeps a preloaded result through a shared boundary retry before the first commit', async () => {
     const { calls, query } = setup();
