@@ -209,7 +209,9 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   if (!entry.join) {
     const matchesKey = (run: { params: Params; mapped: unknown }) =>
       typeof run.mapped !== 'symbol' && readKey(run.params, run.mapped) === key;
-    const running = active.find(matchesKey);
+    // An older run can outlive both a failure and its retry. Only a matching
+    // run that started after the retained result should block reuse.
+    const running = active.some((run) => matchesKey(run) && !entry.overlap?.has(run.callers));
     const done = status === 'done';
     if (!locked && !running && (done || status === 'fail')) {
       const matches = snapshot.owner
@@ -217,7 +219,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
         : canHydrate && stringify(owner) === stringify(params);
       if (matches) entry.result = { ok: done, value: done ? state.data : error };
     }
-    if (entry.result && (!running || entry.users || entry.overlap?.has(running.callers))) {
+    if (entry.result && (!running || entry.users)) {
       retain();
       if (!entry.result.ok) throw entry.result.value;
       return entry.result.value as Mapped;
@@ -233,7 +235,6 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     }
 
     activate();
-    const callers = running?.callers ?? [];
     const joined: Caller[][] = [];
     const waiting = (entries.waiting ??= new Set());
     const settle: Caller = (outcome, value) => {
@@ -280,6 +281,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     if (running) {
       for (const run of active) if (matchesKey(run)) entry.join(run.callers);
     } else {
+      const callers: Caller[] = [];
       entry.join(callers);
       // Starting synchronously here would update subscribed siblings during render.
       // A gate can close after render. Registering now could attach a result

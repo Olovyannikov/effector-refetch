@@ -146,6 +146,12 @@ one to finish for that key can show data or reach the Error Boundary. The hook
 leaves the other requests running. A manual `startAsync` still receives its
 own response.
 
+To retry after an error, call `userQuery.refresh(id)` in the same scope before
+resetting the Error Boundary. The remounted reader waits for the retry or
+shows its result if it has already finished. An older request for the same
+ID can still be running. Resetting the boundary alone can show the same
+error again.
+
 With `TAKE_EVERY`, mounted readers apply results for their own key in completion
 order. If the second refresh of user 1 finishes first, its result appears while
 the first refresh is still pending. If the first refresh later succeeds, its
