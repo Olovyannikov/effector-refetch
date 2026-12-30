@@ -80,7 +80,8 @@ interface Waiter {
 }
 
 interface Entry extends Waiter {
-  pending?: boolean;
+  join?: (callers: Caller[]) => void;
+  overlap?: WeakSet<Caller[]>;
   result?: { ok: boolean; value: unknown };
   users: number;
   // Browser timers are numbers. Node timers can also release the event loop.
@@ -88,7 +89,12 @@ interface Entry extends Waiter {
 }
 
 // Reset replaces the query's generation. Forks and generations can both be collected.
-type Entries = Map<string, Entry> & Waiter & { observer?: { node: Node; users: number } };
+type Entries = Map<string, Entry> &
+  Waiter & {
+    observer?: { node: Node; users: number };
+    waiting?: Set<Caller[]>;
+    stop?: () => void;
+  };
 const byScope = new WeakMap<object, WeakMap<object, Entries>>();
 
 function resources(scope: object, generation: object) {
@@ -133,7 +139,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   const key = locked ? '' : readKey(params, mapOf(params, src));
   const entry: Entry = entries.get(key) ?? { users: 0 };
   const release = () => {
-    if (!entry.users && !entry.pending && entries.get(key) === entry) entries.delete(key);
+    if (!entry.users && !entry.join && entries.get(key) === entry) entries.delete(key);
   };
   // React may abandon a suspended tree without running effect cleanup. Keep
   // outcomes long enough for a retry, including siblings in the same boundary.
@@ -200,8 +206,9 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     throw waiter.promise;
   };
 
-  if (!entry.pending) {
-    const matchesKey = (run: { params: Params; mapped: unknown }) => readKey(run.params, run.mapped) === key;
+  if (!entry.join) {
+    const matchesKey = (run: { params: Params; mapped: unknown }) =>
+      typeof run.mapped !== 'symbol' && readKey(run.params, run.mapped) === key;
     const running = active.find(matchesKey);
     const done = status === 'done';
     if (!locked && !running && (done || status === 'fail')) {
@@ -210,7 +217,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
         : canHydrate && stringify(owner) === stringify(params);
       if (matches) entry.result = { ok: done, value: done ? state.data : error };
     }
-    if (entry.result && (!running || entry.users)) {
+    if (entry.result && (!running || entry.users || entry.overlap?.has(running.callers))) {
       retain();
       if (!entry.result.ok) throw entry.result.value;
       return entry.result.value as Mapped;
@@ -226,17 +233,54 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     }
 
     activate();
-    entry.pending = true;
+    const callers = running?.callers ?? [];
+    const joined: Caller[][] = [];
+    const waiting = (entries.waiting ??= new Set());
     const settle: Caller = (outcome, value) => {
-      entry.pending = false;
+      // Each execution owns its caller list. Detach just this read from
+      // the slower runs, leaving their transports and manual callers alone.
+      for (const list of joined) {
+        waiting.delete(list);
+        const index = list.indexOf(settle);
+        if (index >= 0) list.splice(index, 1);
+      }
+      if (!waiting.size) {
+        entries.stop?.();
+        entries.stop = undefined;
+      }
+      entry.join = undefined;
       if (outcome !== 'discarded') {
+        // A later refresh must still suspend a new reader. Only runs that
+        // overlapped this result can remain pending on the retry render.
+        entry.overlap = joined.length > 1 ? new WeakSet(joined) : undefined;
         entry.result = { ok: outcome === 'done', value };
         retain();
       } else release();
       entry.wake?.();
     };
-    if (running) running.callers.push(settle);
-    else {
+    entry.join = (list) => {
+      waiting.add(list);
+      joined.push(list);
+      list.push(settle);
+    };
+    // Share one watch across suspended keys. A root watch sees forks too,
+    // so only consider updates that include one of our own executions.
+    entries.stop ??= createWatch({
+      unit: $activeRuns.updates,
+      scope,
+      fn: (runs) => {
+        if (runs.length < 2 || !runs.some((run) => waiting.has(run.callers))) return;
+        for (const run of runs) {
+          // A barrier can defer mapping until unlock.
+          if (!waiting.has(run.callers) && typeof run.mapped !== 'symbol')
+            entries.get(readKey(run.params, run.mapped))?.join?.(run.callers);
+        }
+      },
+    });
+    if (running) {
+      for (const run of active) if (matchesKey(run)) entry.join(run.callers);
+    } else {
+      entry.join(callers);
       // Starting synchronously here would update subscribed siblings during render.
       // A gate can close after render. Registering now could attach a result
       // mapped on unlock to the key we computed before the lock.
@@ -252,7 +296,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
           settle('discarded', null);
           return;
         }
-        register({ callers: [settle], lane: Symbol() });
+        register({ callers, lane: Symbol() });
         // This microtask starts work outside the graph. Restore the ambient
         // fork on settlement just like a browser event or a polling tick.
         start(params);
