@@ -140,6 +140,12 @@ and a terminal failure reaches the Error Boundary. For a query-wide refresh indi
 read `useUnit(userQuery.$isRefetching)`. A new key without data, a reset or a locked
 barrier can show the fallback again.
 
+With `TAKE_EVERY`, mounted readers apply results for their own key in completion
+order. If the second refresh of user 1 finishes first, its result appears while
+the first refresh is still pending. If the first refresh later succeeds, its
+result replaces the second. Cancelling it keeps the displayed result. Neither
+refresh changes what a sibling shows for user 2.
+
 Within one scope, two components with `id={1}` share one load. A component with
 `id={2}` can load in parallel, even under `TAKE_LATEST`. If the ID changes during
 loading, a late response for the old ID cannot supply the new view. The key
