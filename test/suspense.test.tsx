@@ -288,6 +288,11 @@ describe('useSuspenseQuery — cancel while suspended (audit regression)', () =>
 describe('useSuspenseQuery — parameter ownership', () => {
   afterEach(() => cleanup());
 
+  // Inspect the graph only in tests to verify observer lifetime.
+  function observerCount(updates: unknown) {
+    return () => (updates as { graphite: { next: unknown[] } }).graphite.next.length;
+  }
+
   function setup(concurrency: 'TAKE_EVERY' | 'TAKE_LATEST' = 'TAKE_LATEST') {
     const calls = deferredEffect<number, string>();
     const query = createQuery({ name: 'users', effect: calls.fx, concurrency });
@@ -377,8 +382,7 @@ describe('useSuspenseQuery — parameter ownership', () => {
     const second = fork({ handlers: [[query.effect, (id: number) => 'second-' + id]] });
     // Count subscriptions only in this test. Each query update must reach one
     // observer per mounted fork, regardless of the number of readers.
-    const updates = query.__.suspense.$snapshot.updates;
-    const count = () => (updates as unknown as { graphite: { next: unknown[] } }).graphite.next.length;
+    const count = observerCount(query.__.suspense.$snapshot.updates);
     const before = count();
     const view = (both: boolean) => (
       <Provider value={first}>
@@ -407,15 +411,25 @@ describe('useSuspenseQuery — parameter ownership', () => {
     expect(count()).toBe(before);
   });
 
-  it.each(['unchanged', 'refreshed', 'failed'] as const)(
-    'keeps a shared %s result when the mounted reader leaves during another render',
-    async (outcome) => {
+  it.each([
+    ['unchanged', 'before'],
+    ['refreshed', 'before'],
+    ['failed', 'before'],
+    ['unchanged', 'during'],
+    ['refreshed', 'during'],
+    ['failed', 'during'],
+  ] as const)(
+    'keeps a shared %s result when a reader mounts %s the wait and leaves',
+    async (outcome, timing) => {
       const { calls, query, row } = setup('TAKE_EVERY');
       const scope = fork();
       const first = allSettled(query.start, { scope, params: 1 });
       calls.resolve(0, 'Ada');
       await first;
-      const mounted = render(<Provider value={scope}>{row(1)}</Provider>);
+      const count = observerCount(query.__.suspense.$snapshot.updates);
+      const before = count();
+      const mountOne = () => render(<Provider value={scope}>{row(1)}</Provider>);
+      const mounted = timing === 'before' ? mountOne() : undefined;
       function Both() {
         const a = useSuspenseQuery(query, 1);
         const b = useSuspenseQuery(query, 2);
@@ -436,7 +450,9 @@ describe('useSuspenseQuery — parameter ownership', () => {
       );
       try {
         await waitFor(() => expect(calls.started).toEqual([1, 2]));
-        mounted.unmount();
+        const other = mounted ?? mountOne();
+        expect(other.container.textContent).toBe('Ada');
+        other.unmount();
         if (outcome !== 'unchanged') {
           scopeBind(query.refresh, { scope })(1);
           await act(async () => {
@@ -457,8 +473,57 @@ describe('useSuspenseQuery — parameter ownership', () => {
         pending.unmount();
         await act(async () => calls.resolveAll('cleanup'));
       }
+      if (outcome !== 'failed') expect(count()).toBe(before);
     },
   );
+
+  it('keeps the original deadline during a disabled wait and releases other scopes immediately', async () => {
+    const enabled = createStore(true);
+    const query = createQuery({ enabled, handler: (id: number) => 'user-' + id });
+    const first = fork();
+    const other = fork();
+    for (const scope of [first, other]) await allSettled(query.start, { scope, params: 1 });
+    await allSettled(enabled, { scope: first, params: false });
+    const count = observerCount(query.__.suspense.$snapshot.updates);
+    const before = count();
+    function One() {
+      return <span>{useSuspenseQuery(query, 1)}</span>;
+    }
+    function Both() {
+      useSuspenseQuery(query, 1);
+      return <span>{useSuspenseQuery(query, 2)}</span>;
+    }
+    vi.useFakeTimers();
+    try {
+      const waiting = render(
+        <Provider value={first}>
+          <Suspense fallback="waiting">
+            <Both />
+          </Suspense>
+        </Provider>,
+      );
+      expect(waiting.container.textContent).toBe('waiting');
+      vi.advanceTimersByTime(20_000);
+      for (const scope of [first, other]) {
+        const temporary = render(
+          <Provider value={scope}>
+            <One />
+          </Provider>,
+        );
+        expect(temporary.container.textContent).toBe('user-1');
+        temporary.unmount();
+        expect(count()).toBe(before + 1);
+      }
+      waiting.unmount();
+      vi.advanceTimersByTime(9_999);
+      expect(count()).toBe(before + 1);
+      vi.advanceTimersByTime(1);
+      expect(count()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+      await allSettled(query.reset, { scope: first });
+    }
+  });
 
   it('keeps both mounted readers visible during a same-key refresh', async () => {
     const { calls, query, row } = setup();
@@ -1021,8 +1086,7 @@ describe('useSuspenseQuery — parameter ownership', () => {
       const first = query.startAsync(1);
       calls.resolve(0, 'Ada');
       await first;
-      const updates = query.__.suspense.$snapshot.updates;
-      const count = () => (updates as unknown as { graphite: { next: unknown[] } }).graphite.next.length;
+      const count = observerCount(query.__.suspense.$snapshot.updates);
       const before = count();
       const blocked = new Promise<never>(() => {});
       function View(): never {

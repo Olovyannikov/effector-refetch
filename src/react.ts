@@ -91,7 +91,7 @@ interface Entry extends Waiter {
 // Reset replaces the query's generation. Forks and generations can both be collected.
 type Entries = Map<string, Entry> &
   Waiter & {
-    observer?: { node: Node; keys: Set<Entry> };
+    observer?: { node: Node; keys: Map<string, Entry> };
     waiting?: Set<Caller[]>;
     stop?: () => void;
   };
@@ -146,10 +146,10 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   };
   const release = () => {
     clearExpiry();
-    if (readers.size) return;
-    if (entries.get(key) === entry) entries.delete(key);
+    if (readers.size || entries.get(key) !== entry) return;
+    entries.delete(key);
     const observer = entries.observer;
-    if (observer?.keys.delete(entry) && !observer.keys.size) {
+    if (observer?.keys.delete(key) && !observer.keys.size) {
       clearNode(observer.node);
       entries.observer = undefined;
     }
@@ -167,7 +167,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     // A sibling can suspend the render after this read succeeds. Observe
     // retained keys immediately and share the same node after commit.
     const observer = (entries.observer ??= {
-      keys: new Set<Entry>(),
+      keys: new Map<string, Entry>(),
       node: createNode({
         parent: [$snapshot.updates],
         // clearNode follows owners on the last unmount or expiry.
@@ -178,8 +178,8 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
             fn: ({ generation, owner }: ReadSnapshot<Params>, _, stack) => {
               if (!owner || generation !== snapshot.generation || (stack.scope ?? undefined) !== scope)
                 return;
-              const target = entries.get(readKey(owner.params, owner.mapped));
-              if (!target || !observer.keys.has(target)) return;
+              const target = observer.keys.get(readKey(owner.params, owner.mapped));
+              if (!target) return;
               const ok = settled.status.getState() === 'done';
               target.result = { ok, value: (ok ? query.$data : settled.error).getState() };
             },
@@ -187,10 +187,12 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
         ],
       }),
     });
-    observer.keys.add(entry);
+    observer.keys.set(key, entry);
   };
   useEffect(() => {
-    clearExpiry();
+    // A temporary reader can commit while another render of this query
+    // is waiting for its next key. Keep the original deadline for that retry.
+    if (!entries.stop && !entries.promise) clearExpiry();
     readers.add(reader);
     retain();
     return () => {
