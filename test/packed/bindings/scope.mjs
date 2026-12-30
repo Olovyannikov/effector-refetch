@@ -424,6 +424,70 @@ for (const [mode, load, other] of [
     const { useQuery, useSuspenseQuery } = await load('effector-refetch/' + framework);
     const name = mode + '-' + framework;
 
+    test(name + ' restores root dispatch after refetchOnMount', async () => {
+      const { createStore, createEvent } = await load('effector');
+      const scope = fork();
+      const update = createEvent();
+      const count = createStore(0).on(update, (n) => n + 1);
+      const calls = [];
+      const query = createQuery({ handler: async (id) => calls.push(id) });
+      await allSettled(query.start, { scope, params: 7 });
+      const dispose = await mount(framework, load, scope, () => {
+        useQuery(query, { refetchOnMount: 'always' });
+        return null;
+      });
+      try {
+        // A consumer allSettled here would hide an ambient fork leak.
+        await setImmediate();
+        update();
+        assert.deepEqual(calls, [7, 7]);
+        assert.equal(scope.getState(query.$data), 2);
+        assert.equal(scope.getState(count), 0);
+        assert.equal(count.getState(), 1);
+        assert.equal(query.$data.getState(), null);
+      } finally {
+        dispose();
+      }
+    });
+
+    test(name + ' shares one wait for accepted mount refreshes only', { timeout: 5000 }, async () => {
+      const scope = fork();
+      const calls = [];
+      const query = createQuery({ handler: async (id) => calls.push(id), cache: { staleAfter: 60_000 } });
+      await allSettled(query.start, { scope, params: 7 });
+      const waiting = createQuery({ barrier: createBarrier({ active: true }), handler: () => 1 });
+      const pending = allSettled(waiting.start, { scope });
+      const stop = refetchOnWindowFocus(createQuery({ handler: () => 0 }), scope);
+      // Private count for this test only. The caller's own wait must survive.
+      const queued = () => scope.fxCount.scope.defers.length;
+      const before = queued();
+      const visit = async (mode) => {
+        const dispose = await mount(framework, load, scope, () => {
+          useQuery(query, { refetchOnMount: mode });
+          return null;
+        });
+        dispose();
+        await setImmediate();
+      };
+      try {
+        await visit(true);
+        assert.deepEqual(calls, [7]);
+        assert.equal(queued(), before);
+        await visit('always');
+        await visit('always');
+        assert.deepEqual(calls, [7, 7, 7]);
+        assert.equal(queued(), before + 1);
+        browser.dispatchEvent(new browser.Event('focus'));
+        assert.equal(queued(), before + 1);
+      } finally {
+        stop();
+        scopeBind(waiting.cancel, { scope })();
+        await pending;
+      }
+      await setImmediate();
+      assert.equal(queued(), 0);
+    });
+
     test(name + ' preserves a hydrated null on mount and a live void on focus', async () => {
       const key = name + '-nullable';
       const initial = foreign.createQuery({ name: key, handler: String });

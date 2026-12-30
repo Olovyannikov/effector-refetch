@@ -15,21 +15,21 @@
   {
     "name": "core (createMutation only)",
     "path": "dist/index.mjs",
-    "limit": "12.16 kB",
+    "limit": "12.17 kB",
     "ignore": ["effector"],
     "import": "{ createMutation }"
   },
   {
     "name": "core (createInfiniteQuery only)",
     "path": "dist/index.mjs",
-    "limit": "15.16 kB",
+    "limit": "15.19 kB",
     "ignore": ["effector"],
     "import": "{ createInfiniteQuery }"
   },
   {
     "name": "react binding",
     "path": "dist/react.mjs",
-    "limit": "1.38 kB",
+    "limit": "1.45 kB",
     "ignore": ["effector", "effector-react", "react"]
   },
   {

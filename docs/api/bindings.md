@@ -123,6 +123,11 @@ running. After success or failure, the next mount checks again. Other scopes are
 independent. Explicit `start` and `refetch` calls still follow the query's cache and
 concurrency settings.
 
+In React, Vue and Solid, a mount refresh runs in the component's scope.
+Once that scope settles, unbound events go to the root again, even if the
+refresh failed. A long-running effect can delay this step. Mounts that skip
+the refresh add no wait.
+
 ## Suspense (React)
 
 `useSuspenseQuery(userQuery, id)` returns the data for that `id`. React shows the

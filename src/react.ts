@@ -95,7 +95,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   query: Query<Params, Result, Error, Mapped, any, any, any>,
   ...args: [Params] extends [void] ? [] : [Params]
 ): Mapped {
-  const { stringify, settled, bindExternal } = checkedConfig(query, scopeBind);
+  const { stringify, settled, trackScope } = checkedConfig(query, scopeBind);
   // mapData can use public params even when two inputs map to the same effect params.
   const readKey = (params: unknown, mapped: unknown) => stringify({ params, mapped });
   const scope = useProvidedScope() ?? undefined;
@@ -108,7 +108,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     mapOf,
     canHydrate,
   } = query.__.suspense;
-  const { state, status, error, active, snapshot, src, register, locked, owner } = useUnit({
+  const { state, status, error, active, snapshot, src, register, start, locked, owner } = useUnit({
     // A sibling's pending state can mask the last settled status and error.
     ...settled,
     ...(gate && { locked: gate }),
@@ -117,6 +117,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     snapshot: $snapshot,
     src: $mapSrc,
     register: registerCaller,
+    start: query.start,
   });
   const entries = resources(scope ?? query, snapshot.generation);
   const params = args[0] as Params;
@@ -214,7 +215,8 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
         register({ callers: [settle], lane: Symbol() });
         // This microtask starts work outside the graph. Restore the ambient
         // fork on settlement just like a browser event or a polling tick.
-        bindExternal(query.start, scope)(params);
+        start(params);
+        if (scope) trackScope(scope);
       });
     }
   }
