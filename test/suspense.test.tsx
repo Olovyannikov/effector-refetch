@@ -669,6 +669,47 @@ describe('useSuspenseQuery — parameter ownership', () => {
     await expect(pending).resolves.toBe('Ada');
   });
 
+  it.each(['pending', 'done', 'fail'] as const)(
+    'rechecks a %s retry after a first-read failure while the original run is still pending',
+    async (retry) => {
+      const { calls, query, row } = setup('TAKE_EVERY');
+      const scope = fork();
+      const refresh = scopeBind(query.refresh, { scope });
+      const first = allSettled(query.startAsync, { scope, params: 1 });
+      const view = (attempt: number) => (
+        <Provider value={scope}>
+          <ErrorBoundary key={attempt}>{row(1)}</ErrorBoundary>
+        </Provider>
+      );
+      const ui = render(view(0));
+      refresh(1);
+      await act(async () => calls.reject(1, new Error('offline')));
+      expect(screen.getByText('boundary: offline')).toBeTruthy();
+
+      // A new run for another key is not a retry of the failed read.
+      refresh(2);
+      ui.rerender(view(1));
+      expect(screen.getByText('boundary: offline')).toBeTruthy();
+      await act(async () => calls.resolve(2, 'Bob'));
+      refresh(1);
+      if (retry === 'done') await act(async () => calls.resolve(3, 'Grace'));
+      if (retry === 'fail') await act(async () => calls.reject(3, new Error('unavailable')));
+      ui.rerender(view(2));
+      if (retry === 'pending') {
+        expect(screen.getByText('waiting for 1')).toBeTruthy();
+        await act(async () => calls.resolve(3, 'Grace'));
+      }
+      expect(screen.getByText(retry === 'fail' ? 'boundary: unavailable' : 'Grace')).toBeTruthy();
+      expect(scope.getState(query.$inFlight)).toBe(1);
+      await act(async () => {
+        calls.resolve(0, 'Ada');
+        await expect(first).resolves.toEqual({ status: 'done', value: 'Ada' });
+      });
+      if (retry !== 'fail') expect(screen.getByText('Ada')).toBeTruthy();
+      expect(calls.started).toEqual([1, 1, 2, 1]);
+    },
+  );
+
   it('shares and releases the first-read watch without joining another fork or key', async () => {
     const { calls, query, row } = setup('TAKE_EVERY');
     const { $activeRuns } = query.__.suspense;

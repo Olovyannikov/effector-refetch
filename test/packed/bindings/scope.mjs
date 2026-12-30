@@ -365,6 +365,76 @@ for (const [mode, load, other] of [
     );
   }
 
+  for (const timing of ['pending', 'complete']) {
+    test(mode + ' Suspense remount with a ' + timing + ' retry', { timeout: 5000 }, async () => {
+      const { Component, createElement, Suspense, useEffect } = await load('react');
+      const { useSuspenseQuery } = await load('effector-refetch/react');
+      const scope = fork();
+      const gates = Array.from({ length: 3 }, () => Promise.withResolvers());
+      const caught = Promise.withResolvers();
+      const shown = Promise.withResolvers();
+      const calls = [];
+      const query = createQuery({
+        concurrency: 'TAKE_EVERY',
+        handler: (id) => gates[calls.push(id) - 1].promise,
+      });
+      class Boundary extends Component {
+        static getDerivedStateFromError(error) {
+          return { error };
+        }
+        componentDidCatch(error) {
+          caught.resolve(error.message);
+        }
+        render() {
+          return this.state?.error?.message ?? this.props.children;
+        }
+      }
+      function View() {
+        const value = useSuspenseQuery(query, 7);
+        useEffect(() => shown.resolve(value), [value]);
+        return value;
+      }
+      const visit = () =>
+        mountReact(
+          load,
+          scope,
+          createElement(
+            Boundary,
+            null,
+            createElement(Suspense, { fallback: 'waiting' }, createElement(View)),
+          ),
+        );
+      const first = allSettled(query.startAsync, { scope, params: 7 });
+      const refresh = scopeBind(query.refresh, { scope });
+      let ui = await visit();
+      try {
+        refresh(7);
+        gates[1].reject(new Error('offline'));
+        assert.equal(await caught.promise, 'offline');
+        ui.dispose();
+        refresh(7);
+        if (timing === 'complete') {
+          gates[2].resolve('new');
+          await setImmediate();
+        }
+        ui = await visit();
+        assert.equal(ui.host.textContent, timing === 'pending' ? 'waiting' : 'new');
+        if (timing === 'pending') gates[2].resolve('new');
+        assert.equal(await shown.promise, 'new');
+        assert.equal(scope.getState(query.$inFlight), 1);
+        gates[0].resolve('late');
+        assert.deepEqual(await first, { status: 'done', value: 'late' });
+        await setImmediate();
+        assert.equal(ui.host.textContent, 'late');
+        assert.deepEqual(calls, [7, 7, 7]);
+      } finally {
+        gates.forEach((gate) => gate.resolve('cleanup'));
+        await first;
+        ui.dispose();
+      }
+    });
+  }
+
   test(mode + ' Suspense applies every mounted refresh in completion order', { timeout: 5000 }, async () => {
     const { createElement, Suspense, useEffect } = await load('react');
     const { useSuspenseQuery } = await load('effector-refetch/react');
