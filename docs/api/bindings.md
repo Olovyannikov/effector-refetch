@@ -169,6 +169,8 @@ displaying either result. While it waits, a successful refresh of user 1
 replaces the first result for the next render. If the refresh fails, that
 render sends the error to the Error Boundary. The hook keeps results for
 an uncommitted render for up to 30 seconds.
+If another component was already displaying user 1, unmounting it during
+that wait does not force the remaining reader to load user 1 again.
 
 If user 1 was preloaded and user 2 is already loading when both components
 mount, the first reader shows user 1 immediately. Only the second reader waits.

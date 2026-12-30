@@ -1,6 +1,6 @@
 import { bindingUnits } from './engine/binding';
 import { checkedConfig } from './engine/config';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import {
   clearNode,
   createNode,
@@ -83,7 +83,7 @@ interface Entry extends Waiter {
   join?: (callers: Caller[]) => void;
   overlap?: WeakSet<Caller[]>;
   result?: { ok: boolean; value: unknown };
-  users: number;
+  readers: Set<object>;
   // Browser timers are numbers. Node timers can also release the event loop.
   expiry?: ReturnType<typeof setTimeout> & { unref?: () => void };
 }
@@ -137,14 +137,16 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   const entries = resources(scope ?? query, snapshot.generation);
   const params = args[0] as Params;
   const key = locked ? '' : readKey(params, mapOf(params, src));
-  const entry: Entry = entries.get(key) ?? { users: 0 };
+  const reader = useRef(null);
+  const entry: Entry = entries.get(key) ?? { readers: new Set() };
+  const { readers } = entry;
   const clearExpiry = () => {
     clearTimeout(entry.expiry);
     entry.expiry = undefined;
   };
   const release = () => {
-    if (entry.users) return;
     clearExpiry();
+    if (readers.size) return;
     if (entries.get(key) === entry) entries.delete(key);
     const observer = entries.observer;
     if (observer?.keys.delete(entry) && !observer.keys.size) {
@@ -156,7 +158,9 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   // outcomes long enough for a retry, including siblings in the same boundary.
   const retain = () => {
     entries.set(key, entry);
-    if (!entry.users && !entry.expiry) {
+    // A new reader can suspend on a later hook while another component
+    // already displays this key. Its read must survive that component leaving.
+    if (!readers.has(reader) && !entry.expiry) {
       entry.expiry = setTimeout(release, 30_000);
       entry.expiry.unref?.();
     }
@@ -187,11 +191,11 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   };
   useEffect(() => {
     clearExpiry();
-    entry.users++;
+    readers.add(reader);
     retain();
     return () => {
-      entry.users--;
-      release();
+      readers.delete(reader);
+      if (!entry.expiry) release();
     };
   }, [entries, key, entry]);
 
@@ -222,7 +226,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
         : canHydrate && stringify(owner) === stringify(params);
       if (matches) entry.result = { ok: done, value: done ? state.data : error };
     }
-    if (entry.result && (!running || entry.users)) {
+    if (entry.result && (!running || readers.size)) {
       retain();
       if (!entry.result.ok) throw entry.result.value;
       return entry.result.value as Mapped;
