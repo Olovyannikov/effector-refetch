@@ -411,6 +411,45 @@ describe('useSuspenseQuery — parameter ownership', () => {
     expect(count()).toBe(before);
   });
 
+  it.each([1, 2])('releases the earlier result when user %i commits first', async (first) => {
+    const { calls, query, row } = setup('TAKE_EVERY');
+    const count = observerCount(query.__.suspense.$snapshot.updates);
+    const before = count();
+    const scope = fork();
+    const last = 3 - first;
+    const ui = render(
+      <Provider value={scope}>
+        {row(1)}
+        {row(2)}
+      </Provider>,
+    );
+    await waitFor(() => expect(calls.started).toEqual([1, 2]));
+    await act(async () => calls.resolve(first - 1, 'earlier'));
+    expect(screen.getByText('earlier')).toBeTruthy();
+    expect(screen.getByText('waiting for ' + last)).toBeTruthy();
+    await act(async () => calls.resolve(last - 1, 'latest'));
+    expect(screen.getByText('latest')).toBeTruthy();
+    expect(count()).toBe(before + 1);
+    ui.unmount();
+    expect(count()).toBe(before);
+
+    // Only the last result still belongs to the query. The earlier reader
+    // must not turn its render retry window into a cache on remount.
+    const latest = render(<Provider value={scope}>{row(last)}</Provider>);
+    expect(latest.container.textContent).toBe('latest');
+    latest.unmount();
+    const revisit = render(<Provider value={scope}>{row(first)}</Provider>);
+    try {
+      await waitFor(() => expect(calls.started).toEqual([1, 2, first]));
+      await act(async () => calls.resolve(2, 'fresh'));
+      expect(revisit.container.textContent).toBe('fresh');
+    } finally {
+      revisit.unmount();
+      await act(async () => calls.resolveAll('cleanup'));
+    }
+    expect(count()).toBe(before);
+  });
+
   it.each([
     ['unchanged', 'before'],
     ['refreshed', 'before'],

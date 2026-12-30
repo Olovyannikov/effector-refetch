@@ -29,7 +29,7 @@
   {
     "name": "react binding",
     "path": "dist/react.mjs",
-    "limit": "1.89 kB",
+    "limit": "1.91 kB",
     "ignore": ["effector", "effector-react", "react"]
   },
   {

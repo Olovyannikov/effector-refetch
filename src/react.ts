@@ -190,9 +190,11 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     observer.keys.set(key, entry);
   };
   useEffect(() => {
-    // A temporary reader can commit while another render of this query
-    // is waiting for its next key. Keep the original deadline for that retry.
+    // A temporary mount must preserve a sibling's retry window. Recheck
+    // when the wait ends, even if this reader committed its own key earlier.
     if (!entries.stop && !entries.promise) clearExpiry();
+  }, [entry, entries.stop, entries.promise]);
+  useEffect(() => {
     readers.add(reader);
     retain();
     return () => {
