@@ -57,7 +57,7 @@ import {
 import { admit, complete, resume, type Slot } from './engine/scheduler';
 import { lifecycle, paramsStore, storeOptions } from './engine/snapshot';
 import { setupPolling } from './engine/polling';
-import { bindExternal } from './engine/dispatch';
+import { trackScope } from './engine/dispatch';
 import { inspected, setupIntrospection } from './engine/introspection';
 
 /** Private feed workers keep their runtime state out of snapshots. */
@@ -174,7 +174,7 @@ export function createBaseQuery<Params, Result, Error = unknown, Mapped = Result
   const options: EngineConfig<Params, Result, AttemptError> = {
     name: config.name,
     scopeBind,
-    bindExternal,
+    trackScope,
     stringify: stableStringify,
     invalidate: invalidateCache,
     get $replay() {

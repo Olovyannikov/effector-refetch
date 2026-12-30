@@ -197,6 +197,31 @@ describe.each(['React', 'Vue', 'Solid'])('%s mount freshness', (framework) => {
   afterEach(() => vi.restoreAllMocks());
 
   it.each([true, 'always'] as const)(
+    'restores unbound dispatch after a failed %s mount refresh',
+    async (mode) => {
+      const { query, changed } = cachedProfile(framework + '-failed-' + mode);
+      const handler = vi.fn().mockResolvedValueOnce(1).mockRejectedValueOnce(new Error('offline'));
+      const scope = fork({ handlers: [[query.effect, handler]] });
+      const update = createEvent();
+      const count = createStore(0).on(update, (n) => n + 1);
+      await allSettled(query.start, { scope, params: 7 });
+      await allSettled(changed, { scope });
+      const unmount = await mountProfile(framework, query, scope, 2, mode);
+      try {
+        await until(() => scope.getState(query.$status) === 'fail');
+        update();
+        expect(handler.mock.calls).toEqual([[7], [7]]);
+        expect(scope.getState(query.$status)).toBe('fail');
+        expect(scope.getState(count)).toBe(0);
+        expect(count.getState()).toBe(1);
+        expect(query.$status.getState()).toBe('initial');
+      } finally {
+        unmount();
+      }
+    },
+  );
+
+  it.each([true, 'always'] as const)(
     'shares a refresh between siblings with refetchOnMount=%s',
     async (mode) => {
       const clock = vi.spyOn(Date, 'now').mockReturnValue(100);

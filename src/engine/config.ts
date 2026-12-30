@@ -11,7 +11,7 @@ import type {
 } from 'effector';
 import type { stableStringify } from '../utils';
 import type { createEntryStore } from './cache';
-import type { bindExternal } from './dispatch';
+import type { trackScope } from './dispatch';
 import type { Barrier } from '../barrier';
 import type { CacheAdapter, ConcurrencyStrategy, Mutation, ParamsOf, Query, QueryStatus } from '../types';
 
@@ -20,7 +20,7 @@ export interface EngineConfig<P, R, E, EP = P> {
   readonly $replay: Store<P>;
   readonly settled: { owner: Store<P>; status: Store<QueryStatus>; error: Store<unknown> };
   readonly scopeBind: typeof scopeBind;
-  readonly bindExternal: typeof bindExternal;
+  readonly trackScope: typeof trackScope;
   readonly stringify: typeof stableStringify;
   readonly name?: string;
   readonly invalidate: (policy: InvalidationPolicy) => void;

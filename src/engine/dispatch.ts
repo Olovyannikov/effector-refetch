@@ -12,6 +12,11 @@ async function settle(scope: Scope) {
   dirty.delete(scope);
 }
 
+export function trackScope(scope: Scope) {
+  if (dirty.has(scope)) dirty.set(scope, true);
+  else void settle(scope);
+}
+
 export function bindListener(unit: EventCallable<void>, scope?: Scope) {
   const fire = scope ? bindExternal(unit, scope) : unit;
   return () => fire();
@@ -22,7 +27,6 @@ export function bindExternal<P>(unit: EventCallable<P>, scope: Scope | undefined
   if (!scope) return fire;
   return (params: P) => {
     fire(params);
-    if (dirty.has(scope)) dirty.set(scope, true);
-    else void settle(scope);
+    trackScope(scope);
   };
 }
