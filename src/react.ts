@@ -1,9 +1,18 @@
 import { bindingUnits } from './engine/binding';
 import { checkedConfig } from './engine/config';
 import { useEffect } from 'react';
-import { createWatch, scopeBind, type Store, type Unit } from 'effector';
+import {
+  clearNode,
+  createNode,
+  createWatch,
+  scopeBind,
+  step,
+  type Node,
+  type Store,
+  type Unit,
+} from 'effector';
 import { useUnit, useProvidedScope } from 'effector-react';
-import type { Caller, Query, QueryStatus, UseQueryOptions } from './types';
+import type { Caller, Query, QueryStatus, ReadSnapshot, UseQueryOptions } from './types';
 
 export type { UseQueryOptions };
 
@@ -79,7 +88,7 @@ interface Entry extends Waiter {
 }
 
 // Reset replaces the query's generation. Forks and generations can both be collected.
-type Entries = Map<string, Entry> & Waiter;
+type Entries = Map<string, Entry> & Waiter & { observer?: { node: Node; users: number } };
 const byScope = new WeakMap<object, WeakMap<object, Entries>>();
 
 function resources(scope: object, generation: object) {
@@ -143,7 +152,35 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   useEffect(() => {
     activate();
     entry.users++;
+    // Capture every accepted result before React can batch sibling updates.
+    // One observer serves all mounted keys in this fork and generation.
+    const observer = (entries.observer ??= {
+      users: 0,
+      node: createNode({
+        parent: [$snapshot.updates],
+        // clearNode follows owners to unlink this node on the last unmount.
+        family: { owners: [$snapshot.updates] },
+        node: [
+          step.compute({
+            priority: 'effect',
+            fn: ({ generation, owner }: ReadSnapshot<Params>, _, stack) => {
+              if (!owner || generation !== snapshot.generation || (stack.scope ?? undefined) !== scope)
+                return;
+              const target = entries.get(readKey(owner.params, owner.mapped));
+              if (!target?.users) return;
+              const ok = settled.status.getState() === 'done';
+              target.result = { ok, value: (ok ? query.$data : settled.error).getState() };
+            },
+          }),
+        ],
+      }),
+    });
+    observer.users++;
     return () => {
+      if (!--observer.users) {
+        clearNode(observer.node);
+        entries.observer = undefined;
+      }
       entry.users--;
       release();
     };
@@ -173,7 +210,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
         : canHydrate && stringify(owner) === stringify(params);
       if (matches) entry.result = { ok: done, value: done ? state.data : error };
     }
-    if (!running && entry.result) {
+    if (entry.result && (!running || entry.users)) {
       retain();
       if (!entry.result.ok) throw entry.result.value;
       return entry.result.value as Mapped;
@@ -223,7 +260,5 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
       });
     }
   }
-  // An abandoned render can leave a result behind, but has no mounted readers.
-  if (entry.users && entry.result?.ok) return entry.result.value as Mapped;
   return suspend(entry, $mapSrc.updates);
 }

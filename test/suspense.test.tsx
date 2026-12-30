@@ -288,9 +288,9 @@ describe('useSuspenseQuery — cancel while suspended (audit regression)', () =>
 describe('useSuspenseQuery — parameter ownership', () => {
   afterEach(() => cleanup());
 
-  function setup() {
+  function setup(concurrency: 'TAKE_EVERY' | 'TAKE_LATEST' = 'TAKE_LATEST') {
     const calls = deferredEffect<number, string>();
-    const query = createQuery({ name: 'users', effect: calls.fx });
+    const query = createQuery({ name: 'users', effect: calls.fx, concurrency });
     function User({ id }: { id: number }) {
       const name = useSuspenseQuery(query, id);
       return <span data-testid={'user-' + id}>{name}</span>;
@@ -302,6 +302,110 @@ describe('useSuspenseQuery — parameter ownership', () => {
     );
     return { calls, query, row };
   }
+
+  it.each(['finish', 'cancel', 'fail'] as const)(
+    'shows overlapping TAKE_EVERY results for each mounted key before an older run can %s',
+    async (outcome) => {
+      const { calls, query, row } = setup('TAKE_EVERY');
+      const scope = fork();
+      const refresh = scopeBind(query.refresh, { scope });
+      render(
+        <Provider value={scope}>
+          <ErrorBoundary>{row(1)}</ErrorBoundary>
+          {row(2)}
+        </Provider>,
+      );
+      await waitFor(() => expect(calls.started).toEqual([1, 2]));
+      await act(async () => {
+        calls.resolve(0, 'Ada');
+        calls.resolve(1, 'Bob');
+      });
+      let pending: Promise<unknown>;
+      await act(async () => {
+        pending = allSettled(query.refresh, { scope, params: 1 });
+      });
+      await act(async () => refresh(1));
+      await act(async () => calls.resolve(3, 'Grace'));
+      expect(scope.getState(query.$inFlight)).toBe(1);
+      expect(scope.getState(query.$data)).toBe('Grace');
+      expect(screen.getByText('Grace')).toBeTruthy();
+      await act(async () => {
+        refresh(2);
+        calls.resolve(4, 'Alan');
+      });
+      expect(screen.getByText('Grace')).toBeTruthy();
+      expect(screen.getByText('Alan')).toBeTruthy();
+      await act(async () => {
+        if (outcome === 'cancel') scopeBind(query.cancel, { scope })();
+        if (outcome === 'fail') calls.reject(2, new Error('offline'));
+        else calls.resolve(2, 'Eve');
+        await pending;
+      });
+      const expected = outcome === 'fail' ? 'boundary: offline' : outcome === 'cancel' ? 'Grace' : 'Eve';
+      expect(screen.getByText(expected)).toBeTruthy();
+      expect(screen.getByText('Alan')).toBeTruthy();
+      expect(calls.started).toEqual([1, 2, 1, 1, 2]);
+    },
+  );
+
+  it('keeps both key updates when React batches refreshes into a single render', async () => {
+    const { calls, query, row } = setup('TAKE_EVERY');
+    render(
+      <>
+        {row(1)}
+        {row(2)}
+      </>,
+    );
+    await waitFor(() => expect(calls.started).toEqual([1, 2]));
+    await act(async () => {
+      calls.resolve(0, 'Ada');
+      calls.resolve(1, 'Bob');
+    });
+    await act(async () => {
+      query.refresh(1);
+      query.refresh(2);
+      calls.resolve(2, 'Grace');
+      calls.resolve(3, 'Alan');
+    });
+    expect(screen.getByText('Grace')).toBeTruthy();
+    expect(screen.getByText('Alan')).toBeTruthy();
+  });
+
+  it('shares one observer per fork and removes it when the last mounted reader leaves', async () => {
+    const { query, row } = setup('TAKE_EVERY');
+    const first = fork({ handlers: [[query.effect, (id: number) => 'first-' + id]] });
+    const second = fork({ handlers: [[query.effect, (id: number) => 'second-' + id]] });
+    // Count subscriptions only in this test. Each query update must reach one
+    // observer per mounted fork, regardless of the number of readers.
+    const updates = query.__.suspense.$snapshot.updates;
+    const count = () => (updates as unknown as { graphite: { next: unknown[] } }).graphite.next.length;
+    const before = count();
+    const view = (both: boolean) => (
+      <Provider value={first}>
+        {row(1)}
+        {both && row(2)}
+      </Provider>
+    );
+    const a = render(view(true));
+    await screen.findByText('first-1');
+    await screen.findByText('first-2');
+    expect(count()).toBe(before + 1);
+    const b = render(<Provider value={second}>{row(1)}</Provider>);
+    await screen.findByText('second-1');
+    expect(count()).toBe(before + 2);
+    a.rerender(view(false));
+    expect(count()).toBe(before + 2);
+    await act(async () => {
+      await allSettled(query.refresh, { scope: second, params: 1 });
+      await allSettled(query.refresh, { scope: first, params: 2 });
+    });
+    expect(screen.getByText('first-1')).toBeTruthy();
+    expect(screen.getByText('second-1')).toBeTruthy();
+    a.unmount();
+    expect(count()).toBe(before + 1);
+    b.unmount();
+    expect(count()).toBe(before);
+  });
 
   it('keeps both mounted readers visible during a same-key refresh', async () => {
     const { calls, query, row } = setup();

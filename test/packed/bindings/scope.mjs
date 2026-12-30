@@ -314,6 +314,60 @@ for (const [mode, load, other] of [
     }
   });
 
+  test(mode + ' Suspense applies every mounted refresh in completion order', { timeout: 5000 }, async () => {
+    const { createElement, Suspense, useEffect } = await load('react');
+    const { useSuspenseQuery } = await load('effector-refetch/react');
+    const scope = fork();
+    const ready = [Promise.withResolvers(), Promise.withResolvers()];
+    const slow = Promise.withResolvers();
+    const calls = [];
+    const query = createQuery({
+      concurrency: 'TAKE_EVERY',
+      handler: (id) => {
+        calls.push(id);
+        if (calls.length === 3) return slow.promise;
+        return (calls.length <= 2 ? 'old' : 'new') + id;
+      },
+    });
+    function View({ id }) {
+      const value = useSuspenseQuery(query, id);
+      useEffect(() => ready[id].resolve(), [id]);
+      return value;
+    }
+    const row = (id) => createElement(Suspense, { fallback: 'waiting' }, createElement(View, { id }));
+    // Test-only graph check for cleanup on both supported Effector versions.
+    const subscriptions = () => query.__.suspense.$snapshot.updates.graphite.next.length;
+    const before = subscriptions();
+    const { host, dispose } = await mountReact(load, scope, createElement('div', null, row(0), row(1)));
+    let pending;
+    try {
+      await Promise.all(ready.map((r) => r.promise));
+      const refresh = scopeBind(query.refresh, { scope });
+      pending = allSettled(query.refresh, { scope, params: 0 });
+      await setImmediate();
+      refresh(0);
+      await setImmediate();
+      assert.equal(scope.getState(query.$inFlight), 1);
+      assert.equal(scope.getState(query.$data), 'new0');
+      assert.equal(host.textContent, 'new0old1');
+      refresh(1);
+      await setImmediate();
+      assert.equal(host.textContent, 'new0new1');
+      slow.resolve('late0');
+      await pending;
+      await setImmediate();
+      assert.equal(host.textContent, 'late0new1');
+      assert.deepEqual(calls, [0, 1, 0, 0, 1]);
+      assert.equal(query.$data.getState(), null);
+      assert.equal(subscriptions(), before + 1);
+    } finally {
+      slow.resolve('late0');
+      await pending;
+      dispose();
+    }
+    assert.equal(subscriptions(), before);
+  });
+
   test(mode + ' Suspense reuses a hydrated sibling while another key loads', { timeout: 5000 }, async () => {
     const { createElement, Suspense, useEffect } = await load('react');
     const { useSuspenseQuery } = await load('effector-refetch/react');
