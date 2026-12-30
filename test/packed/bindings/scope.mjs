@@ -435,6 +435,76 @@ for (const [mode, load, other] of [
     });
   }
 
+  for (const timing of ['overlap', 'refresh']) {
+    test(
+      mode + ' Suspense retains a precommit ' + timing + ' while a sibling loads',
+      { timeout: 5000 },
+      async () => {
+        const { createElement, Suspense, useEffect } = await load('react');
+        const { useSuspenseQuery } = await load('effector-refetch/react');
+        const { createEvent, createStore } = await load('effector');
+        const update = createEvent();
+        const count = createStore(0).on(update, (n) => n + 1);
+        const scope = fork();
+        const sibling = Promise.withResolvers();
+        const shown = Promise.withResolvers();
+        const old = Promise.withResolvers();
+        const fresh = Promise.withResolvers();
+        const second = Promise.withResolvers();
+        const calls = [];
+        const query = createQuery({
+          concurrency: 'TAKE_EVERY',
+          handler: (id) => {
+            calls.push(id);
+            if (id === 2) {
+              sibling.resolve();
+              return second.promise;
+            }
+            return calls.length === 1 ? old.promise : fresh.promise;
+          },
+        });
+        function View() {
+          const first = useSuspenseQuery(query, 1);
+          const next = useSuspenseQuery(query, 2);
+          useEffect(() => shown.resolve([first, next]), [first, next]);
+          return first + '/' + next;
+        }
+        const pending = allSettled(query.startAsync, { scope, params: 1 });
+        const refresh = scopeBind(query.refresh, { scope });
+        const { host, dispose } = await mountReact(
+          load,
+          scope,
+          createElement(Suspense, { fallback: 'waiting' }, createElement(View)),
+        );
+        try {
+          if (timing === 'overlap') refresh(1);
+          old.resolve('old');
+          await sibling.promise;
+          if (timing === 'refresh') refresh(1);
+          fresh.resolve('new');
+          await setImmediate();
+          assert.equal(scope.getState(query.$data), 'new');
+          assert.equal(host.textContent, 'waiting');
+          second.resolve('Bob');
+          assert.deepEqual(await shown.promise, ['new', 'Bob']);
+          assert.deepEqual(await pending, { status: 'done', value: 'old' });
+          assert.deepEqual(calls, timing === 'overlap' ? [1, 1, 2] : [1, 2, 1]);
+          await setImmediate();
+          update();
+          assert.equal(scope.getState(count), 0);
+          assert.equal(count.getState(), 1);
+          assert.equal(query.$data.getState(), null);
+        } finally {
+          old.resolve('old');
+          fresh.resolve('new');
+          second.resolve('Bob');
+          await pending;
+          dispose();
+        }
+      },
+    );
+  }
+
   test(mode + ' Suspense applies every mounted refresh in completion order', { timeout: 5000 }, async () => {
     const { createElement, Suspense, useEffect } = await load('react');
     const { useSuspenseQuery } = await load('effector-refetch/react');

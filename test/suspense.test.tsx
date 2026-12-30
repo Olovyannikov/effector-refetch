@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { Component, Suspense, type ReactNode } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { allSettled, createEffect, createEvent, createStore, fork, scopeBind, serialize } from 'effector';
@@ -919,6 +919,75 @@ describe('useSuspenseQuery — parameter ownership', () => {
     await act(async () => calls.resolve(1, 'Bob'));
     expect(screen.getAllByText('boundary: first only')).toHaveLength(1);
     expect(screen.getByText('Bob')).toBeTruthy();
+  });
+
+  it.each(['successful', 'failed'] as const)(
+    'keeps a %s refresh while a second key delays the first commit',
+    async (outcome) => {
+      const { calls, query } = setup('TAKE_EVERY');
+      const scope = fork();
+      const first = allSettled(query.start, { scope, params: 1 });
+      calls.resolve(0, 'Ada');
+      await first;
+      function Both() {
+        const a = useSuspenseQuery(query, 1);
+        const b = useSuspenseQuery(query, 2);
+        return (
+          <span>
+            {a} and {b}
+          </span>
+        );
+      }
+      render(
+        <Provider value={scope}>
+          <ErrorBoundary>
+            <Suspense fallback="waiting">
+              <Both />
+            </Suspense>
+          </ErrorBoundary>
+        </Provider>,
+      );
+      await waitFor(() => expect(calls.started).toEqual([1, 2]));
+      scopeBind(query.refresh, { scope })(1);
+      await act(async () => {
+        if (outcome === 'successful') calls.resolve(2, 'Grace');
+        else calls.reject(2, new Error('offline'));
+      });
+      expect(screen.getByText('waiting')).toBeTruthy();
+      await act(async () => calls.resolve(1, 'Bob'));
+      expect(screen.getByText(outcome === 'successful' ? 'Grace and Bob' : 'boundary: offline')).toBeTruthy();
+      expect(calls.started).toEqual([1, 2, 1]);
+      expect(scope.getState(query.$data)).toBe('Bob');
+    },
+  );
+
+  it('releases the observer when React abandons a retained result before commit', async () => {
+    const { calls, query } = setup();
+    const first = query.startAsync(1);
+    calls.resolve(0, 'Ada');
+    await first;
+    const updates = query.__.suspense.$snapshot.updates;
+    const count = () => (updates as unknown as { graphite: { next: unknown[] } }).graphite.next.length;
+    const before = count();
+    const blocked = new Promise<never>(() => {});
+    function View(): never {
+      useSuspenseQuery(query, 1);
+      throw blocked;
+    }
+    vi.useFakeTimers();
+    try {
+      const ui = render(
+        <Suspense fallback="waiting">
+          <View />
+        </Suspense>,
+      );
+      expect(count()).toBe(before + 1);
+      ui.unmount();
+      vi.advanceTimersByTime(30_000);
+      expect(count()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps a preloaded result through a shared boundary retry before the first commit', async () => {

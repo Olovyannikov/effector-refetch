@@ -164,6 +164,12 @@ loading, a late response for the old ID cannot supply the new view. The key
 includes both the hook argument and the output of `mapParams`. Use JSON-compatible
 values. Object property order does not matter.
 
+If one component reads users 1 and 2, React may wait for user 2 before
+displaying either result. While it waits, a successful refresh of user 1
+replaces the first result for the next render. If the refresh fails, that
+render sends the error to the Error Boundary. The hook keeps results for
+an uncommitted render for up to 30 seconds.
+
 If user 1 was preloaded and user 2 is already loading when both components
 mount, the first reader shows user 1 immediately. Only the second reader waits.
 The query's public status can still be `pending`. Suspense checks the last
@@ -212,7 +218,8 @@ already in progress. After `query.cancel()`, React can retry the read even if th
 old transport never settles. `query.reset()` clears all keys for that query in the
 current scope. Both `query.$data` and `useQuery` still expose a single shared value.
 
-Under a Provider, automatic loads run in its scope. Once the scope settles,
+Under a Provider, automatic loads and reads that join manual requests share
+one wait for the scope to settle. Once the scope settles,
 unbound events reach the root again, including after a failed load. Other
 pending effects can delay this step. Use `scopeBind` for external callbacks
 that must target a particular scope.

@@ -91,7 +91,7 @@ interface Entry extends Waiter {
 // Reset replaces the query's generation. Forks and generations can both be collected.
 type Entries = Map<string, Entry> &
   Waiter & {
-    observer?: { node: Node; users: number };
+    observer?: { node: Node; keys: Set<Entry> };
     waiting?: Set<Caller[]>;
     stop?: () => void;
   };
@@ -138,8 +138,19 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   const params = args[0] as Params;
   const key = locked ? '' : readKey(params, mapOf(params, src));
   const entry: Entry = entries.get(key) ?? { users: 0 };
+  const clearExpiry = () => {
+    clearTimeout(entry.expiry);
+    entry.expiry = undefined;
+  };
   const release = () => {
-    if (!entry.users && !entry.join && entries.get(key) === entry) entries.delete(key);
+    if (entry.users) return;
+    clearExpiry();
+    if (entries.get(key) === entry) entries.delete(key);
+    const observer = entries.observer;
+    if (observer?.keys.delete(entry) && !observer.keys.size) {
+      clearNode(observer.node);
+      entries.observer = undefined;
+    }
   };
   // React may abandon a suspended tree without running effect cleanup. Keep
   // outcomes long enough for a retry, including siblings in the same boundary.
@@ -149,22 +160,13 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
       entry.expiry = setTimeout(release, 30_000);
       entry.expiry.unref?.();
     }
-  };
-  const activate = () => {
-    clearTimeout(entry.expiry);
-    entry.expiry = undefined;
-    entries.set(key, entry);
-  };
-  useEffect(() => {
-    activate();
-    entry.users++;
-    // Capture every accepted result before React can batch sibling updates.
-    // One observer serves all mounted keys in this fork and generation.
+    // A sibling can suspend the render after this read succeeds. Observe
+    // retained keys immediately and share the same node after commit.
     const observer = (entries.observer ??= {
-      users: 0,
+      keys: new Set<Entry>(),
       node: createNode({
         parent: [$snapshot.updates],
-        // clearNode follows owners to unlink this node on the last unmount.
+        // clearNode follows owners on the last unmount or expiry.
         family: { owners: [$snapshot.updates] },
         node: [
           step.compute({
@@ -173,7 +175,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
               if (!owner || generation !== snapshot.generation || (stack.scope ?? undefined) !== scope)
                 return;
               const target = entries.get(readKey(owner.params, owner.mapped));
-              if (!target?.users) return;
+              if (!target || !observer.keys.has(target)) return;
               const ok = settled.status.getState() === 'done';
               target.result = { ok, value: (ok ? query.$data : settled.error).getState() };
             },
@@ -181,12 +183,13 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
         ],
       }),
     });
-    observer.users++;
+    observer.keys.add(entry);
+  };
+  useEffect(() => {
+    clearExpiry();
+    entry.users++;
+    retain();
     return () => {
-      if (!--observer.users) {
-        clearNode(observer.node);
-        entries.observer = undefined;
-      }
       entry.users--;
       release();
     };
@@ -234,7 +237,8 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
       return suspend(entries, clocks);
     }
 
-    activate();
+    if (entry.expiry) release();
+    entries.set(key, entry);
     const joined: Caller[][] = [];
     const waiting = (entries.waiting ??= new Set());
     const settle: Caller = (outcome, value) => {
@@ -280,6 +284,9 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     });
     if (running) {
       for (const run of active) if (matchesKey(run)) entry.join(run.callers);
+      // Capture the outer context before a response retries this render
+      // and starts another key while the same fork is still busy.
+      if (scope) queueMicrotask(() => trackScope(scope));
     } else {
       const callers: Caller[] = [];
       entry.join(callers);
