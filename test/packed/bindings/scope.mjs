@@ -202,6 +202,75 @@ for (const [mode, load, other] of [
     assert.equal(queued(), 0);
   });
 
+  for (const gate of ['lock', 'disable']) {
+    test(
+      mode + ' Suspense rechecks a layout-effect ' + gate + ' before starting',
+      { timeout: 5000 },
+      async () => {
+        const { createElement, Suspense, useLayoutEffect, useEffect } = await load('react');
+        const { createStore, createEvent, createEffect } = await load('effector');
+        const { useSuspenseQuery } = await load('effector-refetch/react');
+        const scope = fork();
+        const barrier = createBarrier();
+        const toggle = createEvent();
+        const locale = createEvent();
+        const calls = [];
+        const starts = [];
+        const query = createQuery({
+          barrier,
+          enabled: createStore(true).on(toggle, (_, v) => v),
+          source: createStore('en').on(locale, (_, v) => v),
+          mapParams: (id, lang) => lang + '/' + id,
+          effect: createEffect(async (key) => {
+            calls.push(key);
+            return key;
+          }),
+        });
+        query.started.watch(({ params }) => starts.push(params));
+        const first = Promise.withResolvers();
+        const second = Promise.withResolvers();
+        function Parent() {
+          useLayoutEffect(() => {
+            if (gate === 'lock') scopeBind(barrier.lock, { scope })();
+            else scopeBind(toggle, { scope })(false);
+          }, []);
+          return createElement(Suspense, { fallback: 'waiting' }, createElement(View));
+        }
+        function View() {
+          const value = useSuspenseQuery(query, 7);
+          useEffect(() => {
+            if (value === 'ru/7') first.resolve();
+            else second.resolve();
+          }, [value]);
+          return value;
+        }
+        const { host, dispose } = await mountReact(load, scope, createElement(Parent));
+        try {
+          await setImmediate();
+          assert.deepEqual(starts, []);
+          assert.equal(scope.getState(query.$inFlight), 0);
+          scopeBind(locale, { scope })('ru');
+          await setImmediate();
+          assert.equal(host.textContent, 'waiting');
+          assert.deepEqual(calls, []);
+          if (gate === 'lock') await allSettled(barrier.unlock, { scope });
+          else await allSettled(toggle, { scope, params: true });
+          await first.promise;
+          assert.equal(host.textContent, 'ru/7');
+          await allSettled(locale, { scope, params: 'en' });
+          await second.promise;
+          assert.equal(host.textContent, 'en/7');
+          assert.deepEqual(starts, [7, 7]);
+          assert.deepEqual(calls, ['ru/7', 'en/7']);
+          assert.equal(query.$data.getState(), null);
+        } finally {
+          dispose();
+          scopeBind(barrier.unlock, { scope })();
+        }
+      },
+    );
+  }
+
   test(mode + ' Suspense waits for the barrier in its own fork', { timeout: 5000 }, async () => {
     const { createElement, Suspense, useEffect } = await load('react');
     const { useSuspenseQuery } = await load('effector-refetch/react');

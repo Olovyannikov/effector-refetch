@@ -804,6 +804,58 @@ describe('useSuspenseQuery — parameter ownership', () => {
     expect(calls).toEqual(['en/7', 'en/7']);
   });
 
+  it.each(['lock', 'disable'] as const)(
+    'rechecks a %s between render and automatic start before assigning a caller to a key',
+    async (gate) => {
+      const scope = fork();
+      const barrier = createBarrier();
+      const toggle = createEvent<boolean>();
+      const change = createEvent<string>();
+      const calls: string[] = [];
+      const lifecycle: string[] = [];
+      const query = createQuery({
+        barrier,
+        enabled: createStore(true).on(toggle, (_, next) => next),
+        source: createStore('en').on(change, (_, next) => next),
+        mapParams: (id: number, lang) => lang + '/' + id,
+        effect: createEffect((key: string) => {
+          calls.push(key);
+          return key;
+        }),
+      });
+      query.started.watch(() => lifecycle.push('start'));
+      query.finished.skip.watch(() => lifecycle.push('skip'));
+      function View() {
+        return <span>{useSuspenseQuery(query, 7)}</span>;
+      }
+      render(
+        <Provider value={scope}>
+          <Suspense fallback="waiting">
+            <View />
+          </Suspense>
+        </Provider>,
+      );
+      // Change eligibility before the first render's microtask can register a caller.
+      if (gate === 'lock') scopeBind(barrier.lock, { scope })();
+      else scopeBind(toggle, { scope })(false);
+      await act(async () => Promise.resolve());
+      await act(async () => scopeBind(change, { scope })('ru'));
+      expect(screen.getByText('waiting')).toBeTruthy();
+      expect(calls).toEqual([]);
+
+      await act(async () => {
+        if (gate === 'lock') await allSettled(barrier.unlock, { scope });
+        else await allSettled(toggle, { scope, params: true });
+      });
+      expect(screen.getByText('ru/7')).toBeTruthy();
+      await act(async () => scopeBind(change, { scope })('en'));
+      expect(calls).toEqual(['ru/7', 'en/7']);
+      expect(screen.getByText('en/7')).toBeTruthy();
+      expect(lifecycle).toEqual(['start', 'start']);
+      expect(query.$status.getState()).toBe('initial');
+    },
+  );
+
   it('joins a matching manual start between render and the scheduled auto-start', async () => {
     const { calls, query, row } = setup();
     render(row(1));

@@ -201,10 +201,13 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     if (running) running.callers.push(settle);
     else {
       // Starting synchronously here would update subscribed siblings during render.
-      // Retry if a reset, new result, source change or matching start raced us.
+      // A gate can close after render. Registering now could attach a result
+      // mapped on unlock to the key we computed before the lock.
       queueMicrotask(() => {
         const read = <T>(store: Store<T>) => (scope ? scope.getState(store) : store.getState());
         if (
+          (gate && read(gate)) ||
+          !read(query.$enabled) ||
           read($snapshot) !== snapshot ||
           !Object.is(read($mapSrc), src) ||
           read($activeRuns).some(matchesKey)
