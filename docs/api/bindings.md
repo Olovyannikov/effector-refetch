@@ -157,6 +157,12 @@ For example, changing the locale from `en` to `ru` can start loading `ru/7` whil
 `en/7` is still pending. If `mapParams` returns the same key, the readers keep
 sharing the original request. A manual caller still receives its own result.
 
+The hook checks the barrier and `query.$enabled` again just before an automatic
+start. If a layout effect locks the barrier or disables the query after render,
+the hook waits without emitting `started` or `finished.skip`. On resume it checks
+the current key. For example, if the locale changed while locked, a response
+for `ru/7` cannot fill the earlier `en/7` entry.
+
 When `query.$enabled` is `false`, the hook can display a matching result
 without starting a request. If `en/7` was preloaded and the reader is waiting for `ru/7`, switching
 back to `en` lets the component mount with the saved result. A locked
