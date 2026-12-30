@@ -191,8 +191,8 @@ Run `pnpm build && pnpm size` from the repository root. CI checks the full `dist
 | Import                |    Limit |
 | --------------------- | -------: |
 | `createQuery`         | 11.95 kB |
-| `createMutation`      | 12.15 kB |
-| `createInfiniteQuery` | 15.15 kB |
+| `createMutation`      | 12.16 kB |
+| `createInfiniteQuery` | 15.16 kB |
 | Full core             | 20.60 kB |
 
 The imports share code, so adding their sizes would count some bytes twice. To compare two builds in bytes, run `pnpm exec size-limit --json` after each build. If only one import grows, check which additional code it pulls in before changing its limit in `.size-limit.json`.

@@ -135,6 +135,73 @@ for (const [mode, load, other] of [
     });
   }
 
+  test(mode + ' Suspense restores root dispatch after an automatic load', { timeout: 5000 }, async () => {
+    const { createElement, Suspense, useEffect } = await load('react');
+    const { createStore, createEvent } = await load('effector');
+    const { useSuspenseQuery } = await load('effector-refetch/react');
+    const scope = fork();
+    const update = createEvent();
+    const count = createStore(0).on(update, (n) => n + 1);
+    const ready = Promise.withResolvers();
+    const query = createQuery({ handler: async (id) => id });
+    function View() {
+      const value = useSuspenseQuery(query, 7);
+      useEffect(() => ready.resolve(value), [value]);
+      return String(value);
+    }
+    const { dispose } = await mountReact(
+      load,
+      scope,
+      createElement(Suspense, { fallback: 'waiting' }, createElement(View)),
+    );
+    try {
+      assert.equal(await ready.promise, 7);
+      await setImmediate();
+      update();
+      assert.equal(scope.getState(query.$data), 7);
+      assert.equal(scope.getState(count), 0);
+      assert.equal(count.getState(), 1);
+      assert.equal(query.$data.getState(), null);
+    } finally {
+      dispose();
+    }
+  });
+
+  test(mode + ' Suspense shares the browser wait in a busy fork', { timeout: 5000 }, async () => {
+    const { createElement, Suspense, useEffect } = await load('react');
+    const { useSuspenseQuery } = await load('effector-refetch/react');
+    const scope = fork();
+    const waiting = createQuery({ barrier: createBarrier({ active: true }), handler: () => 1 });
+    const pending = allSettled(waiting.start, { scope });
+    const stop = refetchOnWindowFocus(createQuery({ handler: () => 0 }), scope);
+    const query = createQuery({ handler: async (id) => id });
+    const ready = [Promise.withResolvers(), Promise.withResolvers()];
+    function View({ id }) {
+      const value = useSuspenseQuery(query, id);
+      useEffect(() => ready[id].resolve(value), [id, value]);
+      return String(value);
+    }
+    // Only the test reads Effector's private count of allSettled callbacks.
+    const queued = () => scope.fxCount.scope.defers.length;
+    const before = queued();
+    const row = (id) => createElement(Suspense, { fallback: 'waiting' }, createElement(View, { id }));
+    const { dispose } = await mountReact(load, scope, createElement('div', null, row(0), row(1)));
+    try {
+      assert.deepEqual(await Promise.all(ready.map((r) => r.promise)), [0, 1]);
+      assert.equal(scope.getState(waiting.$pending), true);
+      assert.equal(queued(), before + 1);
+      window.dispatchEvent(new browser.Event('focus'));
+      assert.equal(queued(), before + 1);
+    } finally {
+      dispose();
+      stop();
+      scopeBind(waiting.cancel, { scope })();
+      await pending;
+    }
+    await setImmediate();
+    assert.equal(queued(), 0);
+  });
+
   test(mode + ' Suspense waits for the barrier in its own fork', { timeout: 5000 }, async () => {
     const { createElement, Suspense, useEffect } = await load('react');
     const { useSuspenseQuery } = await load('effector-refetch/react');

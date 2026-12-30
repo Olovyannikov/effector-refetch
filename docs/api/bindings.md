@@ -183,6 +183,11 @@ already in progress. After `query.cancel()`, React can retry the read even if th
 old transport never settles. `query.reset()` clears all keys for that query in the
 current scope. Both `query.$data` and `useQuery` still expose a single shared value.
 
+Under a Provider, automatic loads run in its scope. Once the scope settles,
+unbound events reach the root again, including after a failed load. Other
+pending effects can delay this step. Use `scopeBind` for external callbacks
+that must target a particular scope.
+
 Use this hook for **client-side Suspense**. It reuses hydrated data only for
 matching params. With `paramsSerialize: 'ignore'` or a `mapParams` that uses
 `source`, the snapshot lacks the inputs needed to verify the key, so the hook

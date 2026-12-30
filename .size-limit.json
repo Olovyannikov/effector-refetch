@@ -15,14 +15,14 @@
   {
     "name": "core (createMutation only)",
     "path": "dist/index.mjs",
-    "limit": "12.15 kB",
+    "limit": "12.16 kB",
     "ignore": ["effector"],
     "import": "{ createMutation }"
   },
   {
     "name": "core (createInfiniteQuery only)",
     "path": "dist/index.mjs",
-    "limit": "15.15 kB",
+    "limit": "15.16 kB",
     "ignore": ["effector"],
     "import": "{ createInfiniteQuery }"
   },
