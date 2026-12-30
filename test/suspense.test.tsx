@@ -411,22 +411,29 @@ describe('useSuspenseQuery — parameter ownership', () => {
     expect(count()).toBe(before);
   });
 
-  it.each([1, 2])('releases the earlier result when user %i commits first', async (first) => {
+  it.each([
+    [1, 'stays'],
+    [2, 'stays'],
+    [1, 'leaves early'],
+    [2, 'leaves early'],
+  ] as const)('releases the earlier result when user %i commits first and %s', async (first, timing) => {
     const { calls, query, row } = setup('TAKE_EVERY');
     const count = observerCount(query.__.suspense.$snapshot.updates);
     const before = count();
     const scope = fork();
     const last = 3 - first;
-    const ui = render(
+    const view = (hide?: number) => (
       <Provider value={scope}>
-        {row(1)}
-        {row(2)}
-      </Provider>,
+        {hide !== 1 && row(1)}
+        {hide !== 2 && row(2)}
+      </Provider>
     );
+    const ui = render(view());
     await waitFor(() => expect(calls.started).toEqual([1, 2]));
     await act(async () => calls.resolve(first - 1, 'earlier'));
     expect(screen.getByText('earlier')).toBeTruthy();
     expect(screen.getByText('waiting for ' + last)).toBeTruthy();
+    if (timing === 'leaves early') ui.rerender(view(first));
     await act(async () => calls.resolve(last - 1, 'latest'));
     expect(screen.getByText('latest')).toBeTruthy();
     expect(count()).toBe(before + 1);
