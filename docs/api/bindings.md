@@ -174,6 +174,13 @@ waits for user 2, even if it mounted during that wait. The first component
 still reuses user 1. While a read of the same query is waiting in this scope,
 a temporary mount neither cancels nor restarts the 30-second timer.
 
+Suppose two independent components load users 1 and 2. User 1 appears first.
+If its component unmounts while user 2 is loading, the hook releases the unused
+result when React displays user 2. If both components stay on screen, each
+keeps its result until it unmounts. The query can still provide user 2
+immediately on a new mount. Without a cache, reopening user 1 starts a fresh
+request in either case.
+
 If user 1 was preloaded and user 2 is already loading when both components
 mount, the first reader shows user 1 immediately. Only the second reader waits.
 The query's public status can still be `pending`. Suspense checks the last

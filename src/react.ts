@@ -93,6 +93,7 @@ type Entries = Map<string, Entry> &
   Waiter & {
     observer?: { node: Node; keys: Map<string, Entry> };
     waiting?: Set<Caller[]>;
+    deferred?: Map<Entry, () => void>;
     stop?: () => void;
   };
 const byScope = new WeakMap<object, WeakMap<object, Entries>>();
@@ -141,6 +142,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   const entry: Entry = entries.get(key) ?? { readers: new Set() };
   const { readers } = entry;
   const clearExpiry = () => {
+    entries.deferred?.delete(entry);
     clearTimeout(entry.expiry);
     entry.expiry = undefined;
   };
@@ -157,6 +159,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   // React may abandon a suspended tree without running effect cleanup. Keep
   // outcomes long enough for a retry, including siblings in the same boundary.
   const retain = () => {
+    if (!readers.size) entries.deferred?.delete(entry);
     entries.set(key, entry);
     // A new reader can suspend on a later hook while another component
     // already displays this key. Its read must survive that component leaving.
@@ -190,11 +193,17 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     observer.keys.set(key, entry);
   };
   useEffect(() => {
-    // A temporary reader can commit while another render of this query
-    // is waiting for its next key. Keep the original deadline for that retry.
-    if (!entries.stop && !entries.promise) clearExpiry();
     readers.add(reader);
     retain();
+    // A commit during a sibling's wait may still need its retry window.
+    // Once the last reader commits, release unused results and disarm the
+    // timers of mounted keys. A new read takes over its result in retain().
+    if (entries.stop || entries.promise) {
+      (entries.deferred ??= new Map()).set(entry, release);
+    } else {
+      clearExpiry();
+      entries.deferred?.forEach((dispose) => dispose());
+    }
     return () => {
       readers.delete(reader);
       if (!entry.expiry) release();

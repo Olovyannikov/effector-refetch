@@ -522,6 +522,75 @@ for (const [mode, load, other] of [
     );
   }
 
+  for (const timing of ['stays', 'leaves early']) {
+    test(
+      mode + ' Suspense releases staggered results when the first reader ' + timing,
+      { timeout: 5000 },
+      async () => {
+        const { createElement, StrictMode, Suspense, useEffect, useState } = await load('react');
+        const { useSuspenseQuery } = await load('effector-refetch/react');
+        const scope = fork();
+        const started = Promise.withResolvers();
+        const slow = Promise.withResolvers();
+        const ready = [Promise.withResolvers(), Promise.withResolvers()];
+        const calls = [];
+        const query = createQuery({
+          concurrency: 'TAKE_EVERY',
+          handler: (id) => {
+            calls.push(id);
+            if (id === 1) {
+              started.resolve();
+              return slow.promise;
+            }
+            return calls.length > 2 ? 'fresh' : 'first';
+          },
+        });
+        function View({ id }) {
+          const value = useSuspenseQuery(query, id);
+          useEffect(() => ready[id].resolve(value), [id, value]);
+          return value;
+        }
+        const row = (id) => createElement(Suspense, { fallback: 'waiting' }, createElement(View, { id }));
+        const count = () => query.__.suspense.$snapshot.updates.graphite.next.length;
+        const before = count();
+        const { flushSync } = await load('react-dom');
+        let leave;
+        function First() {
+          const [visible, setVisible] = useState(true);
+          leave = () => setVisible(false);
+          return visible ? row(0) : null;
+        }
+        const pair = await mountReact(
+          load,
+          scope,
+          createElement(StrictMode, null, createElement(First), row(1)),
+        );
+        try {
+          await started.promise;
+          assert.equal(await ready[0].promise, 'first');
+          assert.equal(pair.host.textContent, 'firstwaiting');
+          if (timing === 'leaves early') flushSync(leave);
+          slow.resolve('second');
+          assert.equal(await ready[1].promise, 'second');
+          assert.equal(pair.host.textContent, timing === 'leaves early' ? 'second' : 'firstsecond');
+        } finally {
+          slow.resolve('second');
+          pair.dispose();
+        }
+        assert.equal(count(), before);
+        ready[0] = Promise.withResolvers();
+        const revisit = await mountReact(load, scope, row(0));
+        try {
+          assert.equal(await ready[0].promise, 'fresh');
+          assert.deepEqual(calls, [0, 1, 0]);
+        } finally {
+          revisit.dispose();
+        }
+        assert.equal(count(), before);
+      },
+    );
+  }
+
   test(mode + ' Suspense applies every mounted refresh in completion order', { timeout: 5000 }, async () => {
     const { createElement, Suspense, useEffect } = await load('react');
     const { useSuspenseQuery } = await load('effector-refetch/react');
