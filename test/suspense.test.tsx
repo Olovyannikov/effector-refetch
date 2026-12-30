@@ -517,6 +517,8 @@ describe('useSuspenseQuery — parameter ownership', () => {
     const scope = fork();
     const other = fork();
     const manual = scopeBind(query.startAsync, { scope })(1);
+    // Restore the ambient scope after the manual load and its suspended sibling.
+    const idle = allSettled(scope);
     function View() {
       return <span>{useSuspenseQuery(query, 1)}</span>;
     }
@@ -543,6 +545,7 @@ describe('useSuspenseQuery — parameter ownership', () => {
       expect(screen.getByText('Grace')).toBeTruthy();
       await act(async () => calls.resolve(0, 'Ada'));
       await expect(manual).resolves.toBe('Ada');
+      await idle;
       expect(screen.getByText('Grace')).toBeTruthy();
       expect(other.getState(query.$status)).toBe('initial');
     } finally {
@@ -623,6 +626,118 @@ describe('useSuspenseQuery — parameter ownership', () => {
     });
     expect(screen.getByText('Ada')).toBeTruthy();
     expect(screen.getByText('Bob')).toBeTruthy();
+  });
+
+  it.each(['auto', 'manual', 'both running'] as const)(
+    'shows the first matching TAKE_EVERY completion before commit (%s)',
+    async (mode) => {
+      const { calls, query, row } = setup('TAKE_EVERY');
+      const scope = fork();
+      const manual = mode === 'auto' ? undefined : allSettled(query.startAsync, { scope, params: 1 });
+      const refresh = scopeBind(query.refresh, { scope });
+      if (mode === 'both running') refresh(1);
+      render(
+        <Provider value={scope}>
+          {row(1)}
+          {row(1)}
+        </Provider>,
+      );
+      await act(async () => Promise.resolve());
+      if (mode !== 'both running') refresh(1);
+      expect(screen.getAllByText('waiting for 1')).toHaveLength(2);
+      expect(calls.started).toEqual([1, 1]);
+      await act(async () => calls.resolve(1, 'Grace'));
+      expect(scope.getState(query.$inFlight)).toBe(1);
+      expect(screen.getAllByText('Grace')).toHaveLength(2);
+      await act(async () => {
+        calls.resolve(0, 'Ada');
+        if (manual) await expect(manual).resolves.toEqual({ status: 'done', value: 'Ada' });
+      });
+      expect(screen.getAllByText('Ada')).toHaveLength(2);
+      expect(calls.started).toEqual([1, 1]);
+    },
+  );
+
+  it('sends an overlapping failure to the boundary before the first load finishes', async () => {
+    const { calls, query, row } = setup('TAKE_EVERY');
+    const pending = query.startAsync(1);
+    render(<ErrorBoundary>{row(1)}</ErrorBoundary>);
+    query.refresh(1);
+    await act(async () => calls.reject(1, new Error('offline')));
+    expect(screen.getByText('boundary: offline')).toBeTruthy();
+    calls.resolve(0, 'Ada');
+    await expect(pending).resolves.toBe('Ada');
+  });
+
+  it('shares and releases the first-read watch without joining another fork or key', async () => {
+    const { calls, query, row } = setup('TAKE_EVERY');
+    const { $activeRuns } = query.__.suspense;
+    // A root watch receives updates from forks too. Count only test-time graph links.
+    const count = () =>
+      ($activeRuns.updates as unknown as { graphite: { next: unknown[] } }).graphite.next.length;
+    const before = count();
+    const first = query.startAsync(1);
+    const second = query.startAsync(2);
+    render(
+      <>
+        {row(1)}
+        {row(2)}
+      </>,
+    );
+    expect(count()).toBe(before + 1);
+    const other = fork({ handlers: [[query.effect, () => 'foreign']] });
+    await act(async () => {
+      await Promise.all([1, 2].map((params) => allSettled(query.refresh, { scope: other, params })));
+    });
+    expect(screen.getByText('waiting for 1')).toBeTruthy();
+    expect(screen.getByText('waiting for 2')).toBeTruthy();
+    query.refresh(1);
+    await act(async () => calls.resolve(2, 'Grace'));
+    expect(screen.getByText('Grace')).toBeTruthy();
+    expect(screen.getByText('waiting for 2')).toBeTruthy();
+    expect(count()).toBe(before + 1);
+    // Only the original startAsync callback remains on the slower request.
+    expect($activeRuns.getState()[0].callers).toHaveLength(1);
+    await act(async () => calls.resolve(1, 'Bob'));
+    await expect(second).resolves.toBe('Bob');
+    expect(count()).toBe(before);
+    await act(async () => calls.resolve(0, 'Ada'));
+    await expect(first).resolves.toBe('Ada');
+    expect(screen.getByText('Ada')).toBeTruthy();
+    expect(screen.getByText('Bob')).toBeTruthy();
+  });
+
+  it('keeps waiting for its mapped key after the same ID completes for another source', async () => {
+    const calls = deferredEffect<string, string>();
+    const change = createEvent<string>();
+    const query = createQuery({
+      concurrency: 'TAKE_EVERY',
+      effect: calls.fx,
+      source: createStore('en').on(change, (_, next) => next),
+      mapParams: (id: number, lang) => lang + '/' + id,
+    });
+    function View() {
+      return <span>{useSuspenseQuery(query, 7)}</span>;
+    }
+    query.start(7);
+    render(
+      <Suspense fallback="waiting">
+        <View />
+      </Suspense>,
+    );
+    await act(async () => {
+      change('ru');
+      query.refresh(7);
+      change('en');
+      calls.resolve(1, 'Russian');
+    });
+    expect(screen.getByText('waiting')).toBeTruthy();
+    query.refresh(7);
+    await act(async () => calls.resolve(2, 'English'));
+    expect(screen.getByText('English')).toBeTruthy();
+    await act(async () => calls.resolve(0, 'Late'));
+    expect(screen.getByText('Late')).toBeTruthy();
+    expect(calls.started).toEqual(['en/7', 'ru/7', 'en/7']);
   });
 
   it('joins a pending refresh of the same key on first mount', async () => {

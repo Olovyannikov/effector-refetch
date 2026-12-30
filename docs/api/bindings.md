@@ -140,6 +140,12 @@ and a terminal failure reaches the Error Boundary. For a query-wide refresh indi
 read `useUnit(userQuery.$isRefetching)`. A new key without data, a reset or a locked
 barrier can show the fallback again.
 
+On the first read, if a refresh for the same key is already running, the hook
+waits even if the key was preloaded. If several requests overlap, the first
+one to finish for that key can show data or reach the Error Boundary. The hook
+leaves the other requests running. A manual `startAsync` still receives its
+own response.
+
 With `TAKE_EVERY`, mounted readers apply results for their own key in completion
 order. If the second refresh of user 1 finishes first, its result appears while
 the first refresh is still pending. If the first refresh later succeeds, its

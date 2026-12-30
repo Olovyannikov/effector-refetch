@@ -314,6 +314,57 @@ for (const [mode, load, other] of [
     }
   });
 
+  for (const manual of [true, false]) {
+    test(
+      mode + ' Suspense wakes on the first overlapping result, manual=' + manual,
+      { timeout: 5000 },
+      async () => {
+        const { createElement, Suspense, useEffect } = await load('react');
+        const { useSuspenseQuery } = await load('effector-refetch/react');
+        const scope = fork();
+        const slow = Promise.withResolvers();
+        const shown = Promise.withResolvers();
+        const calls = [];
+        const query = createQuery({
+          concurrency: 'TAKE_EVERY',
+          handler: (id) => {
+            calls.push(id);
+            return calls.length === 1 ? slow.promise : 'fast';
+          },
+        });
+        function View() {
+          const value = useSuspenseQuery(query, 7);
+          useEffect(() => shown.resolve(value), [value]);
+          return value;
+        }
+        const pending = manual ? allSettled(query.startAsync, { scope, params: 7 }) : undefined;
+        const { host, dispose } = await mountReact(
+          load,
+          scope,
+          createElement(Suspense, { fallback: 'waiting' }, createElement(View)),
+        );
+        try {
+          await setImmediate();
+          assert.equal(host.textContent, 'waiting');
+          scopeBind(query.refresh, { scope })(7);
+          assert.equal(await shown.promise, 'fast');
+          assert.equal(scope.getState(query.$inFlight), 1);
+          assert.equal(host.textContent, 'fast');
+          slow.resolve('late');
+          if (manual) assert.deepEqual(await pending, { status: 'done', value: 'late' });
+          await allSettled(scope);
+          await setImmediate();
+          assert.equal(host.textContent, 'late');
+          assert.deepEqual(calls, [7, 7]);
+        } finally {
+          slow.resolve('late');
+          await pending;
+          dispose();
+        }
+      },
+    );
+  }
+
   test(mode + ' Suspense applies every mounted refresh in completion order', { timeout: 5000 }, async () => {
     const { createElement, Suspense, useEffect } = await load('react');
     const { useSuspenseQuery } = await load('effector-refetch/react');
