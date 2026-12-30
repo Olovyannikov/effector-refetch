@@ -181,6 +181,11 @@ keeps its result until it unmounts. The query can still provide user 2
 immediately on a new mount. Without a cache, reopening user 1 starts a fresh
 request in either case.
 
+The same cleanup applies if user 2 fails. Its Error Boundary displays the
+failure, and user 1 stays visible if still mounted. Reopening user 1 without
+a cache starts a fresh request. If another reader is still waiting, the hook
+keeps the results needed for its retry.
+
 If user 1 was preloaded and user 2 is already loading when both components
 mount, the first reader shows user 1 immediately. Only the second reader waits.
 The query's public status can still be `pending`. Suspense checks the last

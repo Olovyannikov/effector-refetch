@@ -457,6 +457,79 @@ describe('useSuspenseQuery — parameter ownership', () => {
     expect(count()).toBe(before);
   });
 
+  it.each(['stays', 'leaves early'] as const)(
+    'releases the earlier result when a sibling fails and the first reader %s',
+    async (timing) => {
+      const { calls, query, row } = setup('TAKE_EVERY');
+      const scope = fork();
+      const view = (showFirst: boolean) => (
+        <Provider value={scope}>
+          {showFirst && row(1)}
+          <ErrorBoundary>{row(2)}</ErrorBoundary>
+        </Provider>
+      );
+      const ui = render(view(true));
+      await waitFor(() => expect(calls.started).toEqual([1, 2]));
+      await act(async () => calls.resolve(0, 'earlier'));
+      expect(screen.getByText('earlier')).toBeTruthy();
+      if (timing === 'leaves early') ui.rerender(view(false));
+      await act(async () => calls.reject(1, new Error('offline')));
+      expect(screen.getByText('boundary: offline')).toBeTruthy();
+      if (timing === 'stays') expect(screen.getByText('earlier')).toBeTruthy();
+      ui.unmount();
+
+      const revisit = render(<Provider value={scope}>{row(1)}</Provider>);
+      try {
+        expect(revisit.container.textContent).toBe('waiting for 1');
+        await waitFor(() => expect(calls.started).toEqual([1, 2, 1]));
+        await act(async () => calls.resolve(2, 'fresh'));
+        expect(revisit.container.textContent).toBe('fresh');
+      } finally {
+        revisit.unmount();
+        await act(async () => calls.resolveAll('cleanup'));
+      }
+    },
+  );
+
+  it('keeps a shared result when an unrelated reader fails before the last wait ends', async () => {
+    const { calls, query, row } = setup('TAKE_EVERY');
+    const scope = fork();
+    const preload = allSettled(query.start, { scope, params: 1 });
+    calls.resolve(0, 'Ada');
+    await preload;
+    function Both() {
+      const a = useSuspenseQuery(query, 1);
+      const b = useSuspenseQuery(query, 2);
+      return (
+        <span>
+          {a} and {b}
+        </span>
+      );
+    }
+    const ui = render(
+      <Provider value={scope}>
+        <Suspense fallback="waiting">
+          <Both />
+        </Suspense>
+        <ErrorBoundary>{row(3)}</ErrorBoundary>
+      </Provider>,
+    );
+    try {
+      await waitFor(() => expect(calls.started).toEqual([1, 2, 3]));
+      const temporary = render(<Provider value={scope}>{row(1)}</Provider>);
+      temporary.unmount();
+      await act(async () => calls.reject(2, new Error('offline')));
+      expect(screen.getByText('boundary: offline')).toBeTruthy();
+      expect(screen.getByText('waiting')).toBeTruthy();
+      await act(async () => calls.resolve(1, 'Bob'));
+      expect(calls.started).toEqual([1, 2, 3]);
+      expect(screen.getByText('Ada and Bob')).toBeTruthy();
+    } finally {
+      ui.unmount();
+      await act(async () => calls.resolveAll('cleanup'));
+    }
+  });
+
   it.each([
     ['unchanged', 'before'],
     ['refreshed', 'before'],

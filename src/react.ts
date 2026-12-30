@@ -141,13 +141,11 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   const reader = useRef(null);
   const entry: Entry = entries.get(key) ?? { readers: new Set() };
   const { readers } = entry;
-  const clearExpiry = () => {
-    entries.deferred?.delete(entry);
+  const deferred = (entries.deferred ??= new Map());
+  const release = () => {
+    deferred.delete(entry);
     clearTimeout(entry.expiry);
     entry.expiry = undefined;
-  };
-  const release = () => {
-    clearExpiry();
     if (readers.size || entries.get(key) !== entry) return;
     entries.delete(key);
     const observer = entries.observer;
@@ -159,7 +157,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   // React may abandon a suspended tree without running effect cleanup. Keep
   // outcomes long enough for a retry, including siblings in the same boundary.
   const retain = () => {
-    if (!readers.size) entries.deferred?.delete(entry);
+    if (!readers.size) deferred.delete(entry);
     entries.set(key, entry);
     // A new reader can suspend on a later hook while another component
     // already displays this key. Its read must survive that component leaving.
@@ -192,18 +190,16 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     });
     observer.keys.set(key, entry);
   };
+  // A render can finish by committing or by throwing to its Error Boundary.
+  // Keep the retry window open if a different key is still suspended.
+  const flushDeferred = () => {
+    if (!entries.stop && !entries.promise) deferred.forEach((dispose) => dispose());
+  };
   useEffect(() => {
     readers.add(reader);
     retain();
-    // A commit during a sibling's wait may still need its retry window.
-    // Once the last reader commits, release unused results and disarm the
-    // timers of mounted keys. A new read takes over its result in retain().
-    if (entries.stop || entries.promise) {
-      (entries.deferred ??= new Map()).set(entry, release);
-    } else {
-      clearExpiry();
-      entries.deferred?.forEach((dispose) => dispose());
-    }
+    deferred.set(entry, release);
+    flushDeferred();
     return () => {
       readers.delete(reader);
       if (!entry.expiry) release();
@@ -239,7 +235,11 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     }
     if (entry.result && (!running || readers.size)) {
       retain();
-      if (!entry.result.ok) throw entry.result.value;
+      if (!entry.result.ok) {
+        // This reader will not commit. Leave its own failure available for retry.
+        flushDeferred();
+        throw entry.result.value;
+      }
       return entry.result.value as Mapped;
     }
 
