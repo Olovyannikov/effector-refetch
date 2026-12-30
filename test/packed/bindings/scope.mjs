@@ -435,7 +435,7 @@ for (const [mode, load, other] of [
     });
   }
 
-  for (const timing of ['overlap', 'refresh', 'unmount']) {
+  for (const timing of ['overlap', 'refresh', 'unmount', 'temporary mount']) {
     test(
       mode + ' Suspense retains a shared result before commit during ' + timing,
       { timeout: 5000 },
@@ -470,15 +470,14 @@ for (const [mode, load, other] of [
           return first + '/' + next;
         }
         const pending = allSettled(query.startAsync, { scope, params: 1 });
+        function First() {
+          return useSuspenseQuery(query, 1);
+        }
         let firstReader;
-        if (timing === 'unmount') {
+        if (timing === 'unmount' || timing === 'temporary mount') {
           old.resolve('old');
           await pending;
-          function First() {
-            return useSuspenseQuery(query, 1);
-          }
-          firstReader = await mountReact(load, scope, createElement(First));
-          assert.equal(firstReader.host.textContent, 'old');
+          if (timing === 'unmount') firstReader = await mountReact(load, scope, createElement(First));
         }
         const refresh = scopeBind(query.refresh, { scope });
         const { host, dispose } = await mountReact(
@@ -490,10 +489,12 @@ for (const [mode, load, other] of [
           if (timing === 'overlap') refresh(1);
           old.resolve('old');
           await sibling.promise;
-          if (firstReader) {
+          if (firstReader || timing === 'temporary mount') {
             // Let React finish rendering the suspended tree before the other root leaves.
             await setImmediate();
             await setImmediate();
+            firstReader ??= await mountReact(load, scope, createElement(First));
+            assert.equal(firstReader.host.textContent, 'old');
             firstReader.dispose();
           }
           if (timing !== 'overlap') refresh(1);
