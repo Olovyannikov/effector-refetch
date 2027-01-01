@@ -20,7 +20,7 @@ async function mountReact(load, scope, child) {
   const { Provider } = await load('effector-react');
   const host = document.createElement('div');
   const root = createRoot(host);
-  flushSync(() => root.render(createElement(Provider, { value: scope }, child)));
+  flushSync(() => root.render(scope ? createElement(Provider, { value: scope }, child) : child));
   return { host, dispose: () => root.unmount() };
 }
 
@@ -269,6 +269,64 @@ for (const [mode, load, other] of [
         }
       },
     );
+  }
+
+  for (const gate of ['locked', 'disabled']) {
+    test(mode + ' root Suspense ignores fork updates while ' + gate, { timeout: 5000 }, async () => {
+      const { createElement, Suspense, useEffect } = await load('react');
+      const { createEvent, createStore } = await load('effector');
+      const { useSuspenseQuery } = await load('effector-refetch/react');
+      const barrier = createBarrier({ active: gate === 'locked' });
+      const enable = createEvent();
+      const locale = createStore('en');
+      const calls = [];
+      const query = createQuery({
+        barrier,
+        enabled: createStore(gate === 'locked').on(enable, () => true),
+        source: locale,
+        mapParams: (id, lang) => lang + '/' + id,
+        handler: (key) => {
+          calls.push(key);
+          return key;
+        },
+      });
+      const scope = fork();
+      const { promise: committed, resolve } = Promise.withResolvers();
+      let renders = 0;
+      function View() {
+        renders++;
+        const name = useSuspenseQuery(query, 7);
+        useEffect(() => resolve(name), [name]);
+        return name;
+      }
+      const { host, dispose } = await mountReact(
+        load,
+        undefined,
+        createElement(Suspense, { fallback: 'waiting' }, createElement(View)),
+      );
+      try {
+        // Let React finish any speculative renders before counting retries.
+        await setImmediate();
+        await setImmediate();
+        const before = renders;
+        await allSettled(query.reset, { scope });
+        await allSettled(locale, { scope, params: 'fr' });
+        await allSettled(enable, { scope });
+        await allSettled(barrier.unlock, { scope });
+        await setImmediate();
+        await setImmediate();
+        const after = renders;
+        assert.equal(host.textContent, 'waiting');
+        assert.deepEqual(calls, []);
+        if (gate === 'locked') barrier.unlock();
+        else enable();
+        assert.equal(await committed, 'en/7');
+        assert.deepEqual(calls, ['en/7']);
+        assert.equal(after, before);
+      } finally {
+        dispose();
+      }
+    });
   }
 
   test(mode + ' Suspense waits for the barrier in its own fork', { timeout: 5000 }, async () => {
