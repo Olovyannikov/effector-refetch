@@ -1384,6 +1384,95 @@ describe('useSuspenseQuery — parameter ownership', () => {
     expect(calls.started).toHaveLength(1);
   });
 
+  it.each(['locked', 'disabled'])('ignores fork updates while the root is %s', async (gate) => {
+    const barrier = createBarrier({ active: gate === 'locked' });
+    const enable = createEvent();
+    const change = createEvent<string>();
+    const map = vi.fn((id: number, lang: string) => lang + '/' + id);
+    const calls: string[] = [];
+    const query = createQuery({
+      barrier,
+      enabled: createStore(gate === 'locked').on(enable, () => true),
+      source: createStore('en').on(change, (_, v) => v),
+      mapParams: map,
+      effect: createEffect((key: string) => {
+        calls.push(key);
+        return key;
+      }),
+    });
+    const count = observerCount(query.reset);
+    const initial = count();
+    let renders = 0;
+    function View() {
+      renders++;
+      return <span>{useSuspenseQuery(query, 7)}</span>;
+    }
+    await act(async () => {
+      render(
+        <Suspense fallback="waiting">
+          <View />
+        </Suspense>,
+      );
+    });
+    const before = renders;
+    map.mockClear();
+    const scope = fork();
+    await act(async () => {
+      await allSettled(query.reset, { scope });
+      await allSettled(change, { scope, params: 'fr' });
+      await allSettled(enable, { scope });
+      await allSettled(barrier.unlock, { scope });
+    });
+    expect(renders).toBe(before);
+    expect(map).not.toHaveBeenCalled();
+    await act(async () => query.reset());
+    expect(renders).toBeGreaterThan(before);
+    expect(count()).toBe(initial + 1);
+    await act(async () => change('ru'));
+    if (gate === 'locked') expect(map).not.toHaveBeenCalled();
+    else expect(map).toHaveBeenLastCalledWith(7, 'ru');
+    expect(calls).toEqual([]);
+    await act(async () => (gate === 'locked' ? barrier.unlock() : enable()));
+    expect(screen.getByText('ru/7')).toBeTruthy();
+    expect(calls).toEqual(['ru/7']);
+    expect(count()).toBe(initial);
+  });
+
+  it('only retries a pending root read on root source changes', async () => {
+    const calls = deferredEffect<number, string>();
+    const change = createEvent<number>();
+    const map = vi.fn((id: number, offset: number) => id + offset);
+    const query = createQuery({
+      effect: calls.fx,
+      source: createStore(0).on(change, (_, n) => n),
+      mapParams: map,
+    });
+    const count = observerCount(query.__.suspense.$mapSrc.updates);
+    const initial = count();
+    function View() {
+      return <span>{useSuspenseQuery(query, 1)}</span>;
+    }
+    render(
+      <Suspense fallback="waiting">
+        <View />
+      </Suspense>,
+    );
+    try {
+      await waitFor(() => expect(calls.started).toEqual([1]));
+      map.mockClear();
+      await act(async () => allSettled(change, { scope: fork(), params: 20 }));
+      expect(map).not.toHaveBeenCalled();
+      await act(async () => change(10));
+      expect(calls.started).toEqual([1, 11]);
+      await act(async () => calls.resolve(1, 'Grace'));
+      expect(screen.getByText('Grace')).toBeTruthy();
+      await act(async () => calls.resolve(0, 'obsolete'));
+      expect(count()).toBe(initial);
+    } finally {
+      await act(async () => calls.resolveAll('cleanup'));
+    }
+  });
+
   async function disabledReader(barrier?: ReturnType<typeof createBarrier>) {
     const enabled = createStore(true);
     const locale = createStore('en');

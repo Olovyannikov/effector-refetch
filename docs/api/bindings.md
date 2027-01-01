@@ -237,6 +237,10 @@ the 30-second timers, even for renders React abandoned. Other scopes keep
 their results. A component still waiting can load the keys again. Both
 `query.$data` and `useQuery` still expose a single shared value.
 
+Without a Provider, a suspended read waits for changes in the root. Resetting
+the query, changing `source`, enabling the query or unlocking its barrier in
+another fork won't trigger a retry in the root.
+
 Under a Provider, automatic loads and reads that join manual requests share
 one wait for the scope to settle. Once the scope settles,
 unbound events reach the root again, including after a failed load. Other

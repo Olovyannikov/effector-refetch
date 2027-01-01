@@ -1,16 +1,7 @@
 import { bindingUnits } from './engine/binding';
 import { checkedConfig } from './engine/config';
 import { useEffect, useRef } from 'react';
-import {
-  clearNode,
-  createNode,
-  createWatch,
-  scopeBind,
-  step,
-  type Node,
-  type Store,
-  type Unit,
-} from 'effector';
+import { clearNode, createNode, createWatch, scopeBind, step, type Store, type Unit } from 'effector';
 import { useUnit, useProvidedScope } from 'effector-react';
 import type { Caller, Query, QueryStatus, ReadSnapshot, UseQueryOptions } from './types';
 
@@ -91,7 +82,7 @@ interface Entry extends Waiter {
 // Reset replaces the query's generation. Forks and generations can both be collected.
 type Entries = Map<string, Entry> &
   Waiter & {
-    observer?: { node: Node; keys: Map<string, Entry> };
+    observer?: { stop: () => void; keys: Map<string, Entry> };
     waiting?: Set<Caller[]>;
     deferred?: Map<Entry, () => void>;
     stop?: () => void;
@@ -114,7 +105,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
   const { stringify, settled, trackScope } = checkedConfig(query, scopeBind);
   // mapData can use public params even when two inputs map to the same effect params.
   const readKey = (params: unknown, mapped: unknown) => stringify({ params, mapped });
-  const scope = useProvidedScope() ?? undefined;
+  const scope = useProvidedScope();
   const {
     $locked: gate,
     $snapshot,
@@ -135,13 +126,34 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     register: registerCaller,
     start: query.start,
   });
-  const entries = resources(scope ?? query, snapshot.generation);
+  const context = scope ?? query;
+  const entries = resources(context, snapshot.generation);
   const params = args[0] as Params;
   const key = locked ? '' : readKey(params, mapOf(params, src));
   const reader = useRef(null);
   const entry: Entry = entries.get(key) ?? { readers: new Set() };
   const { readers } = entry;
   const deferred = (entries.deferred ??= new Map());
+  // An unscoped createWatch sees updates from every fork. Match the exact
+  // execution context, including the root when there is no Provider.
+  const observe = <T>(units: Unit<T>[], fn: (value: T) => void) => {
+    const node = createNode({
+      parent: units,
+      family: { owners: units },
+      node: [
+        step.compute({
+          priority: 'effect',
+          fn: (value, _, stack) => {
+            // Effector and effector-react may use null or undefined for the root.
+            if (stack.scope == scope) fn(value);
+          },
+        }),
+      ],
+    });
+    return () => clearNode(node);
+  };
+  const watch = <T>(unit: Unit<T>[], fn: (value: T) => void) =>
+    scope ? createWatch({ unit, scope, fn }) : observe(unit, fn);
   const release = () => {
     deferred.delete(entry);
     clearTimeout(entry.expiry);
@@ -150,7 +162,7 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     entries.delete(key);
     const observer = entries.observer;
     if (observer?.keys.delete(key) && !observer.keys.size) {
-      clearNode(observer.node);
+      observer.stop();
       entries.observer = undefined;
     }
   };
@@ -169,31 +181,20 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
     // retained keys immediately and share the same node after commit.
     const observer = (entries.observer ??= {
       keys: new Map<string, Entry>(),
-      node: createNode({
-        parent: [$snapshot.updates],
-        // clearNode follows owners on the last unmount or expiry.
-        family: { owners: [$snapshot.updates] },
-        node: [
-          step.compute({
-            priority: 'effect',
-            fn: ({ generation, owner }: ReadSnapshot<Params>, _, stack) => {
-              if ((stack.scope ?? undefined) !== scope) return;
-              if (generation !== snapshot.generation) {
-                // Reset makes every retry in this generation obsolete, including
-                // renders React abandoned without running effect cleanup.
-                observer.keys.forEach(({ expiry }) => clearTimeout(expiry));
-                clearNode(observer.node);
-                byScope.get(scope ?? query)?.delete(snapshot.generation);
-                return;
-              }
-              if (!owner) return;
-              const target = observer.keys.get(readKey(owner.params, owner.mapped));
-              if (!target) return;
-              const ok = settled.status.getState() === 'done';
-              target.result = { ok, value: (ok ? query.$data : settled.error).getState() };
-            },
-          }),
-        ],
+      stop: observe([$snapshot.updates], ({ generation, owner }: ReadSnapshot<Params>) => {
+        if (generation !== snapshot.generation) {
+          // Reset makes every retry in this generation obsolete, including
+          // renders React abandoned without running effect cleanup.
+          observer.keys.forEach(({ expiry }) => clearTimeout(expiry));
+          observer.stop();
+          byScope.get(context)?.delete(snapshot.generation);
+          return;
+        }
+        if (!owner) return;
+        const target = observer.keys.get(readKey(owner.params, owner.mapped));
+        if (!target) return;
+        const ok = settled.status.getState() === 'done';
+        target.result = { ok, value: (ok ? query.$data : settled.error).getState() };
       }),
     });
     observer.keys.set(key, entry);
@@ -216,14 +217,14 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
 
   // Before commit React has no store subscription. Waking a render must
   // leave the underlying transport and its other callers alone.
-  const suspend = (waiter: Waiter, unit: Unit<unknown> | Unit<unknown>[]): never => {
+  const suspend = (waiter: Waiter, unit: Unit<unknown>[]): never => {
     waiter.promise ??= new Promise<void>((resolve) => {
       waiter.wake = () => {
         stop();
         waiter.wake = waiter.promise = undefined;
         resolve();
       };
-      const stop = createWatch({ unit, scope, fn: waiter.wake });
+      const stop = watch(unit, waiter.wake);
     });
     throw waiter.promise;
   };
@@ -291,19 +292,14 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
       joined.push(list);
       list.push(settle);
     };
-    // Share one watch across suspended keys. A root watch sees forks too,
-    // so only consider updates that include one of our own executions.
-    entries.stop ??= createWatch({
-      unit: $activeRuns.updates,
-      scope,
-      fn: (runs) => {
-        if (runs.length < 2 || !runs.some((run) => waiting.has(run.callers))) return;
-        for (const run of runs) {
-          // A barrier can defer mapping until unlock.
-          if (!waiting.has(run.callers) && typeof run.mapped !== 'symbol')
-            entries.get(readKey(run.params, run.mapped))?.join?.(run.callers);
-        }
-      },
+    // Share one watch across suspended keys in this scope.
+    entries.stop ??= watch([$activeRuns.updates], (runs) => {
+      if (runs.length < 2 || !runs.some((run) => waiting.has(run.callers))) return;
+      for (const run of runs) {
+        // A barrier can defer mapping until unlock.
+        if (!waiting.has(run.callers) && typeof run.mapped !== 'symbol')
+          entries.get(readKey(run.params, run.mapped))?.join?.(run.callers);
+      }
     });
     if (running) {
       for (const run of active) if (matchesKey(run)) entry.join(run.callers);
@@ -336,5 +332,5 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
       });
     }
   }
-  return suspend(entry, $mapSrc.updates);
+  return suspend(entry, [$mapSrc.updates]);
 }
