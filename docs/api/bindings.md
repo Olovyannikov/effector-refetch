@@ -232,7 +232,10 @@ function Page({ id }: { id: number }) {
 The hook schedules a start in a microtask after render or joins a matching run
 already in progress. After `query.cancel()`, React can retry the read even if the
 old transport never settles. `query.reset()` clears all keys for that query in the
-current scope. Both `query.$data` and `useQuery` still expose a single shared value.
+current scope. It immediately removes the old Suspense observer and cancels
+the 30-second timers, even for renders React abandoned. Other scopes keep
+their results. A component still waiting can load the keys again. Both
+`query.$data` and `useQuery` still expose a single shared value.
 
 Under a Provider, automatic loads and reads that join manual requests share
 one wait for the scope to settle. Once the scope settles,

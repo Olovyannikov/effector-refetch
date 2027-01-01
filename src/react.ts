@@ -177,8 +177,16 @@ export function useSuspenseQuery<Params, Result, Error, Mapped>(
           step.compute({
             priority: 'effect',
             fn: ({ generation, owner }: ReadSnapshot<Params>, _, stack) => {
-              if (!owner || generation !== snapshot.generation || (stack.scope ?? undefined) !== scope)
+              if ((stack.scope ?? undefined) !== scope) return;
+              if (generation !== snapshot.generation) {
+                // Reset makes every retry in this generation obsolete, including
+                // renders React abandoned without running effect cleanup.
+                observer.keys.forEach(({ expiry }) => clearTimeout(expiry));
+                clearNode(observer.node);
+                byScope.get(scope ?? query)?.delete(snapshot.generation);
                 return;
+              }
+              if (!owner) return;
               const target = observer.keys.get(readKey(owner.params, owner.mapped));
               if (!target) return;
               const ok = settled.status.getState() === 'done';

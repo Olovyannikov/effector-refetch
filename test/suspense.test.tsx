@@ -1198,6 +1198,100 @@ describe('useSuspenseQuery — parameter ownership', () => {
     },
   );
 
+  it('cancels abandoned retry timers only in the reset scope', async () => {
+    const query = createQuery({ handler: (id: number) => 'user-' + id });
+    const first = fork();
+    const other = fork();
+    const count = observerCount(query.__.suspense.$snapshot.updates);
+    const before = count();
+    const blocked = new Promise<never>(() => {});
+    function View({ id }: { id: number }): never {
+      useSuspenseQuery(query, id);
+      throw blocked;
+    }
+    await query.startAsync(1);
+    for (const scope of [first, other]) await allSettled(query.start, { scope, params: 1 });
+    vi.useFakeTimers();
+    try {
+      const timers = vi.getTimerCount();
+      for (const scope of [first, other, undefined]) {
+        const view = (
+          <Suspense fallback="waiting">
+            <View id={1} />
+          </Suspense>
+        );
+        render(scope ? <Provider value={scope}>{view}</Provider> : view).unmount();
+      }
+      await allSettled(query.start, { scope: first, params: 2 });
+      render(
+        <Provider value={first}>
+          <Suspense fallback="waiting">
+            <View id={2} />
+          </Suspense>
+        </Provider>,
+      ).unmount();
+      // One observer per scope, one deadline per retained key.
+      expect(count()).toBe(before + 3);
+      expect(vi.getTimerCount()).toBe(timers + 4);
+      scopeBind(query.reset, { scope: first })();
+      expect(count()).toBe(before + 2);
+      expect(vi.getTimerCount()).toBe(timers + 2);
+      query.reset();
+      expect(count()).toBe(before + 1);
+      expect(vi.getTimerCount()).toBe(timers + 1);
+      expect(other.getState(query.$data)).toBe('user-1');
+      vi.advanceTimersByTime(30_000);
+      expect(count()).toBe(before);
+      expect(vi.getTimerCount()).toBe(timers);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops the old observer while a second key is suspended and retries after reset', async () => {
+    const { query, calls } = setup('TAKE_EVERY');
+    const scope = fork();
+    const count = observerCount(query.__.suspense.$snapshot.updates);
+    const before = count();
+    const preload = allSettled(query.start, { scope, params: 1 });
+    calls.resolve(0, 'old');
+    await preload;
+    function Both() {
+      const a = useSuspenseQuery(query, 1);
+      const b = useSuspenseQuery(query, 2);
+      return (
+        <span>
+          {a} and {b}
+        </span>
+      );
+    }
+    const ui = render(
+      <Provider value={scope}>
+        <Suspense fallback="waiting">
+          <Both />
+        </Suspense>
+      </Provider>,
+    );
+    try {
+      await waitFor(() => expect(calls.started).toEqual([1, 2]));
+      expect(count()).toBe(before + 1);
+      await act(async () => scopeBind(query.reset, { scope })());
+      await waitFor(() => expect(calls.started).toEqual([1, 2, 1]));
+      expect(count()).toBe(before);
+      await act(async () => calls.resolve(2, 'Ada'));
+      await waitFor(() => expect(calls.started).toEqual([1, 2, 1, 2]));
+      expect(count()).toBe(before + 1);
+      await act(async () => calls.resolve(1, 'obsolete'));
+      expect(ui.container.textContent).toBe('waiting');
+      await act(async () => calls.resolve(3, 'Bob'));
+      expect(ui.container.textContent).toBe('Ada and Bob');
+    } finally {
+      ui.unmount();
+      await act(async () => calls.resolveAll('cleanup'));
+    }
+    expect(count()).toBe(before);
+  });
+
   it.each(['absent', 'leaves', 'stays'] as const)(
     'expires an abandoned render when a mounted reader is %s',
     async (reader) => {

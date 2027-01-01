@@ -435,6 +435,55 @@ for (const [mode, load, other] of [
     });
   }
 
+  for (const timing of ['before', 'after']) {
+    test(mode + ' Suspense reset ' + timing + ' unmount releases only its own observer', async () => {
+      const { createElement, StrictMode, Suspense } = await load('react');
+      const { useSuspenseQuery } = await load('effector-refetch/react');
+      const query = createQuery({ handler: (id) => 'user-' + id });
+      const count = () => query.__.suspense.$snapshot.updates.graphite.next.length;
+      const before = count();
+      const scope = fork();
+      const other = fork();
+      const blocked = Promise.withResolvers();
+      function View() {
+        useSuspenseQuery(query, 1);
+        throw blocked.promise;
+      }
+      const mount = (target) =>
+        mountReact(
+          load,
+          target,
+          createElement(
+            StrictMode,
+            null,
+            createElement(Suspense, { fallback: 'waiting' }, createElement(View)),
+          ),
+        );
+      await allSettled(query.start, { scope: other, params: 1 });
+      const sibling = await mount(other);
+      try {
+        for (let i = 0; i < 3; i++) {
+          await allSettled(query.start, { scope, params: 1 });
+          const ui = await mount(scope);
+          try {
+            assert.equal(ui.host.textContent, 'waiting');
+            assert.equal(count(), before + 2);
+            if (timing === 'before') scopeBind(query.reset, { scope })();
+          } finally {
+            ui.dispose();
+          }
+          if (timing === 'after') scopeBind(query.reset, { scope })();
+          assert.equal(count(), before + 1);
+          assert.equal(other.getState(query.$data), 'user-1');
+        }
+      } finally {
+        sibling.dispose();
+        scopeBind(query.reset, { scope: other })();
+      }
+      assert.equal(count(), before);
+    });
+  }
+
   for (const timing of ['overlap', 'refresh', 'unmount', 'temporary mount']) {
     test(
       mode + ' Suspense retains a shared result before commit during ' + timing,
