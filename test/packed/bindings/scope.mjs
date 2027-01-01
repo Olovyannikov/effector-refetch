@@ -522,14 +522,20 @@ for (const [mode, load, other] of [
     );
   }
 
-  for (const timing of ['stays', 'leaves early']) {
+  for (const [timing, outcome] of [
+    ['stays', 'sibling success'],
+    ['leaves early', 'sibling success'],
+    ['stays', 'sibling failure'],
+    ['leaves early', 'sibling failure'],
+  ]) {
     test(
-      mode + ' Suspense releases staggered results when the first reader ' + timing,
+      mode + ' Suspense cleanup on ' + outcome + ' when the first reader ' + timing,
       { timeout: 5000 },
       async () => {
-        const { createElement, StrictMode, Suspense, useEffect, useState } = await load('react');
+        const { Component, createElement, StrictMode, Suspense, useEffect, useState } = await load('react');
         const { useSuspenseQuery } = await load('effector-refetch/react');
         const scope = fork();
+        const fails = outcome === 'sibling failure';
         const started = Promise.withResolvers();
         const slow = Promise.withResolvers();
         const ready = [Promise.withResolvers(), Promise.withResolvers()];
@@ -539,6 +545,7 @@ for (const [mode, load, other] of [
           handler: (id) => {
             calls.push(id);
             if (id === 1) {
+              if (calls.length > 2) return 'recovered';
               started.resolve();
               return slow.promise;
             }
@@ -560,24 +567,37 @@ for (const [mode, load, other] of [
           leave = () => setVisible(false);
           return visible ? row(0) : null;
         }
+        class Boundary extends Component {
+          static getDerivedStateFromError(error) {
+            return { error };
+          }
+          componentDidCatch(error) {
+            ready[1].resolve(error.message);
+          }
+          render() {
+            return this.state?.error?.message ?? this.props.children;
+          }
+        }
         const pair = await mountReact(
           load,
           scope,
-          createElement(StrictMode, null, createElement(First), row(1)),
+          createElement(StrictMode, null, createElement(First), createElement(Boundary, null, row(1))),
         );
         try {
           await started.promise;
           assert.equal(await ready[0].promise, 'first');
           assert.equal(pair.host.textContent, 'firstwaiting');
           if (timing === 'leaves early') flushSync(leave);
-          slow.resolve('second');
-          assert.equal(await ready[1].promise, 'second');
-          assert.equal(pair.host.textContent, timing === 'leaves early' ? 'second' : 'firstsecond');
+          if (fails) slow.reject(new Error('offline'));
+          else slow.resolve('second');
+          const expected = fails ? 'offline' : 'second';
+          assert.equal(await ready[1].promise, expected);
+          assert.equal(pair.host.textContent, timing === 'leaves early' ? expected : 'first' + expected);
         } finally {
           slow.resolve('second');
           pair.dispose();
         }
-        assert.equal(count(), before);
+        if (!fails) assert.equal(count(), before);
         ready[0] = Promise.withResolvers();
         const revisit = await mountReact(load, scope, row(0));
         try {
@@ -585,6 +605,18 @@ for (const [mode, load, other] of [
           assert.deepEqual(calls, [0, 1, 0]);
         } finally {
           revisit.dispose();
+        }
+        if (fails) {
+          // A failure can still be retained for an Error Boundary retry.
+          await allSettled(query.refresh, { scope, params: 1 });
+          ready[1] = Promise.withResolvers();
+          const retry = await mountReact(load, scope, row(1));
+          try {
+            assert.equal(await ready[1].promise, 'recovered');
+            assert.deepEqual(calls, [0, 1, 0, 1]);
+          } finally {
+            retry.dispose();
+          }
         }
         assert.equal(count(), before);
       },
